@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" IL", "L L", " L "],
+  "key": { "I": { "item": "minecraft:black_dye" }, "L": { "item": "minecraft:leather" } },
+  "result": { "id": "fiskheroes:ammo_bag", "count": 1 }
+}

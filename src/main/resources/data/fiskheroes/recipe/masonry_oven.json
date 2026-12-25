@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["BBB", "B B", "SSS"],
+  "key": { "S": { "item": "minecraft:stone_bricks" }, "B": { "item": "minecraft:bricks" } },
+  "result": { "id": "fiskheroes:masonry_oven", "count": 1 }
+}

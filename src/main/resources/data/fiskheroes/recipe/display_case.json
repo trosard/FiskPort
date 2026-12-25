@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["SSS", "G G", "GSG"],
+  "key": { "S": { "item": "minecraft:smooth_stone_slab" }, "G": { "item": "minecraft:white_stained_glass" } },
+  "result": { "id": "fiskheroes:display_case", "count": 2 }
+}

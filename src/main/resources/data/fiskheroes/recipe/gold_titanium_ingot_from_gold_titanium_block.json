@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:gold_titanium_block" }],
+  "result": { "id": "fiskheroes:gold_titanium_ingot", "count": 9 }
+}

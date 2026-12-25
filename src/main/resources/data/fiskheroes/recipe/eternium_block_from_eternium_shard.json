@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["###", "###", "###"],
+  "key": { "#": { "item": "fiskheroes:eternium_shard" } },
+  "result": { "id": "fiskheroes:eternium_block", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["CI ", "BGI", " I "],
+  "key": { "C": { "item": "minecraft:blaze_powder" }, "I": { "item": "minecraft:iron_ingot" }, "B": { "item": "minecraft:stone_button" }, "G": { "item": "fiskheroes:gun_base" } },
+  "result": { "id": "fiskheroes:heat_gun", "count": 1 }
+}

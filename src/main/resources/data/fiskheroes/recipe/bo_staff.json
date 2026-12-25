@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["  H", " I ", "H  "],
+  "key": { "H": { "item": "fiskheroes:handle" }, "I": { "item": "minecraft:iron_ingot" } },
+  "result": { "id": "fiskheroes:bo_staff", "count": 1 }
+}

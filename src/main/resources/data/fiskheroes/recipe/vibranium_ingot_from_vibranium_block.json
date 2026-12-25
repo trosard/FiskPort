@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:vibranium_block" }],
+  "result": { "id": "fiskheroes:vibranium_ingot", "count": 9 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["III", " T ", "III"],
+  "key": { "I": { "item": "minecraft:iron_ingot" }, "T": { "item": "fiskheroes:tutridium_gem" } },
+  "result": { "id": "fiskheroes:suit_upgrade", "count": 1 }
+}

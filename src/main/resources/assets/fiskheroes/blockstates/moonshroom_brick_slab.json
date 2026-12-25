@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "type=bottom": { "model": "fiskheroes:block/moonshroom_brick_slab" },
+    "type=double": { "model": "fiskheroes:block/moonshroom_bricks" },
+    "type=top": { "model": "fiskheroes:block/moonshroom_brick_slab_top" }
+  }
+}

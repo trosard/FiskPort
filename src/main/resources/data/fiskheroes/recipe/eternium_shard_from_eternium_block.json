@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:eternium_block" }],
+  "result": { "id": "fiskheroes:eternium_shard", "count": 9 }
+}

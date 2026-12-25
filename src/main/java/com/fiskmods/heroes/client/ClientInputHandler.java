@@ -1,0 +1,267 @@
+package com.fiskmods.heroes.client;
+
+import com.fiskmods.heroes.client.animation.HeroAnimationState;
+import com.fiskmods.heroes.client.screen.wheel.SpellSequenceHud;
+import com.fiskmods.heroes.client.screen.wheel.SpellWheelScreen;
+import com.fiskmods.heroes.client.screen.wheel.UtilityBeltWheelHud;
+import com.fiskmods.heroes.client.screen.wheel.WeaponWheelScreen;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroSpellEquipment;
+import com.fiskmods.heroes.common.hero.HeroTracker;
+import com.fiskmods.heroes.common.hero.Modifier;
+import com.fiskmods.heroes.common.network.AbilityActionPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Handles all FiskHeroes client inputs faithfully to original 1.7.10 controls:
+ * - Ability keys 1-5 (press & release)
+ * - Authentic blooming Spell Wheel (`SPELL_MENU`) + W/A/S/D Spell Sequence minigame
+ * - Authentic 80-degree 3D-tilted Utility Belt / Web Shooter Wheel (`UTILITY_BELT` hold+scroll / tap toggle)
+ * - Authentic Weapon Radial Wheel (`WEAPON` hold on heroes with 2+ weapons)
+ * - Mask toggle, double-tap Space Controlled Flight, right-click powers & shield blocking
+ */
+public class ClientInputHandler {
+    private final boolean[] prevAbilityState = new boolean[5];
+    private boolean prevJumpDown = false;
+    private int jumpTapTicks = 0;
+    private boolean prevRightClickBlocking = false;
+    private boolean prevBeltDown = false;
+    private boolean beltScrolledDuringHold = false;
+
+    @SubscribeEvent
+    public void onClientTick(ClientTickEvent.Post event) {
+        HeroAnimationState.tickClient();
+        SpellSequenceHud.tickClient();
+
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (player == null) return;
+        Hero hero = HeroTracker.get(player);
+        UtilityBeltWheelHud.tickClient(mc, player, hero);
+
+        if (mc.screen != null) return;
+        if (hero == null) {
+            prevRightClickBlocking = false;
+            prevBeltDown = false;
+            beltScrolledDuringHold = false;
+            return;
+        }
+
+        while (SHKeyBinds.MASK.consumeClick()) {
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_MASK, 0, true));
+        }
+
+        while (SHKeyBinds.WEAPON.consumeClick()) {
+            if (!HeroTracker.canEquipWeapon(player, hero)) continue;
+            List<Hero.WeaponEntry> entries = hero.getWeaponEntries();
+            ItemStack[] weapons = HeroTracker.getEquippedWeapons(player, hero);
+            if (entries.size() == 1) {
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_EQUIP_WEAPON, 0, true));
+                continue;
+            }
+            ItemStack held = player.getMainHandItem();
+            if (!held.isEmpty()) {
+                int matchIdx = hero.findMatchingWeaponSlot(held, weapons);
+                if (matchIdx >= 0) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_EQUIP_WEAPON, matchIdx, true));
+                }
+                continue;
+            }
+            List<WeaponWheelScreen.WeaponSlot> slots = new ArrayList<>();
+            for (int i = 0; i < entries.size(); i++) {
+                ItemStack stored = (weapons != null && i < weapons.length && weapons[i] != null) ? weapons[i] : ItemStack.EMPTY;
+                boolean available = !stored.isEmpty();
+                ItemStack display = available ? stored : entries.get(i).resolveTemplate();
+                if (!display.isEmpty()) {
+                    slots.add(new WeaponWheelScreen.WeaponSlot(i, display, available));
+                }
+            }
+            if (!slots.isEmpty()) {
+                mc.setScreen(new WeaponWheelScreen(slots));
+            }
+        }
+
+        // Utility Belt / Web Shooter 3D wheel hold vs quick tap toggle
+        boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
+                && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
+        boolean beltDown = hasBelt && isKeyForIdHeld(hero, "UTILITY_BELT");
+        UtilityBeltWheelHud.setHeld(beltDown);
+        if (beltDown && !prevBeltDown) {
+            beltScrolledDuringHold = false;
+        } else if (!beltDown && prevBeltDown) {
+            if (!beltScrolledDuringHold) {
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                int cur = data.getByte("fiskheroes:utility_belt_type");
+                int prev = Math.max(0, data.getByte("fiskheroes:prev_utility_belt_type"));
+                int maxIdx = Math.max(0, HeroSpellEquipment.getEquipment(player, hero).size() - 1);
+                int next = cur < 0 ? Math.min(prev, maxIdx) : -1;
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SELECT_BELT, next, true));
+            }
+            beltScrolledDuringHold = false;
+        }
+        prevBeltDown = beltDown;
+
+        pollAbilityKeys(mc, player, hero, hasBelt);
+
+        // Double-tap Space toggles FiskHeroes Controlled Flight; single Space releases Web Rope or toggles Gliding
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        boolean hasFlight = hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
+                || hero.hasEnabledModifier(player, Modifier.FLIGHT)
+                || hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
+        boolean hasGlide = hero.hasEnabledModifier(player, Modifier.GLIDING);
+        boolean jumpDown = mc.options.keyJump.isDown();
+        if (jumpTapTicks > 0) jumpTapTicks--;
+        if (jumpDown && !prevJumpDown) {
+            if (data.getInt("fiskheroes:web_rope_id") >= 0 && !player.onGround()) {
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_WEB_RELEASE, 0, true));
+            } else if (hasFlight) {
+                if (jumpTapTicks > 0 && !player.onGround()) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_FLIGHT, 0, true));
+                    jumpTapTicks = 0;
+                } else {
+                    jumpTapTicks = 8;
+                }
+            } else if (hasGlide && !player.onGround() && !data.getBool("fiskheroes:flying")) {
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
+            }
+        }
+        prevJumpDown = jumpDown;
+
+        // Shield right-click blocking state sync
+        boolean wantsBlock = hero.hasEnabledModifier(player, Modifier.SHIELD)
+                && data.getBool("fiskheroes:shield")
+                && mc.options.keyUse.isDown()
+                && player.getMainHandItem().isEmpty();
+        if (wantsBlock != prevRightClickBlocking) {
+            prevRightClickBlocking = wantsBlock;
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SHIELD_BLOCK, 0, wantsBlock));
+        }
+    }
+
+    private void pollAbilityKeys(Minecraft mc, Player player, Hero hero, boolean hasBelt) {
+        for (int i = 0; i < 5; i++) {
+            boolean down = SHKeyBinds.ABILITIES[i].isDown();
+            if (down != prevAbilityState[i]) {
+                prevAbilityState[i] = down;
+                int slot = i + 1;
+
+                // Open blooming Spell Wheel directly on pressing SPELL_MENU key
+                if (down && hero.getKeyBindsMatching(slot).contains("SPELL_MENU")
+                        && hero.isKeyBindActive(player, "SPELL_MENU")) {
+                    List<HeroSpellEquipment.SpellEntry> spells = HeroSpellEquipment.getSpells(player, hero);
+                    if (!spells.isEmpty()) {
+                        mc.setScreen(new SpellWheelScreen(spells));
+                        continue;
+                    }
+                }
+
+                // Intercept UTILITY_BELT press/release locally so the 3D wheel handles hold-scroll & tap-toggle
+                if (hasBelt && hero.getKeyBindsMatching(slot).size() == 1
+                        && hero.getKeyBindsMatching(slot).contains("UTILITY_BELT")) {
+                    continue;
+                }
+
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, down));
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onKeyInput(InputEvent.Key event) {
+        if (event.getAction() == GLFW.GLFW_REPEAT) return;
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (mc.screen != null || player == null) return;
+        if (event.getAction() == GLFW.GLFW_PRESS && SpellSequenceHud.isActive()) {
+            SpellSequenceHud.onKeyInput(event.getKey());
+        }
+        Hero hero = HeroTracker.get(player);
+        if (hero != null) {
+            boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
+                    && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
+            pollAbilityKeys(mc, player, hero, hasBelt);
+        }
+    }
+
+    @SubscribeEvent
+    public void onRightClickInteract(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem()) return;
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (player == null || mc.screen != null) return;
+        Hero hero = HeroTracker.get(player);
+        if (hero == null) return;
+        if (!player.getMainHandItem().isEmpty()) return;
+
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        boolean aiming = data.getBool("fiskheroes:aiming");
+        boolean webSwinging = data.getBool("fiskheroes:web_swinging") && hero.hasEnabledModifier(player, Modifier.WEB_SWINGING);
+        boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT) && data.getByte("fiskheroes:utility_belt_type") >= 0;
+        boolean groundSmash = (hero.hasEnabledModifier(player, Modifier.GROUND_SMASH) && isKeyForIdHeld(hero, "GROUND_SMASH"))
+                || (hero.hasEnabledModifier(player, Modifier.EARTHQUAKE) && isKeyForIdHeld(hero, "EARTHQUAKE"));
+
+        if (aiming || webSwinging || hasBelt || groundSmash) {
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_RIGHT_CLICK, 0, true));
+            event.setSwingHand(false);
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public void onMouseScroll(InputEvent.MouseScrollingEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (player == null || mc.screen != null) return;
+        Hero hero = HeroTracker.get(player);
+        if (hero == null) return;
+
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        boolean adjustSpeed = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)
+                && data.getBool("fiskheroes:speeding")
+                && isKeyForIdHeld(hero, "SUPER_SPEED");
+        boolean adjustSize = hero.hasEnabledModifier(player, Modifier.SIZE_MANIPULATION)
+                && isKeyForIdHeld(hero, "SIZE_MANIPULATION");
+        boolean adjustBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
+                && !HeroSpellEquipment.getEquipment(player, hero).isEmpty()
+                && isKeyForIdHeld(hero, "UTILITY_BELT");
+        boolean adjustRappel = player.isShiftKeyDown() && data.getInt("fiskheroes:web_rope_id") >= 0;
+
+        int delta = event.getScrollDeltaY() > 0 ? 1 : (event.getScrollDeltaY() < 0 ? -1 : 0);
+        if (delta == 0) return;
+
+        if (adjustRappel) {
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_WEB_RELEASE, delta, true));
+            event.setCanceled(true);
+        } else if (adjustBelt) {
+            List<HeroSpellEquipment.EquipmentEntry> eqList = HeroSpellEquipment.getEquipment(player, hero);
+            int cur = data.getByte("fiskheroes:utility_belt_type");
+            int next = cur < 0 ? (delta > 0 ? 0 : eqList.size() - 1) : Math.floorMod(cur + delta, eqList.size());
+            beltScrolledDuringHold = true;
+            UtilityBeltWheelHud.notifyScroll(delta);
+            data.setByte("fiskheroes:utility_belt_type", (byte) next);
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SELECT_BELT, next, true));
+            event.setCanceled(true);
+        } else if (adjustSpeed || adjustSize) {
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SCROLL_ABILITY, delta, true));
+            event.setCanceled(true);
+        }
+    }
+
+    private boolean isKeyForIdHeld(Hero hero, String keyId) {
+        int slot = hero.getKeyBinding(keyId);
+        if (slot < 1 || slot > 5) return false;
+        return SHKeyBinds.ABILITIES[slot - 1].isDown();
+    }
+}

@@ -1,0 +1,247 @@
+package com.fiskmods.heroes.common.data;
+
+import com.fiskmods.heroes.FiskHeroes;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class DataVarRegistry {
+    public enum VarType {
+        BOOLEAN(Boolean.FALSE),
+        BYTE((byte) 0),
+        SHORT((short) 0),
+        INTEGER(0),
+        LONG(0L),
+        FLOAT(0.0F),
+        FLOAT_INTERP(0.0F),
+        DOUBLE(0.0),
+        DOUBLE_INTERP(0.0),
+        STRING(""),
+        COMPOUND_TAG(null),
+        TAG_LIST(null),
+        COORDS(null);
+
+        public final Object defaultVal;
+
+        VarType(Object defaultVal) {
+            this.defaultVal = defaultVal;
+        }
+    }
+
+    public record VarDef(String key, VarType type, Object defaultValue, boolean resetWithoutSuit) {}
+
+    private static final Map<String, VarDef> VARS = new ConcurrentHashMap<>();
+    private static final Set<String> RESET_WITHOUT_SUIT = ConcurrentHashMap.newKeySet();
+
+    static {
+        registerBuiltins();
+    }
+
+    private static void registerBuiltins() {
+        // Core speedster & movement vars
+        reg("speed", VarType.BYTE, (byte) 4, false);
+        reg("speed_experience_level", VarType.BYTE, (byte) 0, false);
+        reg("speed_experience_total", VarType.INTEGER, 0, false);
+        reg("speed_experience_bar", VarType.FLOAT, 0.0F, false);
+        reg("speed_level_up_cooldown", VarType.INTEGER, 0, false);
+        reg("treadmill_decreasing", VarType.BOOLEAN, true, false);
+        reg("speeding", VarType.BOOLEAN, false, true);
+        reg("slow_motion", VarType.BOOLEAN, false, true);
+        reg("speed_sprinting", VarType.BOOLEAN, false, true);
+        reg("moving", VarType.BOOLEAN, false, false);
+
+        // Toggle & power state booleans
+        reg("intangible", VarType.BOOLEAN, false, true);
+        reg("invisible", VarType.BOOLEAN, false, true);
+        reg("hovering", VarType.BOOLEAN, false, true);
+        reg("shield", VarType.BOOLEAN, false, true);
+        reg("shield_blocking", VarType.BOOLEAN, false, true);
+        reg("blade", VarType.BOOLEAN, false, true);
+        reg("punchmode", VarType.BOOLEAN, false, true);
+        reg("punch_charged", VarType.BOOLEAN, false, true);
+        reg("shadowform", VarType.BOOLEAN, false, true);
+        reg("mask_open", VarType.BOOLEAN, false, true);
+        reg("suit_open", VarType.BOOLEAN, false, true);
+        reg("gliding", VarType.BOOLEAN, false, true);
+        reg("glide_flying", VarType.BOOLEAN, false, true);
+        reg("web_swinging", VarType.BOOLEAN, false, true);
+        reg("flying", VarType.BOOLEAN, false, true);
+        reg("flight_diving", VarType.BOOLEAN, false, true);
+        reg("jetpacking", VarType.BOOLEAN, false, true);
+        reg("aiming", VarType.BOOLEAN, false, true);
+        reg("horizontal_bow", VarType.BOOLEAN, false, true);
+        reg("lightsout", VarType.BOOLEAN, false, true);
+        reg("cryo_charging", VarType.BOOLEAN, false, true);
+        reg("beam_charging", VarType.BOOLEAN, false, true);
+        reg("energy_charging", VarType.BOOLEAN, false, true);
+        reg("telekinesis", VarType.BOOLEAN, false, true);
+        reg("sonic_waves", VarType.BOOLEAN, false, true);
+        reg("heat_vision", VarType.BOOLEAN, false, true);
+        reg("energy_projection", VarType.BOOLEAN, false, true);
+        reg("gravity_manip", VarType.BOOLEAN, false, true);
+        reg("shape_shifting", VarType.BOOLEAN, false, true);
+        reg("superhero_landing", VarType.BOOLEAN, false, true);
+        reg("tachyon_device_on", VarType.BOOLEAN, false, false);
+        reg("tentacles_retracting", VarType.BOOLEAN, false, true);
+        reg("tentacle_lift", VarType.BOOLEAN, false, true);
+        reg("scoping", VarType.BOOLEAN, false, true);
+        reg("prev_on_ground", VarType.BOOLEAN, false, false);
+        reg("is_swing_in_progress", VarType.BOOLEAN, false, false);
+        reg("wall_crawling", VarType.BOOLEAN, false, true);
+
+        // Numeric / state vars
+        reg("size_state", VarType.BYTE, (byte) 0, true);
+        reg("mask_open_timer", VarType.BYTE, (byte) 0, true);
+        reg("suit_open_timer", VarType.BYTE, (byte) 0, true);
+        reg("teleport_delay", VarType.BYTE, (byte) 0, true);
+        reg("utility_belt_type", VarType.BYTE, (byte) -1, true);
+        reg("prev_utility_belt_type", VarType.BYTE, (byte) -1, true);
+        reg("selected_arrow", VarType.BYTE, (byte) 0, false);
+        reg("flight_animation", VarType.BYTE, (byte) 0, true);
+        reg("tonfa_state", VarType.BYTE, (byte) 0, false);
+        reg("aim_sprint_cooldown", VarType.BYTE, (byte) 0, true);
+        reg("shield_cooldown", VarType.SHORT, (short) 0, true);
+        reg("metal_heat_cooldown", VarType.SHORT, (short) 0, true);
+        reg("time_since_damaged", VarType.SHORT, (short) 32767, false);
+        reg("ticks_since_swinging", VarType.SHORT, (short) 32767, false);
+        reg("ticks_since_webshoot", VarType.SHORT, (short) 32767, false);
+        reg("ticks_since_shield_damaged", VarType.SHORT, (short) 32767, false);
+        reg("ticks_since_gunshot", VarType.SHORT, (short) 32767, false);
+        reg("ticks_since_sprinting", VarType.SHORT, (short) 32767, false);
+        reg("grab_id", VarType.INTEGER, -1, true);
+        reg("grabbed_by", VarType.INTEGER, -1, true);
+        reg("lightsout_id", VarType.INTEGER, -1, true);
+        reg("web_rope_id", VarType.INTEGER, -1, true);
+
+        // Float / interpolated timer vars
+        reg("scale", VarType.FLOAT_INTERP, 1.0F, true);
+        reg("cryo_charge", VarType.FLOAT, 0.0F, true);
+        reg("spell_fraction", VarType.FLOAT, 0.0F, true);
+        reg("grab_distance", VarType.FLOAT, 0.0F, true);
+        reg("gravity_amount", VarType.FLOAT, 0.0F, true);
+        reg("shield_damage", VarType.FLOAT, 0.0F, true);
+        reg("qr_timer", VarType.FLOAT, 0.0F, true);
+        reg("shape_shift_timer", VarType.FLOAT, 0.0F, true);
+        reg("heat_vision_length", VarType.DOUBLE_INTERP, 0.0, true);
+        reg("aimed_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("aiming_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("beam_charge", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("beam_shooting", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("beam_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("blade_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("energy_charge", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("energy_projection_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("gliding_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("gun_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("hat_tip", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("heat_vision_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("horizontal_bow_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("intangibility_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("invisibility_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("jetpacking_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("lightsout_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("mask_open_timer2", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("metal_heat", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("punchmode_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("punch_charge", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("recoil", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("reload_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("scope_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("shadowform_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("shield_blocking_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("shield_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("spellcast_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("swing_progress", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("tachyon_charge", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("teleport_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("tentacle_extend_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("vel9_convert", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("web_aim_left_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("web_aim_right_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("web_rappel_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("web_swinging_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("wing_animation_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("flight_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("flight_boost_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("barrel_roll_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("levitate_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("wall_crawling_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("speed_sprinting_timer", VarType.FLOAT_INTERP, 0.0F, true);
+
+        // String vars
+        reg("disguise", VarType.STRING, "", true);
+        reg("shape_shifting_from", VarType.STRING, "", true);
+        reg("shape_shifting_to", VarType.STRING, "", true);
+    }
+
+    private static void reg(String path, VarType type, Object defaultVal, boolean resetWithoutSuit) {
+        String key = FiskHeroes.namespace(path.toLowerCase(Locale.ROOT));
+        VARS.put(key, new VarDef(key, type, defaultVal, resetWithoutSuit));
+        if (resetWithoutSuit) {
+            RESET_WITHOUT_SUIT.add(key);
+        }
+    }
+
+    public static void registerDynamic(String domain, String name, String typeName, boolean resetWithoutSuit) {
+        VarType type = parseType(typeName);
+        String key = domain.toLowerCase(Locale.ROOT) + ":dyn/" + name.toLowerCase(Locale.ROOT);
+        VARS.put(key, new VarDef(key, type, type.defaultVal, resetWithoutSuit));
+        if (resetWithoutSuit) {
+            RESET_WITHOUT_SUIT.add(key);
+        }
+    }
+
+    public static VarType parseType(String typeName) {
+        if (typeName == null) return VarType.FLOAT;
+        return switch (typeName.toUpperCase(Locale.ROOT)) {
+            case "BOOLEAN" -> VarType.BOOLEAN;
+            case "BYTE" -> VarType.BYTE;
+            case "SHORT" -> VarType.SHORT;
+            case "INTEGER", "INT" -> VarType.INTEGER;
+            case "LONG" -> VarType.LONG;
+            case "FLOAT" -> VarType.FLOAT;
+            case "FLOAT_INTERP" -> VarType.FLOAT_INTERP;
+            case "DOUBLE" -> VarType.DOUBLE;
+            case "DOUBLE_INTERP" -> VarType.DOUBLE_INTERP;
+            case "STRING" -> VarType.STRING;
+            case "COMPOUND_TAG", "NBTTAGCOMPOUND", "COMPOUND" -> VarType.COMPOUND_TAG;
+            case "TAG_LIST", "NBTTAGLIST", "LIST" -> VarType.TAG_LIST;
+            case "COORDS", "BLOCK_POS", "VEC3" -> VarType.COORDS;
+            default -> VarType.FLOAT;
+        };
+    }
+
+    public static Object getDefaultValue(String key) {
+        VarDef def = VARS.get(FiskHeroes.namespace(key.toLowerCase(Locale.ROOT)));
+        return def != null ? def.defaultValue() : 0.0F;
+    }
+
+    public static boolean isBooleanKey(String key) {
+        VarDef def = VARS.get(FiskHeroes.namespace(key.toLowerCase(Locale.ROOT)));
+        return def != null && def.type() == VarType.BOOLEAN;
+    }
+
+    public static Set<String> getResetWithoutSuitKeys() {
+        return Collections.unmodifiableSet(RESET_WITHOUT_SUIT);
+    }
+
+    public static Object coerceValue(String key, Object value) {
+        if (value == null) return null;
+        VarDef def = VARS.get(FiskHeroes.namespace(key.toLowerCase(Locale.ROOT)));
+        if (def == null) {
+            if (value instanceof Number n) return n.floatValue();
+            return value;
+        }
+        return switch (def.type()) {
+            case BOOLEAN -> value instanceof Boolean b ? b : (value instanceof Number n && n.intValue() != 0);
+            case BYTE -> value instanceof Number n ? n.byteValue() : (byte) 0;
+            case SHORT -> value instanceof Number n ? n.shortValue() : (short) 0;
+            case INTEGER -> value instanceof Number n ? n.intValue() : 0;
+            case LONG -> value instanceof Number n ? n.longValue() : 0L;
+            case FLOAT, FLOAT_INTERP -> value instanceof Number n ? n.floatValue() : 0.0F;
+            case DOUBLE, DOUBLE_INTERP -> value instanceof Number n ? n.doubleValue() : 0.0;
+            case STRING -> String.valueOf(value);
+            case COMPOUND_TAG, TAG_LIST, COORDS -> value;
+        };
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["NDN", "DTD", "NDN"],
+  "key": { "D": { "item": "minecraft:diamond" }, "T": { "item": "fiskheroes:tutridium_gem" }, "N": { "item": "fiskheroes:titanium_nugget" } },
+  "result": { "id": "fiskheroes:suit_core", "count": 1 }
+}

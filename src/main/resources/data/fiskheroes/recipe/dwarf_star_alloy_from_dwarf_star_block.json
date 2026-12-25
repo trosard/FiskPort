@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:dwarf_star_block" }],
+  "result": { "id": "fiskheroes:dwarf_star_alloy", "count": 9 }
+}

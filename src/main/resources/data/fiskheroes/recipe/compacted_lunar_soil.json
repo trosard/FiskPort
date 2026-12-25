@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["##", "##"],
+  "key": { "#": { "item": "fiskheroes:lunar_soil" } },
+  "result": { "id": "fiskheroes:compacted_lunar_soil", "count": 1 }
+}

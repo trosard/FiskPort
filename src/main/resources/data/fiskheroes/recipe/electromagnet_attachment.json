@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["BBB", "VDV", "RRR"],
+  "key": { "D": { "item": "fiskheroes:dwarf_star_alloy" }, "V": { "item": "fiskheroes:vibranium_ingot" }, "B": { "item": "minecraft:iron_block" }, "R": { "item": "minecraft:redstone" } },
+  "result": { "id": "fiskheroes:electromagnet_attachment", "count": 1 }
+}

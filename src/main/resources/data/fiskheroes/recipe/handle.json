@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "minecraft:stick" }, { "item": "minecraft:black_dye" }],
+  "result": { "id": "fiskheroes:handle", "count": 1 }
+}

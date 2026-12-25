@@ -1,0 +1,1 @@
+{ "parent": "minecraft:block/slab", "textures": { "bottom": "fiskheroes:block/quantum_matter_bricks", "side": "fiskheroes:block/quantum_matter_bricks", "top": "fiskheroes:block/quantum_matter_bricks" } }

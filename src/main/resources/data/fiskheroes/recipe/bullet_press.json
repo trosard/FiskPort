@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["IBI", "PRP", "BAB"],
+  "key": { "P": { "item": "minecraft:piston" }, "R": { "item": "minecraft:redstone" }, "I": { "item": "fiskheroes:titanium_ingot" }, "B": { "item": "fiskheroes:titanium_block" }, "A": { "item": "minecraft:anvil" } },
+  "result": { "id": "fiskheroes:bullet_press", "count": 1 }
+}

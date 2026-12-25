@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["GIG", "ICI", "GIG"],
+  "key": { "G": { "item": "minecraft:gold_ingot" }, "I": { "item": "minecraft:iron_ingot" }, "C": { "item": "fiskheroes:tachyon_battery" } },
+  "result": { "id": "fiskheroes:tachyon_device", "count": 1 }
+}

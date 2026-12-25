@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:crystalline_tutrite_block" }],
+  "result": { "id": "fiskheroes:crystalline_tutrite", "count": 9 }
+}

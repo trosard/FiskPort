@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:smelting",
+  "ingredient": { "item": "fiskheroes:tutridium_ore" },
+  "result": { "id": "fiskheroes:tutridium_gem" },
+  "experience": 1,
+  "cookingtime": 200
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["VV", "VV"],
+  "key": { "V": { "item": "fiskheroes:vibranium_ingot" } },
+  "result": { "id": "fiskheroes:vibranium_disc", "count": 4 }
+}

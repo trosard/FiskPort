@@ -1,0 +1,24 @@
+{
+  "has_precipitation": false,
+  "temperature": 0.0,
+  "downfall": 0.0,
+  "effects": {
+    "fog_color": 1052696,
+    "sky_color": 0,
+    "water_color": 4159204,
+    "water_fog_color": 329011
+  },
+  "spawners": {},
+  "spawn_costs": {},
+  "carvers": {},
+  "features": [
+    [], [], [], [], [], [],
+    [
+      "fiskheroes:ore_lunar_iron",
+      "fiskheroes:ore_lunar_titanium",
+      "fiskheroes:ore_lunar_redstone",
+      "fiskheroes:ore_lunar_olivine"
+    ],
+    [], [], [], []
+  ]
+}

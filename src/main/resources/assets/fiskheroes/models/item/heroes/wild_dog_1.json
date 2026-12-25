@@ -1,0 +1,1 @@
+{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/heroes/wild_dog_1" } }

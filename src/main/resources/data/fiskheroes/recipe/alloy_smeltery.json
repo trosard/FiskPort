@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["STS", "TFT", "STS"],
+  "key": { "T": { "item": "fiskheroes:titanium_ingot" }, "S": { "item": "minecraft:stone" }, "F": { "item": "minecraft:furnace" } },
+  "result": { "id": "fiskheroes:alloy_smeltery", "count": 1 }
+}

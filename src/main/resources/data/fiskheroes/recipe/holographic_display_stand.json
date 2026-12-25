@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["RVR", "IQI"],
+  "key": { "Q": { "item": "fiskheroes:unstable_quantum_matter" }, "R": { "item": "minecraft:redstone" }, "I": { "item": "minecraft:iron_ingot" }, "V": { "item": "fiskheroes:vibranium_disc" } },
+  "result": { "id": "fiskheroes:holographic_display_stand", "count": 1 }
+}

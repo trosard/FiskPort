@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["ISI", "SDS", "ISI"],
+  "key": { "D": { "item": "fiskheroes:dwarf_star_alloy" }, "S": { "item": "fiskheroes:unstable_quantum_matter" }, "I": { "item": "minecraft:iron_ingot" } },
+  "result": { "id": "fiskheroes:subatomic_battery", "count": 1 }
+}

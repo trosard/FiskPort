@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["WII", "I S", "ISS"],
+  "key": { "W": { "item": "minecraft:stick" }, "S": { "item": "minecraft:string" }, "I": { "item": "minecraft:iron_ingot" } },
+  "result": { "id": "fiskheroes:compound_bow", "count": 1 }
+}

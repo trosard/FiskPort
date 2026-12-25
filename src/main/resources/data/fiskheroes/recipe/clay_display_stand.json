@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" # ", " # ", "---"],
+  "key": { "-": { "item": "minecraft:smooth_stone_slab" }, "#": { "item": "minecraft:terracotta" } },
+  "result": { "id": "fiskheroes:clay_display_stand", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["NTN", "NRN", " I "],
+  "key": { "T": { "item": "fiskheroes:titanium_ingot" }, "R": { "item": "minecraft:redstone" }, "I": { "item": "minecraft:iron_ingot" }, "N": { "item": "fiskheroes:titanium_nugget" } },
+  "result": { "id": "fiskheroes:suit_data_drive", "count": 1 }
+}

@@ -1,0 +1,1 @@
+{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/heroes/godspeed_comics_2" } }

@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:tutridium_block" }],
+  "result": { "id": "fiskheroes:tutridium_gem", "count": 9 }
+}

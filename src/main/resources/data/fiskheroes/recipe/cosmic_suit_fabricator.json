@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["GFG", "MEM", "GBG"],
+  "key": { "G": { "item": "minecraft:gold_ingot" }, "E": { "item": "fiskheroes:supercharged_eternium" }, "M": { "item": "fiskheroes:tutridium_gem" }, "F": { "item": "fiskheroes:suit_fabricator" }, "B": { "item": "fiskheroes:tutridium_block" } },
+  "result": { "id": "fiskheroes:cosmic_suit_fabricator", "count": 1 }
+}

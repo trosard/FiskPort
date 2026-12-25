@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["SGS", "ITI", "ICI"],
+  "key": { "G": { "item": "fiskheroes:tutridium_gem" }, "S": { "item": "minecraft:smooth_stone_slab" }, "I": { "item": "minecraft:iron_ingot" }, "C": { "item": "minecraft:stone" }, "T": { "item": "minecraft:crafting_table" } },
+  "result": { "id": "fiskheroes:suit_database", "count": 1 }
+}

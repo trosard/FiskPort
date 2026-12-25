@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "type=bottom": { "model": "fiskheroes:block/quantum_matter_brick_slab" },
+    "type=double": { "model": "fiskheroes:block/quantum_matter_bricks" },
+    "type=top": { "model": "fiskheroes:block/quantum_matter_brick_slab_top" }
+  }
+}

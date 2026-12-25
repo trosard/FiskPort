@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "top": "fiskheroes:block/masonry_oven_top",
+    "front": "fiskheroes:block/masonry_oven_front",
+    "side": "fiskheroes:block/masonry_oven_side"
+  }
+}

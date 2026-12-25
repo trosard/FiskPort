@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["TOT", " P ", " S "],
+  "key": { "O": { "item": "minecraft:obsidian" }, "T": { "item": "fiskheroes:tutridium_gem" }, "P": { "item": "minecraft:diamond_pickaxe" }, "S": { "item": "minecraft:stick" } },
+  "result": { "id": "fiskheroes:tutridium_pickaxe", "count": 1 }
+}

@@ -1,0 +1,516 @@
+package com.fiskmods.heroes.pack.accessor;
+
+import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public enum JSDataManager {
+    INSTANCE;
+
+    /**
+     * Nashorn-friendly replacement for 1.7.10 NBTTagCompound.
+     * Supports both standalone in-memory tags (for dynamic dataVars) AND live {@link ItemStack}
+     * {@link DataComponents#CUSTOM_DATA} backing (exposing {@code "HeroType"} for hero armor items).
+     */
+    public static class JSCompoundTag {
+        public final Map<String, Object> map = new LinkedHashMap<>();
+        private final ItemStack backingStack;
+        private final CompoundTag backingTag;
+        private final JSCompoundTag parentRoot;
+
+        public JSCompoundTag() {
+            this.backingStack = null;
+            this.backingTag = null;
+            this.parentRoot = null;
+        }
+
+        public JSCompoundTag(CompoundTag backingTag, ItemStack backingStack, JSCompoundTag parentRoot) {
+            this.backingStack = backingStack;
+            this.backingTag = backingTag;
+            this.parentRoot = parentRoot;
+        }
+
+        public static JSCompoundTag forItemStack(ItemStack stack) {
+            if (stack == null || stack.isEmpty()) {
+                return new JSCompoundTag();
+            }
+            CustomData custom = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+            CompoundTag copy = custom.copyTag();
+            // Expose legacy 1.7.10 "HeroType" string for ItemHeroArmor suits
+            ModDataComponents.HeroSuitComponent suit = stack.get(ModDataComponents.HERO_SUIT.get());
+            if (suit != null && suit.heroType() != null && !suit.heroType().isEmpty() && !copy.contains("HeroType")) {
+                copy.putString("HeroType", suit.heroType());
+            }
+            return new JSCompoundTag(copy, stack, null);
+        }
+
+        private void flush() {
+            if (parentRoot != null) {
+                parentRoot.flush();
+            } else if (backingStack != null && !backingStack.isEmpty() && backingTag != null) {
+                backingStack.set(DataComponents.CUSTOM_DATA, CustomData.of(backingTag.copy()));
+            }
+        }
+
+        private JSCompoundTag rootForChildren() {
+            return parentRoot != null ? parentRoot : (backingStack != null ? this : null);
+        }
+
+        private CompoundTag unwrapOrCreateChild(String key) {
+            if (backingTag == null) return null;
+            if (backingTag.contains(key, Tag.TAG_COMPOUND)) {
+                return backingTag.getCompound(key);
+            }
+            CompoundTag child = new CompoundTag();
+            backingTag.put(key, child);
+            return child;
+        }
+
+        public void setBoolean(String key, boolean val) {
+            if (backingTag != null) {
+                backingTag.putBoolean(key, val);
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setByte(String key, int val) {
+            if (backingTag != null) {
+                backingTag.putByte(key, (byte) val);
+                flush();
+            } else {
+                map.put(key, (byte) val);
+            }
+        }
+
+        public void setShort(String key, int val) {
+            if (backingTag != null) {
+                backingTag.putShort(key, (short) val);
+                flush();
+            } else {
+                map.put(key, (short) val);
+            }
+        }
+
+        public void setInteger(String key, int val) {
+            if (backingTag != null) {
+                backingTag.putInt(key, val);
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setFloat(String key, double val) {
+            if (backingTag != null) {
+                backingTag.putFloat(key, (float) val);
+                flush();
+            } else {
+                map.put(key, (float) val);
+            }
+        }
+
+        public void setDouble(String key, double val) {
+            if (backingTag != null) {
+                backingTag.putDouble(key, val);
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setString(String key, Object val) {
+            String s = val != null ? String.valueOf(val) : "";
+            if (backingTag != null) {
+                backingTag.putString(key, s);
+                flush();
+            } else {
+                map.put(key, s);
+            }
+        }
+
+        public void setCompoundTag(String key, Object val) {
+            if (backingTag != null) {
+                if (val instanceof JSCompoundTag t) {
+                    backingTag.put(key, t.toCompoundTag());
+                } else if (val instanceof CompoundTag ct) {
+                    backingTag.put(key, ct.copy());
+                }
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setTagList(String key, Object val) {
+            if (backingTag != null) {
+                if (val instanceof JSTagList l) {
+                    backingTag.put(key, l.toListTag());
+                } else if (val instanceof ListTag lt) {
+                    backingTag.put(key, lt.copy());
+                }
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setTag(String key, Object val) {
+            if (val instanceof Boolean b) setBoolean(key, b);
+            else if (val instanceof Byte b) setByte(key, b);
+            else if (val instanceof Short s) setShort(key, s);
+            else if (val instanceof Integer i) setInteger(key, i);
+            else if (val instanceof Float f) setFloat(key, f);
+            else if (val instanceof Double d) setDouble(key, d);
+            else if (val instanceof String s) setString(key, s);
+            else if (val instanceof JSCompoundTag || val instanceof CompoundTag) setCompoundTag(key, val);
+            else if (val instanceof JSTagList || val instanceof ListTag) setTagList(key, val);
+            else map.put(key, val);
+        }
+
+        public void removeTag(String key) {
+            if (backingTag != null) {
+                backingTag.remove(key);
+                flush();
+            } else {
+                map.remove(key);
+            }
+        }
+
+        public boolean hasKey(String key) {
+            if (backingTag != null) return backingTag.contains(key);
+            return map.containsKey(key);
+        }
+
+        public boolean getBoolean(String key) {
+            if (backingTag != null) return backingTag.getBoolean(key);
+            return map.get(key) instanceof Boolean b && b;
+        }
+
+        public byte getByte(String key) {
+            if (backingTag != null) return backingTag.getByte(key);
+            return map.get(key) instanceof Number n ? n.byteValue() : 0;
+        }
+
+        public short getShort(String key) {
+            if (backingTag != null) return backingTag.getShort(key);
+            return map.get(key) instanceof Number n ? n.shortValue() : 0;
+        }
+
+        public int getInteger(String key) {
+            if (backingTag != null) return backingTag.getInt(key);
+            return map.get(key) instanceof Number n ? n.intValue() : 0;
+        }
+
+        public float getFloat(String key) {
+            if (backingTag != null) return backingTag.getFloat(key);
+            return map.get(key) instanceof Number n ? n.floatValue() : 0.0F;
+        }
+
+        public double getDouble(String key) {
+            if (backingTag != null) return backingTag.getDouble(key);
+            return map.get(key) instanceof Number n ? n.doubleValue() : 0.0;
+        }
+
+        public String getString(String key) {
+            if (backingTag != null) return backingTag.getString(key);
+            Object v = map.get(key);
+            return v != null ? String.valueOf(v) : "";
+        }
+
+        public JSCompoundTag getCompoundTag(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_COMPOUND)) {
+                    return new JSCompoundTag(backingTag.getCompound(key), null, rootForChildren());
+                }
+                return new JSCompoundTag();
+            }
+            return map.get(key) instanceof JSCompoundTag t ? t : new JSCompoundTag();
+        }
+
+        public JSTagList getTagList(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_LIST)) {
+                    Tag raw = backingTag.get(key);
+                    if (raw instanceof ListTag lt) {
+                        return JSTagList.fromListTag(lt, rootForChildren());
+                    }
+                }
+                return new JSTagList();
+            }
+            return map.get(key) instanceof JSTagList l ? l : new JSTagList();
+        }
+
+        public JSTagList getStringList(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_LIST)) {
+                    ListTag lt = backingTag.getList(key, Tag.TAG_STRING);
+                    JSTagList out = new JSTagList();
+                    for (int i = 0; i < lt.size(); i++) {
+                        out.appendTag(lt.getString(i));
+                    }
+                    return out;
+                }
+                return new JSTagList();
+            }
+            return map.get(key) instanceof JSTagList l ? l : new JSTagList();
+        }
+
+        public Object get(String key) {
+            if (backingTag != null) return backingTag.get(key);
+            return map.get(key);
+        }
+
+        public boolean isEmpty() {
+            return backingTag != null ? backingTag.isEmpty() : map.isEmpty();
+        }
+
+        public CompoundTag toCompoundTag() {
+            if (backingTag != null) return backingTag.copy();
+            CompoundTag ct = new CompoundTag();
+            for (Map.Entry<String, Object> e : map.entrySet()) {
+                Object v = e.getValue();
+                if (v instanceof Boolean b) ct.putBoolean(e.getKey(), b);
+                else if (v instanceof Byte b) ct.putByte(e.getKey(), b);
+                else if (v instanceof Short s) ct.putShort(e.getKey(), s);
+                else if (v instanceof Integer i) ct.putInt(e.getKey(), i);
+                else if (v instanceof Float f) ct.putFloat(e.getKey(), f);
+                else if (v instanceof Double d) ct.putDouble(e.getKey(), d);
+                else if (v instanceof String s) ct.putString(e.getKey(), s);
+                else if (v instanceof JSCompoundTag t) ct.put(e.getKey(), t.toCompoundTag());
+                else if (v instanceof JSTagList l) ct.put(e.getKey(), l.toListTag());
+            }
+            return ct;
+        }
+    }
+
+    /**
+     * Nashorn-friendly replacement for 1.7.10 NBTTagList used by HeroPack dynamic dataVars and item NBT.
+     */
+    public static class JSTagList {
+        public final List<Object> list = new ArrayList<>();
+        private final JSCompoundTag parentRoot;
+
+        public JSTagList() {
+            this.parentRoot = null;
+        }
+
+        private JSTagList(JSCompoundTag parentRoot) {
+            this.parentRoot = parentRoot;
+        }
+
+        public static JSTagList fromListTag(ListTag lt, JSCompoundTag parentRoot) {
+            JSTagList out = new JSTagList(parentRoot);
+            for (int i = 0; i < lt.size(); i++) {
+                Tag el = lt.get(i);
+                if (el instanceof CompoundTag ct) {
+                    out.list.add(new JSCompoundTag(ct, null, parentRoot));
+                } else if (el instanceof StringTag st) {
+                    out.list.add(st.getAsString());
+                } else {
+                    out.list.add(el.getAsString());
+                }
+            }
+            return out;
+        }
+
+        public void appendTag(Object tag) {
+            if (tag != null) list.add(tag);
+        }
+
+        public void removeTag(int index) {
+            if (index >= 0 && index < list.size()) list.remove(index);
+        }
+
+        public int tagCount() { return list.size(); }
+        public int size() { return list.size(); }
+
+        public JSCompoundTag getCompoundTag(int i) {
+            return getCompoundTagAt(i);
+        }
+
+        public JSCompoundTag getCompoundTagAt(int i) {
+            if (i >= 0 && i < list.size() && list.get(i) instanceof JSCompoundTag t) return t;
+            return new JSCompoundTag();
+        }
+
+        public String getString(Object index) {
+            int i = -1;
+            if (index instanceof Number n) {
+                i = n.intValue();
+            } else if (index != null) {
+                try {
+                    i = Integer.parseInt(String.valueOf(index).trim());
+                } catch (NumberFormatException ignored) {}
+            }
+            return getStringTagAt(i);
+        }
+
+        public String getStringTagAt(int i) {
+            if (i >= 0 && i < list.size() && list.get(i) != null) return String.valueOf(list.get(i));
+            return "";
+        }
+
+        public Object get(int i) { return (i >= 0 && i < list.size()) ? list.get(i) : null; }
+        public boolean isEmpty() { return list.isEmpty(); }
+
+        public ListTag toListTag() {
+            ListTag lt = new ListTag();
+            for (Object o : list) {
+                if (o instanceof JSCompoundTag t) {
+                    lt.add(t.toCompoundTag());
+                } else if (o instanceof CompoundTag ct) {
+                    lt.add(ct.copy());
+                } else if (o != null) {
+                    lt.add(StringTag.valueOf(String.valueOf(o)));
+                }
+            }
+            return lt;
+        }
+    }
+
+    /**
+     * Lightweight Nashorn-friendly replacement for 1.7.10 DimensionalCoords.
+     */
+    public static class JSCoords {
+        public final int posX;
+        public final int posY;
+        public final int posZ;
+        public final int dimension;
+
+        public JSCoords(int x, int y, int z, int dimension) {
+            this.posX = x;
+            this.posY = y;
+            this.posZ = z;
+            this.dimension = dimension;
+        }
+
+        public int x() { return posX; }
+        public int y() { return posY; }
+        public int z() { return posZ; }
+        public int posX() { return posX; }
+        public int posY() { return posY; }
+        public int posZ() { return posZ; }
+        public int dimension() { return dimension; }
+        public int[] toArray() { return new int[]{posX, posY, posZ}; }
+    }
+
+    public void setData(JSEntity jsEntity, String key, Object value) {
+        Entity e = jsEntity != null ? jsEntity.unwrap() : null;
+        if (e == null) return;
+        e.getData(ModAttachments.HERO_DATA).set(key, value);
+    }
+
+    public void setDataWithNotify(JSEntity jsEntity, String key, Object value) {
+        Entity e = jsEntity != null ? jsEntity.unwrap() : null;
+        if (e == null) return;
+        HeroEntityData data = e.getData(ModAttachments.HERO_DATA);
+        data.set(key, value);
+        data.markDirty();
+    }
+
+    public void setInterpolatedData(JSEntity jsEntity, String key, Object value) {
+        Entity e = jsEntity != null ? jsEntity.unwrap() : null;
+        if (e == null) return;
+        e.getData(ModAttachments.HERO_DATA).setInterpolated(key, value);
+    }
+
+    public void incrementData(JSEntity jsEntity, String key, float ticksIncr, float ticksDecr, boolean incr, boolean decr) {
+        Entity e = jsEntity != null ? jsEntity.unwrap() : null;
+        if (e == null) return;
+        e.getData(ModAttachments.HERO_DATA).incrementFloat(key, ticksIncr, ticksDecr, incr, decr);
+    }
+
+    public void incrementData(JSEntity jsEntity, String key, float ticks, boolean incr, boolean decr) {
+        incrementData(jsEntity, key, ticks, ticks, incr, decr);
+    }
+
+    public void incrementData(JSEntity jsEntity, String key, float ticksIncr, float ticksDecr, boolean condition) {
+        incrementData(jsEntity, key, ticksIncr, ticksDecr, condition, !condition);
+    }
+
+    public void incrementData(JSEntity jsEntity, String key, float ticks, boolean condition) {
+        incrementData(jsEntity, key, ticks, ticks, condition, !condition);
+    }
+
+    // --- NBT / Coords factory & mutator methods used by external HeroPacks ---
+
+    public JSCompoundTag newCompoundTag() {
+        return new JSCompoundTag();
+    }
+
+    public JSTagList newTagList() {
+        return new JSTagList();
+    }
+
+    public JSCoords newCoords(double x, double y, double z) {
+        return new JSCoords((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z), 0);
+    }
+
+    public JSCoords newCoords(double x, double y, double z, int dim) {
+        return new JSCoords((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z), dim);
+    }
+
+    public void setBoolean(Object tag, String key, boolean val) {
+        if (tag instanceof JSCompoundTag t) t.setBoolean(key, val);
+    }
+
+    public void setByte(Object tag, String key, int val) {
+        if (tag instanceof JSCompoundTag t) t.setByte(key, val);
+    }
+
+    public void setShort(Object tag, String key, int val) {
+        if (tag instanceof JSCompoundTag t) t.setShort(key, val);
+    }
+
+    public void setInteger(Object tag, String key, int val) {
+        if (tag instanceof JSCompoundTag t) t.setInteger(key, val);
+    }
+
+    public void setFloat(Object tag, String key, double val) {
+        if (tag instanceof JSCompoundTag t) t.setFloat(key, val);
+    }
+
+    public void setDouble(Object tag, String key, double val) {
+        if (tag instanceof JSCompoundTag t) t.setDouble(key, val);
+    }
+
+    public void setString(Object tag, String key, Object val) {
+        if (tag instanceof JSCompoundTag t) t.setString(key, val);
+    }
+
+    public void setCompoundTag(Object tag, String key, Object val) {
+        if (tag instanceof JSCompoundTag t) t.setCompoundTag(key, val);
+    }
+
+    public void setTagList(Object tag, String key, Object val) {
+        if (tag instanceof JSCompoundTag t) t.setTagList(key, val);
+    }
+
+    public void appendTag(Object list, Object tag) {
+        if (list instanceof JSTagList l) l.appendTag(tag);
+    }
+
+    public void removeTag(Object tagOrList, Object keyOrIdx) {
+        if (tagOrList instanceof JSCompoundTag t && keyOrIdx != null) {
+            t.removeTag(String.valueOf(keyOrIdx));
+        } else if (tagOrList instanceof JSTagList l && keyOrIdx instanceof Number n) {
+            l.removeTag(n.intValue());
+        }
+    }
+}

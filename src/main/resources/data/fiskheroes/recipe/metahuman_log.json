@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "minecraft:book" }, { "item": "minecraft:cyan_dye" }, { "item": "minecraft:redstone" }],
+  "result": { "id": "fiskheroes:metahuman_log", "count": 1 }
+}

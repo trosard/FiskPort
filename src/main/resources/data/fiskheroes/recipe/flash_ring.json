@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["NGN", "N N", "NNN"],
+  "key": { "N": { "item": "minecraft:gold_nugget" }, "G": { "item": "minecraft:gold_ingot" } },
+  "result": { "id": "fiskheroes:flash_ring", "count": 1 }
+}

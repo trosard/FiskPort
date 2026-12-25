@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "package": "com.fiskmods.heroes.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BlockStateBaseMixin",
+    "EntityMixin"
+  ],
+  "client": [
+    "client.HumanoidModelMixin",
+    "client.HumanoidArmorLayerMixin",
+    "client.LivingEntityRendererMixin",
+    "client.PlayerRendererMixin",
+    "client.CapeLayerMixin",
+    "client.CreativeModeInventoryScreenMixin",
+    "client.LocalPlayerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "type=bottom": { "model": "fiskheroes:block/nexus_brick_slab" },
+    "type=double": { "model": "fiskheroes:block/nexus_bricks" },
+    "type=top": { "model": "fiskheroes:block/nexus_brick_slab_top" }
+  }
+}

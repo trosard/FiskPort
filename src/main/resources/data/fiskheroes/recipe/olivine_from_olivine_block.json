@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:olivine_block" }],
+  "result": { "id": "fiskheroes:olivine", "count": 9 }
+}

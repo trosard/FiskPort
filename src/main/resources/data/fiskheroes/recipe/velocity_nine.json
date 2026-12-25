@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" E ", "TNB", " P "],
+  "key": { "E": { "item": "minecraft:ender_pearl" }, "T": { "item": "minecraft:ghast_tear" }, "P": { "item": "minecraft:glass_bottle" }, "B": { "item": "minecraft:blaze_powder" }, "N": { "item": "minecraft:nether_star" } },
+  "result": { "id": "fiskheroes:velocity_nine", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["CI ", " GI", " BI"],
+  "key": { "C": { "item": "minecraft:ice" }, "I": { "item": "minecraft:iron_ingot" }, "B": { "item": "minecraft:stone_button" }, "G": { "item": "fiskheroes:gun_base" } },
+  "result": { "id": "fiskheroes:cold_gun", "count": 1 }
+}

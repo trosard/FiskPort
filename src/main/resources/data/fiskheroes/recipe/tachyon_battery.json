@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["DID", "ICI", "DID"],
+  "key": { "D": { "item": "minecraft:diamond" }, "I": { "item": "minecraft:iron_ingot" }, "C": { "item": "fiskheroes:unstable_quantum_matter" } },
+  "result": { "id": "fiskheroes:tachyon_battery", "count": 1 }
+}

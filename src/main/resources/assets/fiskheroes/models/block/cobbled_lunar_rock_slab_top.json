@@ -1,0 +1,1 @@
+{ "parent": "minecraft:block/slab_top", "textures": { "bottom": "fiskheroes:block/cobbled_lunar_rock", "side": "fiskheroes:block/cobbled_lunar_rock", "top": "fiskheroes:block/cobbled_lunar_rock" } }

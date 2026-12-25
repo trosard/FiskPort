@@ -1,0 +1,1 @@
+{ "parent": "minecraft:block/stairs", "textures": { "bottom": "fiskheroes:block/lunar_rock_bricks", "side": "fiskheroes:block/lunar_rock_bricks", "top": "fiskheroes:block/lunar_rock_bricks" } }

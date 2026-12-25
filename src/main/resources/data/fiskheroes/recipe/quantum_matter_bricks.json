@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["##", "##"],
+  "key": { "#": { "item": "fiskheroes:quantum_matter" } },
+  "result": { "id": "fiskheroes:quantum_matter_bricks", "count": 4 }
+}

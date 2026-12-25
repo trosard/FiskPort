@@ -1,0 +1,22 @@
+{
+  "has_precipitation": false,
+  "temperature": 0.5,
+  "downfall": 0.0,
+  "effects": {
+    "fog_color": 2651478,
+    "sky_color": 1850674,
+    "water_color": 3981506,
+    "water_fog_color": 1525820
+  },
+  "spawners": {},
+  "spawn_costs": {},
+  "carvers": {},
+  "features": [
+    [], [], [], [], [], [],
+    [
+      "fiskheroes:ore_tutrite",
+      "fiskheroes:ore_unstable_qm"
+    ],
+    [], [], [], []
+  ]
+}

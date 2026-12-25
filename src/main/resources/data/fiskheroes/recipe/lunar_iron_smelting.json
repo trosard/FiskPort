@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:smelting",
+  "ingredient": { "item": "fiskheroes:lunar_iron_ore" },
+  "result": { "id": "minecraft:iron_ingot" },
+  "experience": 0.6,
+  "cookingtime": 200
+}

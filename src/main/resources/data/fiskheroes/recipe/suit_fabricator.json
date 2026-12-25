@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["GBG", "IWI", "IBI"],
+  "key": { "G": { "item": "fiskheroes:tutridium_gem" }, "W": { "item": "minecraft:glass" }, "I": { "item": "fiskheroes:titanium_ingot" }, "B": { "item": "fiskheroes:titanium_block" } },
+  "result": { "id": "fiskheroes:suit_fabricator", "count": 1 }
+}

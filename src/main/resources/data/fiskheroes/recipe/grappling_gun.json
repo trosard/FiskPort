@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["OI ", "LGI", "BW "],
+  "key": { "I": { "item": "minecraft:iron_ingot" }, "O": { "item": "minecraft:iron_block" }, "B": { "item": "minecraft:stone_button" }, "G": { "item": "fiskheroes:gun_base" }, "W": { "item": "minecraft:spruce_planks" }, "L": { "item": "minecraft:lead" } },
+  "result": { "id": "fiskheroes:grappling_gun", "count": 1 }
+}

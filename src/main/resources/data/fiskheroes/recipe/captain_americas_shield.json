@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" D ", "DVD", " D "],
+  "key": { "D": { "item": "fiskheroes:vibranium_disc" }, "V": { "item": "fiskheroes:vibranium_ingot" } },
+  "result": { "id": "fiskheroes:captain_americas_shield", "count": 1 }
+}

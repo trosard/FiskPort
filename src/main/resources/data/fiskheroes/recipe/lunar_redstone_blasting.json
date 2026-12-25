@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:blasting",
+  "ingredient": { "item": "fiskheroes:lunar_redstone_ore" },
+  "result": { "id": "minecraft:redstone" },
+  "experience": 0.5,
+  "cookingtime": 100
+}

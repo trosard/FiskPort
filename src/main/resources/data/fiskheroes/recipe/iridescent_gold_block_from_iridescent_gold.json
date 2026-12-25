@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["###", "###", "###"],
+  "key": { "#": { "item": "fiskheroes:iridescent_gold" } },
+  "result": { "id": "fiskheroes:iridescent_gold_block", "count": 1 }
+}

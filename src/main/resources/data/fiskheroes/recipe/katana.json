@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["B", "H", "G"],
+  "key": { "G": { "item": "minecraft:gold_nugget" }, "B": { "item": "fiskheroes:sword_blade" }, "H": { "item": "fiskheroes:handle" } },
+  "result": { "id": "fiskheroes:katana", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["###"],
+  "key": { "#": { "item": "fiskheroes:lunar_rock_bricks" } },
+  "result": { "id": "fiskheroes:lunar_rock_brick_slab", "count": 6 }
+}

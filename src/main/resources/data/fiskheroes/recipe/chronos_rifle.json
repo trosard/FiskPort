@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["RI ", " GI", " BC"],
+  "key": { "G": { "item": "fiskheroes:gun_base" }, "R": { "item": "fiskheroes:rifle_base" }, "I": { "item": "minecraft:iron_ingot" }, "C": { "item": "fiskheroes:subatomic_battery" }, "B": { "item": "minecraft:stone_button" } },
+  "result": { "id": "fiskheroes:chronos_rifle", "count": 1 }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["NGN", "GSG", "NGN"],
+  "key": { "G": { "item": "minecraft:gold_ingot" }, "S": { "item": "fiskheroes:creetle_shell" }, "N": { "item": "minecraft:gold_nugget" } },
+  "result": { "id": "fiskheroes:iridescent_gold", "count": 1 }
+}

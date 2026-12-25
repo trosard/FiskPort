@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:smelting",
+  "ingredient": { "item": "fiskheroes:lunar_titanium_ore" },
+  "result": { "id": "fiskheroes:titanium_ingot" },
+  "experience": 0.9,
+  "cookingtime": 200
+}

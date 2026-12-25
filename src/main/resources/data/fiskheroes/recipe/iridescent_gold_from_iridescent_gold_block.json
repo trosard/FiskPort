@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:iridescent_gold_block" }],
+  "result": { "id": "fiskheroes:iridescent_gold", "count": 9 }
+}

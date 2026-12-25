@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["TTT", " I ", "I  "],
+  "key": { "I": { "item": "minecraft:iron_ingot" }, "T": { "item": "fiskheroes:titanium_ingot" } },
+  "result": { "id": "fiskheroes:ruptures_scythe", "count": 1 }
+}

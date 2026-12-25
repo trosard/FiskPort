@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:blasting",
+  "ingredient": { "item": "fiskheroes:tutrite_ore" },
+  "result": { "id": "fiskheroes:raw_tutrite" },
+  "experience": 1,
+  "cookingtime": 100
+}

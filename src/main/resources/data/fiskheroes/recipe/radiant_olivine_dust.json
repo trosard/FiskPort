@@ -1,0 +1,5 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [{ "item": "fiskheroes:olivine_dust" }, { "item": "minecraft:redstone" }],
+  "result": { "id": "fiskheroes:radiant_olivine_dust", "count": 1 }
+}

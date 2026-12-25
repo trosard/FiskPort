@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:blasting",
+  "ingredient": { "item": "fiskheroes:eternium_ore" },
+  "result": { "id": "fiskheroes:eternium_shard" },
+  "experience": 2,
+  "cookingtime": 100
+}

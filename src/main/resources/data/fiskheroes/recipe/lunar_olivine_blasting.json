@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:blasting",
+  "ingredient": { "item": "fiskheroes:lunar_olivine_ore" },
+  "result": { "id": "fiskheroes:olivine" },
+  "experience": 0.3,
+  "cookingtime": 100
+}

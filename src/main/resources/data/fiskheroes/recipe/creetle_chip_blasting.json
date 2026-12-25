@@ -1,0 +1,7 @@
+{
+  "type": "minecraft:blasting",
+  "ingredient": { "item": "fiskheroes:creetle_shell" },
+  "result": { "id": "fiskheroes:creetle_chip" },
+  "experience": 0.4,
+  "cookingtime": 100
+}

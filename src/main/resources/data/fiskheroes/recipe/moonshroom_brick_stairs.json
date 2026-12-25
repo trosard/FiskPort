@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["#  ", "## ", "###"],
+  "key": { "#": { "item": "fiskheroes:moonshroom_bricks" } },
+  "result": { "id": "fiskheroes:moonshroom_brick_stairs", "count": 4 }
+}

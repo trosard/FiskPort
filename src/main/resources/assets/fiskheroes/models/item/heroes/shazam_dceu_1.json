@@ -1,0 +1,1 @@
+{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/heroes/shazam_dceu_1" } }

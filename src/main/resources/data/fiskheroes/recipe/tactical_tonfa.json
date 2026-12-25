@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["HHO", "  H"],
+  "key": { "H": { "item": "fiskheroes:handle" }, "O": { "item": "minecraft:obsidian" } },
+  "result": { "id": "fiskheroes:tactical_tonfa", "count": 1 }
+}

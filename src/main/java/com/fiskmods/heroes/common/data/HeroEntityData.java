@@ -1,0 +1,291 @@
+package com.fiskmods.heroes.common.data;
+
+import com.fiskmods.heroes.FiskHeroes;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.util.Mth;
+import net.neoforged.neoforge.common.util.INBTSerializable;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Per-entity superhero data container replacing 1.7.10 SHEntityData / SHPlayerData / DataContainer.
+ * Stores all built-in FiskHeroes DataVars and dynamic heropack DataVars (fiskheroes:dyn/*).
+ */
+public class HeroEntityData implements INBTSerializable<CompoundTag> {
+    private final Map<String, Object> values = new HashMap<>();
+    private final Map<String, Object> prevValues = new HashMap<>();
+    private final Map<String, Integer> cooldowns = new HashMap<>();
+    private int velocity9Ticks = 0;
+    private boolean dirty = false;
+    private String lastHeroId = "";
+
+    public HeroEntityData() {
+        initDefaults();
+    }
+
+    private void initDefaults() {
+        values.put("fiskheroes:speed", (byte) 4);
+        values.put("fiskheroes:speed_experience_level", (byte) 0);
+        values.put("fiskheroes:speed_experience_total", 0);
+        values.put("fiskheroes:speed_experience_bar", 0.0F);
+        values.put("fiskheroes:scale", 1.0F);
+        prevValues.put("fiskheroes:scale", 1.0F);
+    }
+
+    public static String normalizeKey(String key) {
+        return FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
+    }
+
+    public Object getRaw(String key) {
+        String k = normalizeKey(key);
+        Object val = values.get(k);
+        if (val != null) return val;
+        return DataVarRegistry.getDefaultValue(k);
+    }
+
+    public Object getPrevRaw(String key) {
+        String k = normalizeKey(key);
+        Object val = prevValues.get(k);
+        if (val != null) return val;
+        return getRaw(k);
+    }
+
+    public boolean getBool(String key) {
+        Object o = getRaw(key);
+        return o instanceof Boolean b && b;
+    }
+
+    public float getFloat(String key) {
+        Object o = getRaw(key);
+        return o instanceof Number n ? n.floatValue() : 0.0F;
+    }
+
+    public float getPrevFloat(String key) {
+        Object o = getPrevRaw(key);
+        return o instanceof Number n ? n.floatValue() : getFloat(key);
+    }
+
+    public float getInterpolatedFloat(String key, float partialTick) {
+        return Mth.lerp(partialTick, getPrevFloat(key), getFloat(key));
+    }
+
+    public double getDouble(String key) {
+        Object o = getRaw(key);
+        return o instanceof Number n ? n.doubleValue() : 0.0;
+    }
+
+    public int getInt(String key) {
+        Object o = getRaw(key);
+        return o instanceof Number n ? n.intValue() : 0;
+    }
+
+    public byte getByte(String key) {
+        Object o = getRaw(key);
+        return o instanceof Number n ? n.byteValue() : 0;
+    }
+
+    public String getString(String key) {
+        Object o = getRaw(key);
+        return o != null ? String.valueOf(o) : "";
+    }
+
+    public void set(String key, Object value) {
+        String k = normalizeKey(key);
+        Object coerced = DataVarRegistry.coerceValue(k, value);
+        Object old = values.get(k);
+        if (coerced == null) {
+            if (old != null) {
+                values.remove(k);
+                dirty = true;
+            }
+            return;
+        }
+        if (!coerced.equals(old)) {
+            values.put(k, coerced);
+            dirty = true;
+        }
+    }
+
+    public void setInterpolated(String key, Object value) {
+        String k = normalizeKey(key);
+        set(k, value);
+        Object cur = values.get(k);
+        if (cur != null) {
+            prevValues.put(k, cur);
+        }
+    }
+
+    public void setBool(String key, boolean v) { set(key, v); }
+    public void setFloat(String key, float v) { set(key, v); }
+    public void setInt(String key, int v) { set(key, v); }
+    public void setByte(String key, byte v) { set(key, v); }
+
+    public void incrementFloat(String key, float ticksIncr, float ticksDecr, boolean incr, boolean decr) {
+        String k = normalizeKey(key);
+        float cur = getFloat(k);
+        prevValues.put(k, cur);
+        float next = cur;
+        if (incr && ticksIncr > 0) {
+            next = Math.min(1.0F, cur + 1.0F / ticksIncr);
+            if (next >= 1.0F - 1e-4F) {
+                next = 1.0F;
+            }
+        } else if (decr && ticksDecr > 0) {
+            next = Math.max(0.0F, cur - 1.0F / ticksDecr);
+            if (next <= 1e-4F) {
+                next = 0.0F;
+            }
+        }
+        if (next != cur) {
+            values.put(k, next);
+            dirty = true;
+        }
+    }
+
+    public void snapshotPrevValues() {
+        for (Map.Entry<String, Object> e : values.entrySet()) {
+            if (e.getValue() instanceof Number) {
+                prevValues.put(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    public void resetSuitVars() {
+        for (String key : DataVarRegistry.getResetWithoutSuitKeys()) {
+            Object def = DataVarRegistry.getDefaultValue(key);
+            if (def != null) {
+                set(key, def);
+            } else {
+                values.remove(key);
+                dirty = true;
+            }
+        }
+    }
+
+    public int getCooldown(String abilityId) {
+        return cooldowns.getOrDefault(abilityId, 0);
+    }
+
+    public void setCooldown(String abilityId, int ticks) {
+        if (ticks <= 0) cooldowns.remove(abilityId);
+        else cooldowns.put(abilityId, ticks);
+    }
+
+    public void tickCooldowns() {
+        if (!cooldowns.isEmpty()) {
+            cooldowns.entrySet().removeIf(e -> {
+                int next = e.getValue() - 1;
+                if (next <= 0) return true;
+                e.setValue(next);
+                return false;
+            });
+        }
+        if (velocity9Ticks > 0) {
+            velocity9Ticks--;
+        }
+    }
+
+    public int getVelocity9Ticks() {
+        return velocity9Ticks;
+    }
+
+    public void setVelocity9Ticks(int ticks) {
+        this.velocity9Ticks = Math.max(0, ticks);
+        this.dirty = true;
+    }
+
+    public boolean isDirty() {
+        return dirty;
+    }
+
+    public void clearDirty() {
+        this.dirty = false;
+    }
+
+    public void markDirty() {
+        this.dirty = true;
+    }
+
+    public String getLastHeroId() {
+        return lastHeroId;
+    }
+
+    public void setLastHeroId(String id) {
+        this.lastHeroId = id != null ? id : "";
+    }
+
+    public Map<String, Object> getAllValues() {
+        return Collections.unmodifiableMap(values);
+    }
+
+    public void copyFrom(HeroEntityData other) {
+        this.values.clear();
+        this.values.putAll(other.values);
+        this.prevValues.clear();
+        this.prevValues.putAll(other.prevValues);
+        this.velocity9Ticks = other.velocity9Ticks;
+        this.dirty = true;
+    }
+
+    @Override
+    public CompoundTag serializeNBT(HolderLookup.Provider provider) {
+        return toTag();
+    }
+
+    @Override
+    public void deserializeNBT(HolderLookup.Provider provider, CompoundTag tag) {
+        fromTag(tag);
+    }
+
+    public CompoundTag toTag() {
+        CompoundTag root = new CompoundTag();
+        CompoundTag varsTag = new CompoundTag();
+        for (Map.Entry<String, Object> e : values.entrySet()) {
+            String k = e.getKey();
+            Object v = e.getValue();
+            if (v instanceof Boolean b) varsTag.putBoolean(k, b);
+            else if (v instanceof Byte b) varsTag.putByte(k, b);
+            else if (v instanceof Short s) varsTag.putShort(k, s);
+            else if (v instanceof Integer i) varsTag.putInt(k, i);
+            else if (v instanceof Long l) varsTag.putLong(k, l);
+            else if (v instanceof Float f) varsTag.putFloat(k, f);
+            else if (v instanceof Double d) varsTag.putDouble(k, d);
+            else if (v instanceof String s) varsTag.putString(k, s);
+        }
+        root.put("Vars", varsTag);
+        root.putInt("Velocity9Ticks", velocity9Ticks);
+        return root;
+    }
+
+    public void fromTag(CompoundTag root) {
+        values.clear();
+        initDefaults();
+        if (root.contains("Vars", Tag.TAG_COMPOUND)) {
+            CompoundTag varsTag = root.getCompound("Vars");
+            for (String k : varsTag.getAllKeys()) {
+                byte type = varsTag.getTagType(k);
+                switch (type) {
+                    case Tag.TAG_BYTE -> {
+                        if (DataVarRegistry.isBooleanKey(k)) {
+                            values.put(k, varsTag.getBoolean(k));
+                        } else {
+                            values.put(k, varsTag.getByte(k));
+                        }
+                    }
+                    case Tag.TAG_SHORT -> values.put(k, varsTag.getShort(k));
+                    case Tag.TAG_INT -> values.put(k, varsTag.getInt(k));
+                    case Tag.TAG_LONG -> values.put(k, varsTag.getLong(k));
+                    case Tag.TAG_FLOAT -> values.put(k, varsTag.getFloat(k));
+                    case Tag.TAG_DOUBLE -> values.put(k, varsTag.getDouble(k));
+                    case Tag.TAG_STRING -> values.put(k, varsTag.getString(k));
+                }
+            }
+        }
+        velocity9Ticks = root.getInt("Velocity9Ticks");
+    }
+}

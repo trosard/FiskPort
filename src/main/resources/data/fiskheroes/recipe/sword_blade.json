@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["  T", " T ", "T  "],
+  "key": { "T": { "item": "fiskheroes:titanium_ingot" } },
+  "result": { "id": "fiskheroes:sword_blade", "count": 1 }
+}

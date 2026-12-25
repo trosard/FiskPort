@@ -1,0 +1,1 @@
+{ "parent": "minecraft:block/stairs", "textures": { "bottom": "fiskheroes:block/moonshroom_bricks", "side": "fiskheroes:block/moonshroom_bricks", "top": "fiskheroes:block/moonshroom_bricks" } }

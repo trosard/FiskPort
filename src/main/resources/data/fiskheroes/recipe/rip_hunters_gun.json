@@ -1,0 +1,6 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["IC ", " GI", " BI"],
+  "key": { "C": { "item": "fiskheroes:subatomic_battery" }, "I": { "item": "minecraft:iron_ingot" }, "B": { "item": "minecraft:stone_button" }, "G": { "item": "fiskheroes:gun_base" } },
+  "result": { "id": "fiskheroes:rip_hunters_gun", "count": 1 }
+}
