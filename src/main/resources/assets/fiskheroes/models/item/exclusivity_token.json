@@ -1,1 +1,6 @@
-{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/tutridium_gem" } }
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "fiskheroes:item/patreon_gem"
+  }
+}

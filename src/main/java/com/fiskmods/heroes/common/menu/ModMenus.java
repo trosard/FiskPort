@@ -28,6 +28,18 @@ public class ModMenus {
     public static final DeferredHolder<MenuType<?>, MenuType<DisplayStandMenu>> DISPLAY_STAND =
             MENUS.register("display_stand", () -> IMenuTypeExtension.create(DisplayStandMenu::new));
 
+    public static final DeferredHolder<MenuType<?>, MenuType<SuitAugmentorMenu>> SUIT_AUGMENTOR =
+            MENUS.register("suit_augmentor", () -> IMenuTypeExtension.create(SuitAugmentorMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<BulletPressMenu>> BULLET_PRESS =
+            MENUS.register("bullet_press", () -> IMenuTypeExtension.create(BulletPressMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<QuiverMenu>> QUIVER =
+            MENUS.register("quiver", () -> IMenuTypeExtension.create(QuiverMenu::new));
+
+    public static final DeferredHolder<MenuType<?>, MenuType<AmmoBagMenu>> AMMO_BAG =
+            MENUS.register("ammo_bag", () -> IMenuTypeExtension.create(AmmoBagMenu::new));
+
     public static void register(IEventBus modBus) {
         MENUS.register(modBus);
     }

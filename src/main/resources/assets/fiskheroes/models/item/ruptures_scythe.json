@@ -1,6 +1,3 @@
 {
-  "parent": "minecraft:item/handheld",
-  "textures": {
-    "layer0": "fiskheroes:item/sword_blade_katana"
-  }
+  "parent": "minecraft:builtin/entity"
 }

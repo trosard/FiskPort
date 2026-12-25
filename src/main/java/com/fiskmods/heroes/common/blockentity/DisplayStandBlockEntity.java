@@ -6,6 +6,9 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleContainer;
@@ -21,6 +24,8 @@ public class DisplayStandBlockEntity extends BlockEntity implements MenuProvider
     // 0=Helmet, 1=Chestplate, 2=Leggings, 3=Boots, 4=Hand Weapon, 5=Back Equipment
     public static final int TOTAL_SLOTS = 6;
 
+    private int variant;
+
     private final SimpleContainer inventory = new SimpleContainer(TOTAL_SLOTS) {
         @Override
         public void setChanged() {
@@ -35,6 +40,15 @@ public class DisplayStandBlockEntity extends BlockEntity implements MenuProvider
 
     public SimpleContainer getInventory() {
         return inventory;
+    }
+
+    public int getVariant() {
+        return variant;
+    }
+
+    public void setVariant(int variant) {
+        this.variant = variant;
+        setChanged();
     }
 
     public void swapArmorWithPlayer(Player player) {
@@ -54,6 +68,7 @@ public class DisplayStandBlockEntity extends BlockEntity implements MenuProvider
         NonNullList<ItemStack> items = NonNullList.withSize(TOTAL_SLOTS, ItemStack.EMPTY);
         for (int i = 0; i < TOTAL_SLOTS; i++) items.set(i, inventory.getItem(i));
         ContainerHelper.saveAllItems(tag, items, registries);
+        tag.putInt("Variant", variant);
     }
 
     @Override
@@ -62,6 +77,26 @@ public class DisplayStandBlockEntity extends BlockEntity implements MenuProvider
         NonNullList<ItemStack> items = NonNullList.withSize(TOTAL_SLOTS, ItemStack.EMPTY);
         ContainerHelper.loadAllItems(tag, items, registries);
         for (int i = 0; i < TOTAL_SLOTS; i++) inventory.setItem(i, items.get(i));
+        variant = tag.getInt("Variant");
+    }
+
+    @Override
+    public void setChanged() {
+        super.setChanged();
+        if (level != null && !level.isClientSide) {
+            BlockState state = getBlockState();
+            level.sendBlockUpdated(worldPosition, state, state, 3);
+        }
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        return saveWithoutMetadata(registries);
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
     }
 
     @Override

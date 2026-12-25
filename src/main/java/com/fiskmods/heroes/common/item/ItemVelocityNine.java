@@ -44,6 +44,11 @@ public class ItemVelocityNine extends Item {
     }
 
     @Override
+    public boolean isFoil(ItemStack stack) {
+        return true;
+    }
+
+    @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.literal("Grants temporary Super-Speed (60s)").withStyle(ChatFormatting.AQUA));
     }

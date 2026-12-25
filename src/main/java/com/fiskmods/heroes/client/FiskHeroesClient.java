@@ -6,10 +6,16 @@ import com.fiskmods.heroes.client.render.*;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.model.TabulaModelRegistry;
+import com.fiskmods.heroes.client.render.tile.BulletItemRenderer;
 import com.fiskmods.heroes.client.render.tile.CapsShieldItemRenderer;
+import com.fiskmods.heroes.client.render.tile.DisplayStandBlockEntityRenderer;
+import com.fiskmods.heroes.client.render.tile.DisplayStandItemRenderer;
+import com.fiskmods.heroes.client.render.tile.Equipment3DItemRenderer;
 import com.fiskmods.heroes.client.render.tile.FiskTagWeaponItemRenderer;
 import com.fiskmods.heroes.client.render.tile.FiskTileItemRenderer;
+import com.fiskmods.heroes.client.render.tile.FlashRingItemRenderer;
 import com.fiskmods.heroes.client.render.tile.HeroArmorItemRenderer;
+import com.fiskmods.heroes.client.render.tile.MiniSuitItemRenderer;
 import com.fiskmods.heroes.client.render.tile.SuitDatabaseBlockEntityRenderer;
 import com.fiskmods.heroes.client.render.tile.SuitFabricatorBlockEntityRenderer;
 import com.fiskmods.heroes.client.render.trail.SpeedsterTrailManager;
@@ -26,15 +32,23 @@ import com.fiskmods.heroes.common.entity.ModEntities;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroRegistry;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
+import com.fiskmods.heroes.common.item.ItemMetahumanLog;
+import com.fiskmods.heroes.common.item.ItemSuitDrive;
+import com.fiskmods.heroes.common.item.ItemVariantSimple;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.TrickArrowType;
 import com.fiskmods.heroes.common.menu.ModMenus;
 import com.fiskmods.heroes.common.network.OpenSuitDatabaseScreenPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.neoforged.neoforge.client.event.RegisterColorHandlersEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.minecraft.client.renderer.entity.ArmorStandRenderer;
 import net.minecraft.client.renderer.entity.NoopRenderer;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.item.ItemProperties;
 import net.minecraft.client.resources.PlayerSkin;
@@ -55,6 +69,7 @@ import net.neoforged.neoforge.event.AddPackFindersEvent;
 @Mod(value = FiskHeroes.MODID, dist = Dist.CLIENT)
 public class FiskHeroesClient {
     public static final ResourceLocation HERO_ICON_PROPERTY = FiskHeroes.id("hero_icon");
+    public static final ResourceLocation VARIANT_PROPERTY = FiskHeroes.id("variant");
 
     public FiskHeroesClient(IEventBus modBus) {
         modBus.addListener(this::onClientSetup);
@@ -64,7 +79,9 @@ public class FiskHeroesClient {
         modBus.addListener(this::onRegisterEntityRenderers);
         modBus.addListener(this::onAddLayers);
         modBus.addListener(this::onRegisterClientExtensions);
+        modBus.addListener(this::onRegisterItemColors);
         modBus.addListener(this::onAddPackFinders);
+        modBus.addListener(ModDimensionEffects::register);
         NeoForge.EVENT_BUS.register(new ClientInputHandler());
         NeoForge.EVENT_BUS.register(new HeroFirstPersonHandRenderer());
         NeoForge.EVENT_BUS.register(new HeroWorldEffectsRenderer());
@@ -116,6 +133,75 @@ public class FiskHeroesClient {
             }
         };
         event.registerItem(shieldExt, ModItems.CAPTAIN_AMERICAS_SHIELD.get());
+
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return BulletItemRenderer.INSTANCE;
+            }
+        }, ModItems.BULLET.get());
+
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return FlashRingItemRenderer.INSTANCE;
+            }
+        }, ModItems.FLASH_RING.get());
+
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return MiniSuitItemRenderer.INSTANCE;
+            }
+        }, ModItems.MINI_SUIT.get());
+
+        IClientItemExtensions displayExt = new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return DisplayStandItemRenderer.INSTANCE;
+            }
+        };
+        event.registerItem(displayExt,
+                ModBlocks.DISPLAY_STAND.get().asItem(),
+                ModBlocks.GLASS_DISPLAY_STAND.get().asItem(),
+                ModBlocks.CLAY_DISPLAY_STAND.get().asItem(),
+                ModBlocks.WOOD_DISPLAY_STAND.get().asItem(),
+                ModItems.DISPLAY_CASE.get());
+
+        IClientItemExtensions equip3dExt = new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return Equipment3DItemRenderer.INSTANCE;
+            }
+        };
+        event.registerItem(equip3dExt,
+                ModItems.TACHYON_PROTOTYPE.get(),
+                ModItems.TACHYON_DEVICE.get(),
+                ModItems.COLD_GUN.get(),
+                ModItems.HEAT_GUN.get(),
+                ModItems.RIP_HUNTERS_GUN.get(),
+                ModItems.CHRONOS_RIFLE.get(),
+                ModItems.GRAPPLING_GUN.get(),
+                ModItems.DESERT_EAGLE.get(),
+                ModItems.BERETTA_93R.get(),
+                ModItems.KATANA.get(),
+                ModItems.CHOKUTO.get(),
+                ModItems.SCIMITAR.get(),
+                ModItems.TACTICAL_TONFA.get(),
+                ModItems.BO_STAFF.get(),
+                ModItems.RUPTURES_SCYTHE.get());
+    }
+
+    private void onRegisterItemColors(RegisterColorHandlersEvent.Item event) {
+        // Always include full 0xFF alpha in MC 1.21.1!
+        event.register((stack, tintIndex) -> tintIndex == 0 ? 0xFF610000 : 0xFFFFFFFF, ModItems.VELOCITY_NINE.get());
+        event.register((stack, tintIndex) -> {
+            if (tintIndex == 0 && TrickArrowType.fromStack(stack) == TrickArrowType.VIAL) {
+                PotionContents pc = stack.get(DataComponents.POTION_CONTENTS);
+                return 0xFF000000 | (pc != null ? pc.getColor() : 0x385DC6);
+            }
+            return 0xFFFFFFFF;
+        }, ModItems.TRICK_ARROW.get());
     }
 
     private void onRegisterEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
@@ -128,8 +214,15 @@ public class FiskHeroesClient {
         event.registerEntityRenderer(ModEntities.TRICK_ARROW.get(), TrickArrowRenderer::new);
         event.registerEntityRenderer(ModEntities.GRAPPLE_HOOK.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0xCCDDEE, 0.12F, true));
         event.registerEntityRenderer(ModEntities.WEB_ROPE.get(), NoopRenderer::new);
+        event.registerEntityRenderer(ModEntities.SPELL_DUPLICATE.get(), SpellDuplicateRenderer::new);
+        event.registerEntityRenderer(ModEntities.SHADOW_DOME.get(), ShadowDomeRenderer::new);
+        event.registerEntityRenderer(ModEntities.GRAVITY_WAVE.get(), GravityWaveRenderer::new);
+        event.registerEntityRenderer(ModEntities.CACTUS_MINION.get(), CactusMinionRenderer::new);
+        event.registerEntityRenderer(ModEntities.CREETLE.get(), CreetleRenderer::new);
+        event.registerEntityRenderer(ModEntities.ROTTEN_TOMATO.get(), ThrownItemRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.SUIT_DATABASE.get(), SuitDatabaseBlockEntityRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.SUIT_FABRICATOR.get(), SuitFabricatorBlockEntityRenderer::new);
+        event.registerBlockEntityRenderer(ModBlockEntities.DISPLAY_STAND.get(), DisplayStandBlockEntityRenderer::new);
     }
 
     private void onAddLayers(EntityRenderersEvent.AddLayers event) {
@@ -150,6 +243,10 @@ public class FiskHeroesClient {
         event.register(ModMenus.SUIT_DATABASE.get(), SuitDatabaseScreen::new);
         event.register(ModMenus.SUIT_ITERATOR.get(), SuitIteratorScreen::new);
         event.register(ModMenus.DISPLAY_STAND.get(), DisplayStandScreen::new);
+        event.register(ModMenus.SUIT_AUGMENTOR.get(), SuitAugmentorScreen::new);
+        event.register(ModMenus.BULLET_PRESS.get(), BulletPressScreen::new);
+        event.register(ModMenus.QUIVER.get(), QuiverScreen::new);
+        event.register(ModMenus.AMMO_BAG.get(), AmmoBagScreen::new);
     }
 
     private void onClientSetup(FMLClientSetupEvent event) {
@@ -161,6 +258,7 @@ public class FiskHeroesClient {
                     Minecraft.getInstance().setScreen(new HeroTreeScreen(payload.pos()));
                 }
             };
+            ItemMetahumanLog.OPEN_LOG_CLIENT = () -> Minecraft.getInstance().setScreen(new MetahumanLogScreen());
             HeroRendererRegistry.INSTANCE.loadAll();
             TabulaModelRegistry.INSTANCE.loadAll();
             FiskTagWeaponRendererRegistry.INSTANCE.loadAll();
@@ -180,6 +278,19 @@ public class FiskHeroesClient {
                     return (float) HeroRegistry.INSTANCE.getIconIndex(iter.hero);
                 });
             }
+            ItemProperties.register(ModItems.SUIT_UPGRADE.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) ItemVariantSimple.getVariant(stack));
+            ItemProperties.register(ModItems.VIBRANIUM_DISC.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) ItemVariantSimple.getVariant(stack));
+            ItemProperties.register(ModItems.SWORD_BLADE.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) ItemVariantSimple.getVariant(stack));
+            ItemProperties.register(ModItems.QUIVER.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) ItemVariantSimple.getVariant(stack));
+            ItemProperties.register(ModItems.TRICK_ARROW.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) TrickArrowType.fromStack(stack).id);
+            ItemProperties.register(ModItems.SUIT_DATA_DRIVE.get(), VARIANT_PROPERTY,
+                    (stack, level, entity, seed) -> (float) (ItemSuitDrive.getColorIndex(stack)
+                            + (ItemSuitDrive.getSuitIds(stack).isEmpty() ? 0 : 16)));
         });
     }
 

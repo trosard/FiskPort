@@ -8,6 +8,7 @@ import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.ModEntities;
 import com.fiskmods.heroes.common.event.HeroEventHandler;
+import com.fiskmods.heroes.common.fabricator.FabricatorCriteriaTracker;
 import com.fiskmods.heroes.common.item.ModArmorMaterials;
 import com.fiskmods.heroes.common.item.ModCreativeTabs;
 import com.fiskmods.heroes.common.item.ModItems;
@@ -31,7 +32,7 @@ import java.nio.file.Path;
 public class FiskHeroes {
     public static final String MODID = "fiskheroes";
     public static final String NAME = "FiskPort";
-    public static final String VERSION = "2.4.0-r25";
+    public static final String VERSION = "2.4.0-r29";
     public static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
     public FiskHeroes(IEventBus modEventBus, ModContainer modContainer) {
@@ -52,6 +53,7 @@ public class FiskHeroes {
         modEventBus.addListener(this::onCommonSetup);
 
         NeoForge.EVENT_BUS.register(new HeroEventHandler());
+        NeoForge.EVENT_BUS.register(new FabricatorCriteriaTracker());
         NeoForge.EVENT_BUS.register(new ModCommands());
     }
 

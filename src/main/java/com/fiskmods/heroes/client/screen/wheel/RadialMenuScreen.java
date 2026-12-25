@@ -36,6 +36,7 @@ public abstract class RadialMenuScreen<T> extends Screen {
     protected float cellBorder = 0.0F;
     protected float progress = 1.0F;
     protected float alpha = 0.4F;
+    protected int openTicks = 0;
 
     protected RadialMenuScreen(Component title, List<T> items) {
         super(title);
@@ -59,9 +60,14 @@ public abstract class RadialMenuScreen<T> extends Screen {
         // Override 1.21.1 default menu blur for crisp radial overlay
     }
 
+    protected boolean shouldCloseOnKeyRelease() {
+        return true;
+    }
+
     @Override
     public void tick() {
         super.tick();
+        openTicks++;
         if (minecraft == null || minecraft.player == null) {
             onClose();
             return;
@@ -71,7 +77,7 @@ public abstract class RadialMenuScreen<T> extends Screen {
             onClose();
             return;
         }
-        if (!isKeyMappingHeld(key)) {
+        if (shouldCloseOnKeyRelease() && !isKeyMappingHeld(key)) {
             RadialEntry<T> sel = slotSelected;
             onClose();
             if (sel != null) {

@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "QEQ",
+    "ESE",
+    "QEQ"
+  ],
+  "key": {
+    "Q": {
+      "item": "fiskheroes:quantum_matter"
+    },
+    "E": {
+      "item": "minecraft:ender_pearl"
+    },
+    "S": {
+      "item": "minecraft:soul_sand"
+    }
+  },
+  "result": {
+    "id": "fiskheroes:nexus_soil",
+    "count": 4
+  }
+}

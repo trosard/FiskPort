@@ -1,6 +1,8 @@
 package com.fiskmods.heroes.client.screen.wheel;
 
 import com.fiskmods.heroes.client.SHKeyBinds;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.network.AbilityActionPayload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.ChatFormatting;
@@ -11,6 +13,7 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -26,11 +29,27 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
 
     private float open = 0.0F;
     private float prevOpen = 0.0F;
+    private boolean tapOpenMode = false;
+    private boolean sawKeyReleased = false;
 
     public WeaponWheelScreen(List<WeaponSlot> weapons) {
         super(Component.literal("Weapon Wheel"), weapons);
         this.innerRadius = 0.5F;
         this.cellBorder = 1.0F;
+    }
+
+    @Override
+    protected boolean shouldCloseOnKeyRelease() {
+        return !tapOpenMode && openTicks >= 6;
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (tapOpenMode && sawKeyReleased && SHKeyBinds.WEAPON.matches(keyCode, scanCode)) {
+            onClose();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
@@ -40,10 +59,36 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
 
     @Override
     public void tick() {
+        boolean held = isKeyMappingHeld(SHKeyBinds.WEAPON);
+        if (!held) {
+            if (!tapOpenMode && openTicks < 6 && slotSelected == null) {
+                tapOpenMode = true;
+            }
+            sawKeyReleased = true;
+        }
         super.tick();
         prevOpen = open;
         open -= (open - 1.0F) * 0.5F;
         if (open > 0.999F) open = 1.0F;
+
+        if (minecraft != null && minecraft.player != null) {
+            Hero hero = HeroTracker.get(minecraft.player);
+            if (hero != null && !hero.getWeaponEntries().isEmpty()) {
+                ItemStack[] weapons = HeroTracker.getEquippedWeapons(minecraft.player, hero);
+                List<Hero.WeaponEntry> entries = hero.getWeaponEntries();
+                for (int i = 0; i < slots.size(); i++) {
+                    RadialEntry<WeaponSlot> entry = slots.get(i);
+                    int wIdx = entry.value.index();
+                    if (wIdx >= 0 && wIdx < entries.size()) {
+                        ItemStack stored = (weapons != null && wIdx < weapons.length && weapons[wIdx] != null) ? weapons[wIdx] : ItemStack.EMPTY;
+                        boolean avail = !stored.isEmpty();
+                        ItemStack disp = avail ? stored : entries.get(wIdx).resolveTemplate();
+                        if (disp.isEmpty()) disp = entry.value.stack();
+                        slots.set(i, new RadialEntry<>(entry.index, new WeaponSlot(wIdx, disp, avail)));
+                    }
+                }
+            }
+        }
     }
 
     @Override
@@ -72,8 +117,13 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
 
         if (selected) {
             String label = stack.getHoverName().getString();
+            boolean canSocket = !value.available() && canPlayerSocket(value.index());
             if (!value.available()) {
-                label = ChatFormatting.GRAY.toString() + ChatFormatting.ITALIC + label;
+                if (canSocket) {
+                    label = ChatFormatting.GOLD + label + " (Socket)";
+                } else {
+                    label = ChatFormatting.GRAY.toString() + ChatFormatting.ITALIC + label;
+                }
             }
             float f = Mth.clamp(((float) Math.toDegrees(angle) - 70.0F) / 40.0F, 0.0F, 1.0F);
             float tx = xPos - (f * font.width(label) - Mth.cos(angle) * 5.0F);
@@ -84,7 +134,7 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
 
         float ix = (xPos - cx) * 0.75F + cx;
         float iy = (yPos - cy) * 0.75F + cy;
-        float brightness = value.available() ? 1.0F : 0.5F;
+        float brightness = value.available() ? 1.0F : (canPlayerSocket(value.index()) ? 0.78F : 0.5F);
 
         gui.pose().pushPose();
         gui.pose().translate(ix, iy, 100.0F);
@@ -95,9 +145,25 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
         gui.pose().popPose();
     }
 
+    private boolean canPlayerSocket(int weaponIndex) {
+        if (minecraft == null || minecraft.player == null) return false;
+        Player player = minecraft.player;
+        Hero hero = HeroTracker.get(player);
+        if (hero == null || weaponIndex < 0 || weaponIndex >= hero.getWeaponEntries().size()) return false;
+        Hero.WeaponEntry entry = hero.getWeaponEntries().get(weaponIndex);
+        if (!player.getMainHandItem().isEmpty() && entry.matches(player.getMainHandItem())) return true;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack inv = player.getInventory().getItem(i);
+            if (!inv.isEmpty() && entry.matches(inv)) return true;
+        }
+        return false;
+    }
+
     @Override
     protected void onSelected(int index, WeaponSlot value, boolean mouseClicked) {
-        if (!value.available()) return;
+        if (!mouseClicked && !value.available() && !canPlayerSocket(value.index())) {
+            return;
+        }
         onClose();
         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_EQUIP_WEAPON, value.index(), true));
@@ -111,7 +177,11 @@ public class WeaponWheelScreen extends RadialMenuScreen<WeaponWheelScreen.Weapon
     @Override
     protected int getColor(int index, WeaponSlot value, boolean selected) {
         if (selected) {
-            return value.available() ? 0xFFFFFF : 0x747474;
+            if (value.available()) return 0xFFFFFF;
+            return canPlayerSocket(value.index()) ? 0xD4AF37 : 0x747474;
+        }
+        if (!value.available() && canPlayerSocket(value.index())) {
+            return 0x4A4220;
         }
         return super.getColor(index, value, selected);
     }

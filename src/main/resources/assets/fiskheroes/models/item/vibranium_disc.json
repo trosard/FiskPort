@@ -1,1 +1,26 @@
-{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/tutridium_gem" } }
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "fiskheroes:item/vibranium_disc_normal"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "fiskheroes:variant": 0.0
+      },
+      "model": "fiskheroes:item/vibranium_disc_normal"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 1.0
+      },
+      "model": "fiskheroes:item/vibranium_disc_red"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 2.0
+      },
+      "model": "fiskheroes:item/vibranium_disc_blue"
+    }
+  ]
+}

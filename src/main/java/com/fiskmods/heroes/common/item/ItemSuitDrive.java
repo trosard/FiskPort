@@ -18,8 +18,34 @@ import java.util.Collections;
 import java.util.List;
 
 public class ItemSuitDrive extends Item {
+    public static final String[] DYE_UNLOC_NAMES = {
+            "black", "red", "green", "brown", "blue", "purple", "cyan", "silver",
+            "gray", "pink", "lime", "yellow", "lightBlue", "magenta", "orange", "white"
+    };
+    public static final String[] DYE_TEXTURE_NAMES = {
+            "black", "red", "green", "brown", "blue", "purple", "cyan", "silver",
+            "gray", "pink", "lime", "yellow", "light_blue", "magenta", "orange", "white"
+    };
+
     public ItemSuitDrive(Properties properties) {
         super(properties.stacksTo(1));
+    }
+
+    public static int getColorIndex(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return 0;
+        Integer v = stack.get(ModDataComponents.VARIANT.get());
+        return v != null ? Math.max(0, Math.min(15, v)) : 0;
+    }
+
+    public static ItemStack createColored(int colorIndex) {
+        ItemStack stack = new ItemStack(ModItems.SUIT_DATA_DRIVE.get());
+        stack.set(ModDataComponents.VARIANT.get(), Math.max(0, Math.min(15, colorIndex)));
+        return stack;
+    }
+
+    @Override
+    public String getDescriptionId(ItemStack stack) {
+        return super.getDescriptionId(stack) + "." + DYE_UNLOC_NAMES[getColorIndex(stack)];
     }
 
     public static List<String> getSuitIds(ItemStack stack) {

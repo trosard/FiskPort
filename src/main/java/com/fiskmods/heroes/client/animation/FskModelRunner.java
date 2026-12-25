@@ -426,7 +426,7 @@ public final class FskModelRunner {
         for (int i = 0; i < animData.slots.length; i++) {
             script.assign("data_" + i, animData.slots[i]);
         }
-        if (animData.slots[2] == 0.0) {
+        if (!animData.isSlotLoaded(2)) {
             script.assign("data_2", scale);
         }
         script.assign("limbSwing", limbSwing);

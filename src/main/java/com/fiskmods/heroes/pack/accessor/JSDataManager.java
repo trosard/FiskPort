@@ -3,12 +3,14 @@ package com.fiskmods.heroes.pack.accessor;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public enum JSDataManager {
     INSTANCE;
@@ -29,8 +32,8 @@ public enum JSDataManager {
     public static class JSCompoundTag {
         public final Map<String, Object> map = new LinkedHashMap<>();
         private final ItemStack backingStack;
-        private final CompoundTag backingTag;
-        private final JSCompoundTag parentRoot;
+        private CompoundTag backingTag;
+        private JSCompoundTag parentRoot;
 
         public JSCompoundTag() {
             this.backingStack = null;
@@ -55,6 +58,16 @@ public enum JSDataManager {
             if (suit != null && suit.heroType() != null && !suit.heroType().isEmpty() && !copy.contains("HeroType")) {
                 copy.putString("HeroType", suit.heroType());
             }
+            if (Boolean.TRUE.equals(stack.get(ModDataComponents.DUAL_WIELD.get())) && !copy.contains("Dual")) {
+                copy.putByte("Dual", (byte) 1);
+            }
+            if (Boolean.TRUE.equals(stack.get(ModDataComponents.ELECTROMAGNETIC.get())) && !copy.contains("Electromagnetic")) {
+                copy.putByte("Electromagnetic", (byte) 1);
+            }
+            String storedHero = stack.get(ModDataComponents.STORED_HERO.get());
+            if (storedHero != null && !storedHero.isEmpty() && !copy.contains("Suit")) {
+                copy.putString("Suit", storedHero);
+            }
             return new JSCompoundTag(copy, stack, null);
         }
 
@@ -63,6 +76,16 @@ public enum JSDataManager {
                 parentRoot.flush();
             } else if (backingStack != null && !backingStack.isEmpty() && backingTag != null) {
                 backingStack.set(DataComponents.CUSTOM_DATA, CustomData.of(backingTag.copy()));
+                if (backingStack.getItem() instanceof ItemHeroArmor && backingTag.contains("HeroType", Tag.TAG_STRING)) {
+                    String newHeroType = backingTag.getString("HeroType");
+                    ModDataComponents.HeroSuitComponent cur = backingStack.get(ModDataComponents.HERO_SUIT.get());
+                    if (newHeroType != null && !newHeroType.isEmpty() && (cur == null || !newHeroType.equals(cur.heroType()))) {
+                        ModDataComponents.HeroSuitComponent updated = cur != null
+                                ? cur.withHeroType(newHeroType)
+                                : new ModDataComponents.HeroSuitComponent(newHeroType, 0, false, 0);
+                        backingStack.set(ModDataComponents.HERO_SUIT.get(), updated);
+                    }
+                }
             }
         }
 
@@ -147,7 +170,12 @@ public enum JSDataManager {
         public void setCompoundTag(String key, Object val) {
             if (backingTag != null) {
                 if (val instanceof JSCompoundTag t) {
-                    backingTag.put(key, t.toCompoundTag());
+                    CompoundTag child = t.toCompoundTag();
+                    backingTag.put(key, child);
+                    if (t.backingTag == null && t.backingStack == null) {
+                        t.backingTag = child;
+                        t.parentRoot = rootForChildren();
+                    }
                 } else if (val instanceof CompoundTag ct) {
                     backingTag.put(key, ct.copy());
                 }
@@ -160,7 +188,12 @@ public enum JSDataManager {
         public void setTagList(String key, Object val) {
             if (backingTag != null) {
                 if (val instanceof JSTagList l) {
-                    backingTag.put(key, l.toListTag());
+                    ListTag lt = l.toListTag();
+                    backingTag.put(key, lt);
+                    if (l.backingList == null) {
+                        l.backingList = lt;
+                        l.parentRoot = rootForChildren();
+                    }
                 } else if (val instanceof ListTag lt) {
                     backingTag.put(key, lt.copy());
                 }
@@ -304,18 +337,21 @@ public enum JSDataManager {
      */
     public static class JSTagList {
         public final List<Object> list = new ArrayList<>();
-        private final JSCompoundTag parentRoot;
+        private ListTag backingList;
+        private JSCompoundTag parentRoot;
 
         public JSTagList() {
+            this.backingList = null;
             this.parentRoot = null;
         }
 
-        private JSTagList(JSCompoundTag parentRoot) {
+        private JSTagList(ListTag backingList, JSCompoundTag parentRoot) {
+            this.backingList = backingList;
             this.parentRoot = parentRoot;
         }
 
         public static JSTagList fromListTag(ListTag lt, JSCompoundTag parentRoot) {
-            JSTagList out = new JSTagList(parentRoot);
+            JSTagList out = new JSTagList(lt, parentRoot);
             for (int i = 0; i < lt.size(); i++) {
                 Tag el = lt.get(i);
                 if (el instanceof CompoundTag ct) {
@@ -329,12 +365,31 @@ public enum JSDataManager {
             return out;
         }
 
+        private static Tag toTagElement(Object tag) {
+            if (tag instanceof JSCompoundTag t) return t.toCompoundTag();
+            if (tag instanceof CompoundTag ct) return ct.copy();
+            if (tag instanceof Tag nbt) return nbt.copy();
+            return StringTag.valueOf(String.valueOf(tag));
+        }
+
         public void appendTag(Object tag) {
-            if (tag != null) list.add(tag);
+            if (tag != null) {
+                list.add(tag);
+                if (backingList != null) {
+                    backingList.add(toTagElement(tag));
+                    if (parentRoot != null) parentRoot.flush();
+                }
+            }
         }
 
         public void removeTag(int index) {
-            if (index >= 0 && index < list.size()) list.remove(index);
+            if (index >= 0 && index < list.size()) {
+                list.remove(index);
+                if (backingList != null && index < backingList.size()) {
+                    backingList.remove(index);
+                    if (parentRoot != null) parentRoot.flush();
+                }
+            }
         }
 
         public int tagCount() { return list.size(); }
@@ -450,11 +505,44 @@ public enum JSDataManager {
 
     // --- NBT / Coords factory & mutator methods used by external HeroPacks ---
 
+    private static final Pattern LEGACY_LIST_INDEX_PATTERN = Pattern.compile("(?<=[\\[,])\\s*\\d+\\s*:");
+
+    public static String normalizeLegacySnbt(String snbt) {
+        if (snbt == null) return "{}";
+        return LEGACY_LIST_INDEX_PATTERN.matcher(snbt.trim()).replaceAll("");
+    }
+
     public JSCompoundTag newCompoundTag() {
         return new JSCompoundTag();
     }
 
+    public JSCompoundTag newCompoundTag(String snbt) {
+        if (snbt == null || snbt.isBlank()) return new JSCompoundTag();
+        try {
+            CompoundTag parsed = TagParser.parseTag(normalizeLegacySnbt(snbt));
+            return new JSCompoundTag(parsed, null, null);
+        } catch (Throwable ignored) {
+            return new JSCompoundTag();
+        }
+    }
+
     public JSTagList newTagList() {
+        return new JSTagList();
+    }
+
+    public JSTagList newTagList(String snbt) {
+        if (snbt == null || snbt.isBlank()) return new JSTagList();
+        try {
+            String cleaned = normalizeLegacySnbt(snbt);
+            CompoundTag wrapper = TagParser.parseTag("{L:" + cleaned + "}");
+            if (wrapper.contains("L", Tag.TAG_LIST)) {
+                Tag raw = wrapper.get("L");
+                if (raw instanceof ListTag lt) {
+                    return JSTagList.fromListTag(lt, null);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         return new JSTagList();
     }
 

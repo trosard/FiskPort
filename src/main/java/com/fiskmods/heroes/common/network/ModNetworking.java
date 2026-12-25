@@ -4,6 +4,8 @@ import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -97,8 +99,27 @@ public class ModNetworking {
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, new PlayHeroSoundPayload(entity.getId(), soundEventId, isBeam));
     }
 
+    private static Hero.SoundOverrideProfile getActiveSoundOverride(LivingEntity entity, Hero hero) {
+        if (entity == null || hero == null) return null;
+        HeroIteration iter = HeroTracker.iter(entity);
+        if (iter == null || iter.hero != hero) return null;
+        String soundKey = iter.getSoundKey();
+        if (soundKey == null || soundKey.isEmpty()) return null;
+        return hero.getSoundOverride(soundKey);
+    }
+
     public static boolean dispatchHeroSound(LivingEntity entity, Hero hero, String trigger) {
         if (entity == null || entity.level().isClientSide || hero == null || trigger == null) return false;
+        Hero.SoundOverrideProfile override = getActiveSoundOverride(entity, hero);
+        if (override != null) {
+            Set<String> overridden = override.getSuitSounds(trigger);
+            if (!overridden.isEmpty()) {
+                for (String ev : overridden) {
+                    playHeroSound(entity, ev, false);
+                }
+                return true;
+            }
+        }
         Set<String> events = hero.getSoundEvents(trigger);
         if (events.isEmpty()) return false;
         for (String ev : events) {
@@ -109,6 +130,22 @@ public class ModNetworking {
 
     public static boolean dispatchModifierSound(LivingEntity entity, ModifierEntry entry, String trigger, boolean isBeam) {
         if (entity == null || entity.level().isClientSide || entry == null || trigger == null) return false;
+        Hero hero = HeroTracker.get(entity);
+        Hero.SoundOverrideProfile override = getActiveSoundOverride(entity, hero);
+        if (override != null && entry.getPower() != null) {
+            Set<String> overridden = override.getModifierSounds(
+                    entry.getPower().getName(),
+                    entry.modifier.getName(),
+                    entry.id,
+                    trigger
+            );
+            if (!overridden.isEmpty()) {
+                for (String ev : overridden) {
+                    playHeroSound(entity, ev, isBeam);
+                }
+                return true;
+            }
+        }
         List<String> events = entry.getSoundEvents(trigger);
         if (events.isEmpty()) return false;
         for (String ev : events) {

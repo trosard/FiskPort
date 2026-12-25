@@ -1,1 +1,3 @@
-{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/suit_core" } }
+{
+  "parent": "minecraft:builtin/entity"
+}

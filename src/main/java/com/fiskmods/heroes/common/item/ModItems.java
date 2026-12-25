@@ -59,14 +59,17 @@ public class ModItems {
 
     // --- General Items & Materials ---
     public static final DeferredItem<Item> SUIT_CORE = regItem("suit_core", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> SUIT_UPGRADE = regItem("suit_upgrade", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> SUIT_UPGRADE = regItem("suit_upgrade", () -> new ItemVariantSimple(new Item.Properties(),
+            "item.fiskheroes.suit_upgrade_0", "item.fiskheroes.suit_upgrade_1", "item.fiskheroes.suit_upgrade_2",
+            "item.fiskheroes.suit_upgrade_3", "item.fiskheroes.suit_upgrade_4"));
     public static final DeferredItem<Item> SUIT_DATA_DRIVE = regItem("suit_data_drive", () -> new ItemSuitDrive(new Item.Properties()));
-    public static final DeferredItem<Item> METAHUMAN_LOG = regItem("metahuman_log", () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<Item> METAHUMAN_LOG = regItem("metahuman_log", () -> new ItemMetahumanLog(new Item.Properties()));
     public static final DeferredItem<Item> DEBUG_BOOK = ITEMS.register("debug_book", () -> new Item(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> TUTRIDIUM_GEM = regItem("tutridium_gem", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> RAW_VIBRANIUM = regItem("raw_vibranium", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> VIBRANIUM_INGOT = regItem("vibranium_ingot", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> VIBRANIUM_DISC = regItem("vibranium_disc", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> VIBRANIUM_DISC = regItem("vibranium_disc", () -> new ItemVariantSimple(new Item.Properties(),
+            "item.vibranium_disc.normal.name", "item.vibranium_disc.red.name", "item.vibranium_disc.blue.name"));
     public static final DeferredItem<Item> TITANIUM_INGOT = regItem("titanium_ingot", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> TITANIUM_NUGGET = regItem("titanium_nugget", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> GOLD_TITANIUM_INGOT = regItem("gold_titanium_ingot", () -> new Item(new Item.Properties()));
@@ -81,7 +84,8 @@ public class ModItems {
     public static final DeferredItem<Item> RADIANT_OLIVINE_DUST = regItem("radiant_olivine_dust", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> GUN_BASE = regItem("gun_base", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> RIFLE_BASE = regItem("rifle_base", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> SWORD_BLADE = regItem("sword_blade", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> SWORD_BLADE = regItem("sword_blade", () -> new ItemVariantSimple(new Item.Properties(),
+            "item.sword_blade.katana.name", "item.sword_blade.scimitar.name"));
     public static final DeferredItem<Item> HANDLE = regItem("handle", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> MOONSHROOM_ROD = regItem("moonshroom_rod", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> CREETLE_SHELL = regItem("creetle_shell", () -> new Item(new Item.Properties()));
@@ -92,7 +96,7 @@ public class ModItems {
     public static final DeferredItem<Item> TOMATO_SEEDS = regItem("tomato_seeds", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> TOMATO = regItem("tomato", () -> new Item(new Item.Properties()
             .food(new FoodProperties.Builder().nutrition(4).saturationModifier(0.3F).build())));
-    public static final DeferredItem<Item> ROTTEN_TOMATO = regItem("rotten_tomato", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> ROTTEN_TOMATO = regItem("rotten_tomato", () -> new ItemRottenTomato(new Item.Properties()));
     public static final DeferredItem<Item> TOMATO_SAUCE = regItem("tomato_sauce", () -> new Item(new Item.Properties()
             .stacksTo(16)
             .food(new FoodProperties.Builder().nutrition(5).saturationModifier(0.4F).build())));
@@ -102,7 +106,7 @@ public class ModItems {
 
     // --- Equipment & Weapons ---
     public static final DeferredItem<Item> FLASH_RING = regEquip("flash_ring", () -> new ItemFlashRing(new Item.Properties()));
-    public static final DeferredItem<Item> MINI_SUIT = regEquip("mini_suit", () -> new Item(new Item.Properties().stacksTo(1)));
+    public static final DeferredItem<Item> MINI_SUIT = regEquip("mini_suit", () -> new ItemMiniSuit(new Item.Properties().stacksTo(1)));
     public static final DeferredItem<Item> VELOCITY_NINE = regEquip("velocity_nine", () -> new ItemVelocityNine(new Item.Properties()));
     public static final DeferredItem<Item> TACHYON_PROTOTYPE = regEquip("tachyon_prototype", () -> new ItemTachyonDevice(new Item.Properties(), SHConstants.MAX_CHARGE_DEVICE));
     public static final DeferredItem<Item> TACHYON_DEVICE = regEquip("tachyon_device", () -> new ItemTachyonDevice(new Item.Properties(), SHConstants.MAX_CHARGE_DEVICE));
@@ -111,18 +115,18 @@ public class ModItems {
     public static final DeferredItem<Item> TUTRIDIUM_SHOVEL = regEquip("tutridium_shovel", () -> new ShovelItem(TIER_TUTRIDIUM,
             new Item.Properties().attributes(ShovelItem.createAttributes(TIER_TUTRIDIUM, 1.5F, -3.0F))));
     public static final DeferredItem<Item> TACHYON_BATTERY = regEquip("tachyon_battery", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> SUBATOMIC_BATTERY = regEquip("subatomic_battery", () -> new ItemTachyonDevice(new Item.Properties(), SHConstants.MAX_SUBATOMIC_CHARGE));
+    public static final DeferredItem<Item> SUBATOMIC_BATTERY = regEquip("subatomic_battery", () -> new ItemSubatomicBattery(new Item.Properties()));
     public static final DeferredItem<Item> ELECTROMAGNET_ATTACHMENT = regEquip("electromagnet_attachment", () -> new Item(new Item.Properties()));
 
     public static final DeferredItem<Item> CAPTAIN_AMERICAS_SHIELD = regEquip("captain_americas_shield", () -> new ItemCapsShield(
             new Item.Properties().durability(SHConstants.MAX_DMG_CPT_AMERICA_SHIELD)));
-    public static final DeferredItem<Item> KATANA = regEquip("katana", () -> new SwordItem(TIER_TUTRIDIUM,
+    public static final DeferredItem<Item> KATANA = regEquip("katana", () -> new ItemDualSword(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_KATANA).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.2F))));
-    public static final DeferredItem<Item> CHOKUTO = regEquip("chokuto", () -> new SwordItem(TIER_TUTRIDIUM,
+    public static final DeferredItem<Item> CHOKUTO = regEquip("chokuto", () -> new ItemDualSword(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_CHOKUTO).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.2F))));
     public static final DeferredItem<Item> SCIMITAR = regEquip("scimitar", () -> new SwordItem(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_SCIMITAR).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.3F))));
-    public static final DeferredItem<Item> TACTICAL_TONFA = regEquip("tactical_tonfa", () -> new SwordItem(TIER_TUTRIDIUM,
+    public static final DeferredItem<Item> TACTICAL_TONFA = regEquip("tactical_tonfa", () -> new ItemDualSword(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_TONFA).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 3, -2.0F))));
     public static final DeferredItem<Item> BO_STAFF = regEquip("bo_staff", () -> new SwordItem(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_BO_STAFF).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 3, -2.4F))));
@@ -139,16 +143,16 @@ public class ModItems {
 
     // --- Archery ---
     public static final DeferredItem<Item> COMPOUND_BOW = regArchery("compound_bow", () -> new ItemCompoundBow(new Item.Properties().durability(SHConstants.MAX_DMG_COMPOUND_BOW)));
-    public static final DeferredItem<Item> QUIVER = regArchery("quiver", () -> new Item(new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<Item> TRICK_ARROW = regArchery("trick_arrow", () -> new ArrowItem(new Item.Properties()));
+    public static final DeferredItem<Item> QUIVER = regArchery("quiver", () -> new ItemQuiver(new Item.Properties()));
+    public static final DeferredItem<Item> TRICK_ARROW = regArchery("trick_arrow", () -> new ItemTrickArrow(new Item.Properties()));
 
     // --- Firearms ---
     public static final DeferredItem<Item> DESERT_EAGLE = regFirearm("desert_eagle", () -> new ItemFirearm(
             new Item.Properties().stacksTo(1), 10.0F, 12, 1, ModSounds.ITEM_GUN_DEAGLE_SHOOT));
     public static final DeferredItem<Item> BERETTA_93R = regFirearm("beretta_93r", () -> new ItemFirearm(
             new Item.Properties().stacksTo(1), 5.5F, 8, 3, ModSounds.ITEM_GUN_BERETTA_SHOOT));
-    public static final DeferredItem<Item> AMMO_BAG = regFirearm("ammo_bag", () -> new Item(new Item.Properties().stacksTo(1)));
-    public static final DeferredItem<Item> BULLET = regFirearm("bullet", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> AMMO_BAG = regFirearm("ammo_bag", () -> new ItemAmmoBag(new Item.Properties()));
+    public static final DeferredItem<Item> BULLET = regFirearm("bullet", () -> new ItemBullet(new Item.Properties()));
 
     // --- Display ---
     public static final DeferredItem<Item> DISPLAY_CASE = regDisplay("display_case", () -> new Item(new Item.Properties()));

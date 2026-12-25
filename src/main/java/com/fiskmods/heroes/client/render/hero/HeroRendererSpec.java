@@ -9,7 +9,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import org.openjdk.nashorn.api.scripting.JSObject;
 
 import javax.script.CompiledScript;
@@ -95,10 +97,13 @@ public class HeroRendererSpec {
     private JSObject lightsFunc;
     private JSObject renderFunc;
 
+    public record BeamOriginSpec(double x, double y, double z, int color, float radius) {}
+
     public final Map<String, JSRendererProxies.JSResource> animations = new LinkedHashMap<>();
     public final Map<String, String> animationEvents = new LinkedHashMap<>();
     public final List<JSRendererProxies.JSEffect> effects = new ArrayList<>();
     public final Map<String, JSRendererProxies.JSProperty> properties = new LinkedHashMap<>();
+    public final Map<String, List<JSRendererProxies.JSProperty>> propertiesByType = new LinkedHashMap<>();
     public final List<JSRendererProxies.JSProperty> trailProperties = new ArrayList<>();
 
     private List<JSRendererProxies.JSResource> sortedAnimations;
@@ -192,11 +197,20 @@ public class HeroRendererSpec {
 
     public JSRendererProxies.JSProperty bindProperty(String type) {
         JSRendererProxies.JSProperty p = new JSRendererProxies.JSProperty(type);
-        properties.put(type.toLowerCase(Locale.ROOT), p);
+        String key = type.toLowerCase(Locale.ROOT);
+        properties.put(key, p);
+        propertiesByType.computeIfAbsent(key, k -> new ArrayList<>()).add(p);
         if ("fiskheroes:trail".equalsIgnoreCase(type)) {
             trailProperties.add(p);
         }
         return p;
+    }
+
+    public List<JSRendererProxies.JSProperty> getPropertiesByType(String type) {
+        if (type == null || type.isEmpty()) return Collections.emptyList();
+        String key = FiskHeroes.namespace(type).toLowerCase(Locale.ROOT);
+        List<JSRendererProxies.JSProperty> list = propertiesByType.get(key);
+        return list != null ? Collections.unmodifiableList(list) : Collections.emptyList();
     }
 
     public void addCustomAnimation(String key, Object anim) {
@@ -328,10 +342,245 @@ public class HeroRendererSpec {
 
     public int getBeamColor(String propName, int defaultRgb) {
         JSRendererProxies.JSProperty prop = properties.get(FiskHeroes.namespace(propName).toLowerCase(Locale.ROOT));
-        if (prop != null && prop.color.value != 0xFFFFFF) {
+        if (prop != null && (prop.color.set || prop.color.value != 0xFFFFFF)) {
             return prop.color.value;
         }
         return defaultRgb;
+    }
+
+    public List<BeamOriginSpec> getBeamConstellation(String propName) {
+        if (propName == null || propName.isEmpty()) return Collections.emptyList();
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType(propName);
+        if (props.isEmpty()) return Collections.emptyList();
+        int fallbackRgb = getBeamColor(propName, 0xFFC462);
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            int rgb = (prop.color.set || prop.color.value != 0xFFFFFF) ? prop.color.value : fallbackRgb;
+            if (prop.constellationResource != null && !prop.constellationResource.beamOffsets.isEmpty()) {
+                List<BeamOriginSpec> out = new ArrayList<>(prop.constellationResource.beamOffsets.size());
+                for (double[] off : prop.constellationResource.beamOffsets) {
+                    float radius = (float) Math.max(0.015, Math.max(off[3], off[4]) * 0.03);
+                    out.add(new BeamOriginSpec(off[0] / 16.0, off[1] / 16.0, off[2] / 16.0, rgb, radius));
+                }
+                return out;
+            }
+            if (prop.constellationKey != null && !prop.constellationKey.isEmpty()) {
+                List<BeamOriginSpec> jsonSpecs = loadBeamConstellationJson(prop.constellationKey, rgb);
+                if (!jsonSpecs.isEmpty()) return jsonSpecs;
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private static List<BeamOriginSpec> loadBeamConstellationJson(String rawKey, int rgb) {
+        try {
+            String ns = FiskHeroes.namespace(rawKey.toLowerCase(Locale.ROOT));
+            int colon = ns.indexOf(':');
+            String domain = ns.substring(0, colon);
+            String p = ns.substring(colon + 1);
+            String[] candidates = p.endsWith(".json")
+                    ? new String[]{p}
+                    : new String[]{"renderers/beams/" + p + ".json", "models/beams/" + p + ".json", p + ".json"};
+            String json = null;
+            for (String cand : candidates) {
+                json = HeroPackResourceIndex.INSTANCE.readString(domain, cand);
+                if (json != null) break;
+            }
+            if (json == null) return Collections.emptyList();
+            JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+            if (!obj.has("beams") || !obj.get("beams").isJsonArray()) return Collections.emptyList();
+            List<BeamOriginSpec> out = new ArrayList<>();
+            for (JsonElement el : obj.getAsJsonArray("beams")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject b = el.getAsJsonObject();
+                double ox = 0, oy = 0, oz = 0;
+                if (b.has("offset") && b.get("offset").isJsonArray()) {
+                    var arr = b.getAsJsonArray("offset");
+                    if (arr.size() > 0) ox = arr.get(0).getAsDouble();
+                    if (arr.size() > 1) oy = arr.get(1).getAsDouble();
+                    if (arr.size() > 2) oz = arr.get(2).getAsDouble();
+                }
+                float radius = 0.055F;
+                if (b.has("size") && b.get("size").isJsonArray()) {
+                    var arr = b.getAsJsonArray("size");
+                    if (arr.size() > 0) radius = (float) Math.max(0.015, arr.get(0).getAsDouble() * 0.03);
+                }
+                out.add(new BeamOriginSpec(ox / 16.0, oy / 16.0, oz / 16.0, rgb, radius));
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    public boolean hasNightVision(LivingEntity entity) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:night_vision");
+        if (props.isEmpty()) return false;
+        JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
+        for (JSRendererProxies.JSProperty prop : props) {
+            if (prop.conditionFunc != null && jsEnt != null) {
+                try {
+                    Object res = prop.conditionFunc.call(null, jsEnt);
+                    if (Boolean.TRUE.equals(res) || (res instanceof Number n && n.doubleValue() > 0.0)) {
+                        return true;
+                    }
+                } catch (Throwable ignored) {}
+            } else if (prop.factor > 0.0 || prop.conditionFunc == null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public float resolveOpacity(LivingEntity entity, float fallback) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:opacity");
+        if (props.isEmpty()) return fallback;
+        JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
+        float result = fallback;
+        boolean found = false;
+        for (JSRendererProxies.JSProperty prop : props) {
+            if (prop.opacityFunc != null && jsEnt != null) {
+                try {
+                    Object res = prop.opacityFunc.call(null, jsEnt, "CHESTPLATE");
+                    if (res instanceof Number n) {
+                        float val = Mth.clamp(n.floatValue(), 0.0F, 1.0F);
+                        result = found ? result * val : val;
+                        found = true;
+                    }
+                } catch (Throwable ignored) {}
+            } else {
+                float val = Mth.clamp((float) prop.opacity, 0.0F, 1.0F);
+                result = found ? result * val : val;
+                found = true;
+            }
+        }
+        return found ? result : fallback;
+    }
+
+    public float resolveCameraShake(LivingEntity entity) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:camera_shake");
+        if (props.isEmpty() || entity == null) return 0.0F;
+        JSEntity jsEnt = JSEntity.wrap(entity);
+        float maxShake = 0.0F;
+        for (JSRendererProxies.JSProperty prop : props) {
+            boolean active = true;
+            if (prop.conditionFunc != null) {
+                try {
+                    Object res = prop.conditionFunc.call(null, jsEnt);
+                    active = Boolean.TRUE.equals(res);
+                } catch (Throwable ignored) {
+                    active = false;
+                }
+            }
+            if (!active) continue;
+            float factor = (float) Math.max(0.0, prop.factor);
+            float intensity = (float) Math.max(0.0, prop.intensity > 0.0 ? prop.intensity : 1.0);
+            maxShake = Math.max(maxShake, factor * intensity);
+        }
+        return maxShake;
+    }
+
+    public int resolveWebColor(LivingEntity entity, int fallback) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:webs");
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            if (prop.color.set || prop.color.value != 0xFFFFFF) {
+                return prop.color.value;
+            }
+        }
+        return fallback;
+    }
+
+    public int resolveForcefieldColor(LivingEntity entity, int fallback) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:forcefield");
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            if (prop.colorForcefield.set || prop.colorForcefield.value != 0xFFFFFF) {
+                return prop.colorForcefield.value;
+            }
+            if (prop.color.set || prop.color.value != 0xFFFFFF) {
+                return prop.color.value;
+            }
+        }
+        return fallback;
+    }
+
+    public boolean hasForcefield(LivingEntity entity) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:forcefield");
+        if (props.isEmpty() || entity == null) return false;
+        JSEntity jsEnt = JSEntity.wrap(entity);
+        for (JSRendererProxies.JSProperty prop : props) {
+            if (prop.conditionFunc != null) {
+                try {
+                    Object res = prop.conditionFunc.call(null, jsEnt);
+                    if (Boolean.TRUE.equals(res)) {
+                        if (prop.opacityFunc != null) {
+                            Object op = prop.opacityFunc.call(null, jsEnt);
+                            if (op instanceof Number n) return n.doubleValue() > 0.005;
+                        }
+                        return prop.opacity > 0.005;
+                    }
+                } catch (Throwable ignored) {}
+            } else if (prop.opacityFunc != null) {
+                try {
+                    Object op = prop.opacityFunc.call(null, jsEnt);
+                    if (op instanceof Number n && n.doubleValue() > 0.005) return true;
+                } catch (Throwable ignored) {}
+            } else if (prop.opacity > 0.005) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public float resolveForcefieldOpacity(LivingEntity entity) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:forcefield");
+        if (props.isEmpty() || entity == null) return 0.0F;
+        JSEntity jsEnt = JSEntity.wrap(entity);
+        float maxOp = 0.0F;
+        for (JSRendererProxies.JSProperty prop : props) {
+            if (prop.conditionFunc != null) {
+                try {
+                    Object res = prop.conditionFunc.call(null, jsEnt);
+                    if (!Boolean.TRUE.equals(res)) continue;
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
+            if (prop.opacityFunc != null) {
+                try {
+                    Object op = prop.opacityFunc.call(null, jsEnt);
+                    if (op instanceof Number n) maxOp = Math.max(maxOp, Mth.clamp(n.floatValue(), 0.0F, 1.0F));
+                } catch (Throwable ignored) {}
+            } else {
+                maxOp = Math.max(maxOp, Mth.clamp((float) prop.opacity, 0.0F, 1.0F));
+            }
+        }
+        return maxOp;
+    }
+
+    public ResourceLocation resolveShieldLivery(LivingEntity entity, ItemStack stack) {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:livery");
+        if (props.isEmpty()) return null;
+        JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            if (prop.weaponType != null && !"SHIELD".equalsIgnoreCase(prop.weaponType)) continue;
+            if (prop.conditionFunc != null && jsEnt != null) {
+                try {
+                    Object res = prop.conditionFunc.call(null, jsEnt);
+                    if (!Boolean.TRUE.equals(res)) continue;
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
+            String texKey = prop.texture.baseKey != null ? prop.texture.baseKey : prop.liveryKey;
+            if (texKey != null && !texKey.isEmpty()) {
+                ResourceLocation rl = resolveTextureKey(texKey, entity);
+                if (rl != null) return rl;
+            }
+        }
+        return null;
     }
 
     public int getSpellColor(int defaultRgb) {

@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "fiskheroes:block/masonry_oven_front_lit",
+    "north": "fiskheroes:block/masonry_oven_front_lit",
+    "south": "fiskheroes:block/masonry_oven_back_lit",
+    "east": "fiskheroes:block/masonry_oven_side",
+    "west": "fiskheroes:block/masonry_oven_side",
+    "up": "fiskheroes:block/masonry_oven_top",
+    "down": "fiskheroes:block/masonry_oven_side"
+  }
+}

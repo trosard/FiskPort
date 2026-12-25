@@ -1,9 +1,14 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityBullet;
+import com.fiskmods.heroes.common.item.BulletRegistry;
+import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
@@ -13,12 +18,17 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
 import java.util.function.Supplier;
 
 public class ItemFirearm extends Item {
+    public static final String TAG_FIRE_MODE = "FireMode";
+    public static final byte MODE_BURST = 0;
+    public static final byte MODE_SINGLE = 1;
+
     private final float damage;
     private final int cooldownTicks;
     private final int shots;
@@ -32,48 +42,108 @@ public class ItemFirearm extends Item {
         this.shootSound = shootSound;
     }
 
+    public static boolean isDual(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        return Boolean.TRUE.equals(stack.get(ModDataComponents.DUAL_WIELD.get()));
+    }
+
+    public static ItemStack createDual(Item item) {
+        ItemStack stack = new ItemStack(item);
+        stack.set(ModDataComponents.DUAL_WIELD.get(), true);
+        return stack;
+    }
+
+    public static byte getFireMode(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return MODE_BURST;
+        CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        CompoundTag tag = cd.copyTag();
+        return tag.contains(TAG_FIRE_MODE) ? tag.getByte(TAG_FIRE_MODE) : MODE_BURST;
+    }
+
+    public static void setFireMode(ItemStack stack, byte mode) {
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putByte(TAG_FIRE_MODE, mode));
+    }
+
+    public static String getFireModeName(ItemStack stack) {
+        byte mode = getFireMode(stack);
+        return mode == MODE_SINGLE ? "Single" : "Burst";
+    }
+
+    @Override
+    public String getDescriptionId(ItemStack stack) {
+        return isDual(stack) ? super.getDescriptionId(stack) + ".dual" : super.getDescriptionId(stack);
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
+        if (player.isShiftKeyDown() && stack.is(ModItems.BERETTA_93R.get())) {
+            if (!level.isClientSide) {
+                byte next = getFireMode(stack) == MODE_BURST ? MODE_SINGLE : MODE_BURST;
+                setFireMode(stack, next);
+                player.displayClientMessage(Component.literal("Fire Mode: " + getFireModeName(stack))
+                        .withStyle(ChatFormatting.YELLOW), true);
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        }
         if (!level.isClientSide) {
-            if (!consumeAmmo(player)) {
+            ItemStack consumedBullet = consumeAmmo(player);
+            if (consumedBullet == null) {
                 level.playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
                 player.displayClientMessage(Component.literal("Out of Bullets!").withStyle(ChatFormatting.RED), true);
                 player.getCooldowns().addCooldown(this, 8);
                 return InteractionResultHolder.fail(stack);
             }
-            for (int i = 0; i < shots; i++) {
-                EntityBullet bullet = new EntityBullet(level, player, damage);
+            boolean dual = isDual(stack);
+            boolean singleBeretta = stack.is(ModItems.BERETTA_93R.get()) && getFireMode(stack) == MODE_SINGLE;
+            float effectiveDamage = damage;
+            float speedMul = 1.0F;
+            float spreadMul = dual ? 1.3F : 1.0F;
+            if (!consumedBullet.isEmpty()) {
+                ModDataComponents.BulletData bd = BulletRegistry.getData(consumedBullet);
+                effectiveDamage = Math.max(damage, BulletRegistry.calculateDamage(bd));
+                speedMul = BulletRegistry.calculateSpeed(bd);
+                spreadMul /= Math.max(0.5F, BulletRegistry.calculateAccuracy(bd));
+            }
+            int baseShots = singleBeretta ? 1 : shots;
+            int totalShots = baseShots * (dual ? 2 : 1);
+            for (int i = 0; i < totalShots; i++) {
+                EntityBullet bullet = new EntityBullet(level, player, effectiveDamage);
                 bullet.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.6F, i == 0 ? 0.5F : 2.0F);
+                bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.6F * speedMul, (i == 0 ? 0.5F : 2.0F) * spreadMul);
                 level.addFreshEntity(bullet);
             }
             level.playSound(null, player.blockPosition(), shootSound.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
-            player.getCooldowns().addCooldown(this, cooldownTicks);
+            int cd = singleBeretta ? Math.max(4, cooldownTicks - 3) : cooldownTicks;
+            player.getCooldowns().addCooldown(this, dual ? Math.round(cd * 1.2F) : cd);
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
 
-    private boolean consumeAmmo(Player player) {
-        if (player.getAbilities().instabuild) return true;
-        // Ammo Bag supplies unlimited cached rounds when carried
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            if (player.getInventory().getItem(i).is(ModItems.AMMO_BAG.get())) {
-                return true;
-            }
+    /** Returns {@code null} if out of ammo, empty stack if creative, or a copy of the consumed bullet stack. */
+    private ItemStack consumeAmmo(Player player) {
+        if (player.getAbilities().instabuild) return ItemStack.EMPTY;
+        ItemStack fromBag = ItemAmmoBag.findAndConsumeBullet(player);
+        if (!fromBag.isEmpty()) {
+            return fromBag;
         }
         for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
             ItemStack invStack = player.getInventory().getItem(i);
             if (invStack.is(ModItems.BULLET.get())) {
+                ItemStack copy = invStack.copyWithCount(1);
                 invStack.shrink(1);
-                return true;
+                return copy;
             }
         }
-        return false;
+        return null;
     }
 
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.literal("Uses Bullets (or Ammo Bag)").withStyle(ChatFormatting.GRAY));
+        if (stack.is(ModItems.BERETTA_93R.get())) {
+            tooltip.add(Component.literal("Mode: " + getFireModeName(stack)).withStyle(ChatFormatting.YELLOW));
+            tooltip.add(Component.literal("Shift + Right-Click to toggle fire mode").withStyle(ChatFormatting.DARK_GRAY));
+        }
     }
 }

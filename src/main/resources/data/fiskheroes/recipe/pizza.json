@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "fiskheroes:pizza_bottom"
+    },
+    {
+      "item": "fiskheroes:tomato_sauce"
+    },
+    {
+      "item": "minecraft:milk_bucket"
+    }
+  ],
+  "result": {
+    "id": "fiskheroes:pizza",
+    "count": 1
+  }
+}

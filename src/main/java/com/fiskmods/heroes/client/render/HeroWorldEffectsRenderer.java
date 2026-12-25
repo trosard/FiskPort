@@ -3,6 +3,7 @@ package com.fiskmods.heroes.client.render;
 import com.fiskmods.heroes.client.animation.FskModelRunner;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
+import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
 import com.fiskmods.heroes.client.render.trail.SpeedsterTrailRenderer;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
@@ -13,32 +14,40 @@ import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.IntangibilityHelper;
 import com.fiskmods.heroes.common.hero.Modifier;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
+import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
+import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
+import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
-import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderBlockScreenEffectEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 import org.joml.Matrix4f;
 
 import java.util.List;
 
 /**
- * Renders glowing world-space 3D superpower beams (1st & 3rd person) and Spider-Man web ropes
- * during {@link RenderLevelStageEvent.Stage#AFTER_PARTICLES}.
+ * Renders glowing world-space 3D superpower beams (1st & 3rd person), geodesic forcefields,
+ * articulated tentacles, Spider-Man web ropes, camera shake, scope zoom, and client-side
+ * ambient particles / night vision during world & viewport events.
  */
 public class HeroWorldEffectsRenderer {
-    // Exact 6 shoulder-pod offsets from iron_man_mk85.js converted to blocks (1px = 1/16 block)
+    // Fallback 6 shoulder-pod offsets from iron_man_mk85.js converted to blocks (1px = 1/16 block)
     private static final float[][] MK85_POD_OFFSETS = {
             { 6.75F / 16.0F, 10.0F / 16.0F, 3.0F / 16.0F},
             {10.00F / 16.0F,  0.5F / 16.0F, 3.0F / 16.0F},
@@ -47,6 +56,122 @@ public class HeroWorldEffectsRenderer {
             {-10.0F / 16.0F,  0.5F / 16.0F, 3.0F / 16.0F},
             {-6.50F / 16.0F, -4.5F / 16.0F, 3.0F / 16.0F}
     };
+
+    private static final float[][] DEFAULT_TENTACLE_OFFSETS = {
+            { 0.125F, -0.28F, -0.125F,  0.80F,  0.60F, -0.60F},
+            {-0.125F, -0.28F, -0.125F, -0.80F,  0.60F, -0.60F},
+            { 0.125F, -0.46F, -0.125F,  0.80F, -0.45F, -0.60F},
+            {-0.125F, -0.46F, -0.125F, -0.80F, -0.45F, -0.60F}
+    };
+
+    private boolean appliedNightVision = false;
+
+    @SubscribeEvent
+    public void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || mc.isPaused()) return;
+        HeroIteration iter = HeroTracker.iter(mc.player);
+        if (iter == null) return;
+        HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+        float shake = spec != null ? spec.resolveCameraShake(mc.player) : 0.0F;
+        HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
+        float beamTimer = data.getFloat("fiskheroes:beam_shooting_timer");
+        if (beamTimer > 0.05F) {
+            shake = Math.max(shake, beamTimer * 0.22F);
+        }
+        if (shake > 0.001F) {
+            float t = mc.player.tickCount + (float) event.getPartialTick();
+            float clamped = Math.min(shake, 1.5F);
+            event.setYaw(event.getYaw() + Mth.sin(t * 2.9F) * clamped * 1.4F);
+            event.setPitch(event.getPitch() + Mth.cos(t * 3.4F) * clamped * 1.1F);
+            event.setRoll(event.getRoll() + Mth.sin(t * 2.2F) * clamped * 0.8F);
+        }
+
+        // Smooth 360-degree controlled flight barrel roll camera tilt
+        float rollTimer = data.getFloat("fiskheroes:flight_roll_timer");
+        int rollDir = data.getByte("fiskheroes:flight_roll_dir");
+        if (rollTimer > 0.001F) {
+            event.setRoll(event.getRoll() + (rollDir == 0 ? 1 : rollDir) * (1.0F - rollTimer) * 360.0F);
+        }
+    }
+
+    @SubscribeEvent
+    public void onComputeFov(ViewportEvent.ComputeFov event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        if (ItemLaserGun.isScopingChronos(mc.player)) {
+            event.setFOV(event.getFOV() * 0.35D);
+        } else if (mc.player.getMainHandItem().getItem() instanceof ItemFiskTagWeapon) {
+            HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
+            if (data.getBool("fiskheroes:scoping")) {
+                com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry.WeaponDef def =
+                        ItemFiskTagWeapon.getWeaponDef(mc.player.getMainHandItem());
+                double zoom = (def != null && def.scopeZoom() > 0.05F && def.scopeZoom() < 1.0F) ? def.scopeZoom() : 0.32D;
+                event.setFOV(event.getFOV() * zoom);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onClientTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) {
+            appliedNightVision = false;
+            return;
+        }
+        HeroIteration iter = HeroTracker.iter(mc.player);
+        HeroRendererSpec spec = iter != null ? HeroRendererRegistry.INSTANCE.get(iter) : null;
+
+        // Client-side night vision handling with clean cleanup
+        boolean wantNightVision = spec != null && spec.hasNightVision(mc.player);
+        if (wantNightVision) {
+            MobEffectInstance current = mc.player.getEffect(MobEffects.NIGHT_VISION);
+            // Keep duration >= 240 ticks (above vanilla's 200-tick flicker threshold)
+            if (current == null || (appliedNightVision && current.getDuration() < 240)) {
+                mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false, false));
+                appliedNightVision = true;
+            }
+        } else if (appliedNightVision) {
+            mc.player.removeEffect(MobEffects.NIGHT_VISION);
+            appliedNightVision = false;
+        }
+
+        if (mc.isPaused() || spec == null) return;
+        HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
+
+        // Ambient particles for heroes with PARTICLE_EMITTER / fiskheroes:particles / particle_cloud
+        List<JSRendererProxies.JSProperty> particleProps = spec.getPropertiesByType("fiskheroes:particles");
+        for (JSRendererProxies.JSProperty prop : particleProps) {
+            if (prop.particlesKey == null) continue;
+            boolean active = true;
+            if (prop.conditionFunc != null) {
+                try {
+                    active = Boolean.TRUE.equals(prop.conditionFunc.call(null, JSEntity.wrap(mc.player)));
+                } catch (Throwable ignored) {
+                    active = false;
+                }
+            }
+            if (!active) continue;
+            if (mc.level.random.nextFloat() < 0.35F) {
+                double px = mc.player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.8;
+                double py = mc.player.getY() + 0.3 + mc.level.random.nextDouble() * 1.4;
+                double pz = mc.player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.8;
+                if (data.getBool("fiskheroes:flying")) {
+                    mc.level.addParticle(ParticleTypes.FLAME, px, mc.player.getY() + 0.1, pz, 0.0, -0.08, 0.0);
+                } else if (prop.particlesKey.contains("shadow") || data.getBool("fiskheroes:shadowform")) {
+                    mc.level.addParticle(ParticleTypes.LARGE_SMOKE, px, py, pz, 0.0, 0.02, 0.0);
+                } else {
+                    mc.level.addParticle(ParticleTypes.ELECTRIC_SPARK, px, py, pz, 0.0, 0.03, 0.0);
+                }
+            }
+        }
+        if (data.getBool("fiskheroes:shadowform") && mc.level.random.nextFloat() < 0.45F) {
+            double px = mc.player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.9;
+            double py = mc.player.getY() + mc.level.random.nextDouble() * 1.7;
+            double pz = mc.player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.9;
+            mc.level.addParticle(ParticleTypes.LARGE_SMOKE, px, py, pz, 0.0, 0.015, 0.0);
+        }
+    }
 
     @SubscribeEvent
     public void onRenderBlockOverlay(RenderBlockScreenEffectEvent event) {
@@ -119,13 +244,18 @@ public class HeroWorldEffectsRenderer {
                 float pulse = 1.0F + 0.16F * Mth.sin(ageInTicks * 0.95F);
 
                 String heroName = hero.getName();
-                boolean isMk85 = heroName.contains("iron_man_mk85");
                 Vec3 origin = isFirstPerson
                         ? eyePos.add(look.scale(0.35)).add(up.scale(-0.22))
                         : eyePos.add(look.scale(0.28)).add(up.scale(-0.35));
 
-                if (isMk85) {
-                    // 6 converging golden shoulder-pod beams -> central focus -> main beam
+                List<HeroRendererSpec.BeamOriginSpec> constellation = spec != null
+                        ? spec.getBeamConstellation("fiskheroes:charged_beam")
+                        : List.of();
+                boolean useMk85Fallback = constellation.isEmpty()
+                        && (heroName.contains("iron_man_mk85") || heroName.contains("mark85"));
+
+                if (constellation.size() > 1 || useMk85Fallback) {
+                    // Data-driven converging beam constellation -> central focus -> main beam
                     float yawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
                     Vec3 bodyRight = new Vec3(Math.cos(yawRad), 0, Math.sin(yawRad));
                     Vec3 bodyBack = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
@@ -135,12 +265,22 @@ public class HeroWorldEffectsRenderer {
                             Mth.lerp(partialTick, player.zo, player.getZ())
                     );
                     Vec3 focus = eyePos.add(look.scale(isFirstPerson ? 0.95 : 1.05)).add(up.scale(isFirstPerson ? -0.14 : -0.22));
-                    for (float[] off : MK85_POD_OFFSETS) {
-                        Vec3 podPos = isFirstPerson
-                                ? eyePos.add(right.scale(off[0] * 0.85)).add(up.scale(off[1] * 0.45 - 0.15)).add(look.scale(0.05))
-                                : bodyBase.add(bodyRight.scale(off[0])).add(0, off[1] * 0.65, 0).add(bodyBack.scale(off[2]));
-                        drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.055F * pulse * strength, rgb, 190);
-                        drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.022F * strength, 0xFFFFFF, 255);
+                    if (!constellation.isEmpty()) {
+                        for (HeroRendererSpec.BeamOriginSpec pod : constellation) {
+                            Vec3 podPos = isFirstPerson
+                                    ? eyePos.add(right.scale(pod.x() * 0.85)).add(up.scale(pod.y() * 0.45 - 0.15)).add(look.scale(0.05))
+                                    : bodyBase.add(bodyRight.scale(pod.x())).add(0, pod.y() * 0.65, 0).add(bodyBack.scale(pod.z()));
+                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * pulse * strength, pod.color(), 190);
+                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * 0.4F * strength, 0xFFFFFF, 255);
+                        }
+                    } else {
+                        for (float[] off : MK85_POD_OFFSETS) {
+                            Vec3 podPos = isFirstPerson
+                                    ? eyePos.add(right.scale(off[0] * 0.85)).add(up.scale(off[1] * 0.45 - 0.15)).add(look.scale(0.05))
+                                    : bodyBase.add(bodyRight.scale(off[0])).add(0, off[1] * 0.65, 0).add(bodyBack.scale(off[2]));
+                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.055F * pulse * strength, rgb, 190);
+                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.022F * strength, 0xFFFFFF, 255);
+                        }
                     }
                     origin = focus;
                 }
@@ -215,6 +355,20 @@ public class HeroWorldEffectsRenderer {
                 }
                 hasBeamVerts = true;
             }
+
+            // 6. Geodesic additive forcefield sphere
+            if (spec != null && spec.hasForcefield(player)) {
+                int ffRgb = spec.resolveForcefieldColor(player, 0x88CCFF);
+                float ffOp = Math.max(0.18F, Math.min(0.65F, spec.resolveForcefieldOpacity(player) * 2.2F));
+                int ffAlpha = Math.round(ffOp * 255.0F);
+                Vec3 center = new Vec3(
+                        Mth.lerp(partialTick, player.xo, player.getX()),
+                        Mth.lerp(partialTick, player.yo, player.getY()) + player.getBbHeight() * 0.55,
+                        Mth.lerp(partialTick, player.zo, player.getZ())
+                );
+                drawForcefieldSphere(beamBuf, mat, center, 1.32F, ffRgb, ffAlpha, ageInTicks);
+                hasBeamVerts = true;
+            }
         }
 
         if (hasBeamVerts) {
@@ -228,7 +382,7 @@ public class HeroWorldEffectsRenderer {
             if (mesh != null) mesh.close();
         }
 
-        // --- Pass 2: Standard alpha blend for Spider-Man 3D Web Ropes ---
+        // --- Pass 2: Standard alpha blend for Spider-Man 3D Web Ropes & Articulated Tentacles ---
         RenderSystem.defaultBlendFunc();
         RenderSystem.depthMask(true);
 
@@ -243,6 +397,10 @@ public class HeroWorldEffectsRenderer {
             for (EntityWebRope rope : ropes) {
                 Player owner = rope.resolveOwnerPlayer();
                 if (owner == null) continue;
+                HeroIteration ownerIter = HeroTracker.iter(owner);
+                HeroRendererSpec ownerSpec = ownerIter != null ? HeroRendererRegistry.INSTANCE.get(ownerIter) : null;
+                int webColor = ownerSpec != null ? ownerSpec.resolveWebColor(owner, 0xF2F5F8) : 0xF2F5F8;
+
                 Vec3 end = new Vec3(
                         Mth.lerp(partialTick, rope.xo, rope.getX()),
                         Mth.lerp(partialTick, rope.yo, rope.getY()),
@@ -273,7 +431,7 @@ public class HeroWorldEffectsRenderer {
                 for (int s = 1; s <= segments; s++) {
                     float t = (float) s / segments;
                     Vec3 cur = start.lerp(end, t).add(0, -Math.sin(t * Math.PI) * sag, 0);
-                    drawRibbonBeam(webBuf, mat, camPos, prev, cur, 0.022F, 0xF2F5F8, 235);
+                    drawRibbonBeam(webBuf, mat, camPos, prev, cur, 0.022F, webColor, 235);
                     prev = cur;
                 }
                 hasWebVerts = true;
@@ -287,6 +445,80 @@ public class HeroWorldEffectsRenderer {
                 MeshData webMesh = webBuf.build();
                 if (webMesh != null) webMesh.close();
             }
+        }
+
+        // Articulated 3D Tentacles for Doc Ock / TENTACLES heroes
+        BufferBuilder tentBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        boolean hasTentVerts = false;
+        for (Player player : mc.level.players()) {
+            if (!player.isAlive()) continue;
+            HeroIteration iter = HeroTracker.iter(player);
+            if (iter == null) continue;
+            Hero hero = iter.hero;
+            if (!hero.hasEnabledModifier(player, Modifier.TENTACLES)) continue;
+            HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+            float extend = data.getInterpolatedFloat("fiskheroes:tentacle_extend_timer", partialTick);
+            if (extend <= 0.05F) continue;
+
+            HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+            float ageInTicks = player.tickCount + partialTick;
+            float yawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
+            Vec3 bodyRight = new Vec3(Math.cos(yawRad), 0, Math.sin(yawRad));
+            Vec3 bodyBack = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
+            Vec3 bodyFwd = bodyBack.scale(-1.0);
+            Vec3 anchorBase = new Vec3(
+                    Mth.lerp(partialTick, player.xo, player.getX()),
+                    Mth.lerp(partialTick, player.yo, player.getY()) + 1.35,
+                    Mth.lerp(partialTick, player.zo, player.getZ())
+            );
+            Vec3 look = player.getViewVector(partialTick).normalize();
+            int count = DEFAULT_TENTACLE_OFFSETS.length;
+            List<JSRendererProxies.JSProperty> tProps = spec != null ? spec.getPropertiesByType("fiskheroes:tentacles") : List.of();
+            if (!tProps.isEmpty() && !tProps.get(0).tentacles.isEmpty()) {
+                count = Math.min(6, tProps.get(0).tentacles.size());
+            }
+            for (int ti = 0; ti < count; ti++) {
+                float ox, oy, oz, dx, dy;
+                if (!tProps.isEmpty() && ti < tProps.get(0).tentacles.size()) {
+                    double[] td = tProps.get(0).tentacles.get(ti);
+                    ox = (float) (td[0] / 16.0);
+                    oy = (float) (-td[1] / 16.0);
+                    oz = (float) (-td[2] / 16.0);
+                    dx = (float) (td[3] / 12.0);
+                    dy = (float) (td[4] / 12.0);
+                } else {
+                    float[] td = DEFAULT_TENTACLE_OFFSETS[ti % DEFAULT_TENTACLE_OFFSETS.length];
+                    ox = td[0]; oy = td[1]; oz = td[2]; dx = td[3]; dy = td[4];
+                }
+                float swayX = Mth.sin(ageInTicks * 0.09F + ti * 1.7F) * 0.22F;
+                float swayY = Mth.cos(ageInTicks * 0.11F + ti * 1.3F) * 0.18F;
+                Vec3 start = anchorBase.add(bodyRight.scale(ox)).add(0, oy, 0).add(bodyBack.scale(0.18 - oz * 0.5));
+                Vec3 ctrl = start.add(bodyRight.scale(dx * 1.45 * extend)).add(0, dy * 1.1 * extend + swayY, 0).add(bodyBack.scale(0.55 * extend));
+                Vec3 end = anchorBase.add(bodyRight.scale(dx * 0.95 * extend + swayX))
+                        .add(0, dy * 0.45 * extend + swayY, 0)
+                        .add(look.scale(1.65 * extend)).add(bodyFwd.scale(0.4 * extend));
+
+                int segs = 10;
+                Vec3 prev = start;
+                for (int s = 1; s <= segs; s++) {
+                    float t = (float) s / segs;
+                    float inv = 1.0F - t;
+                    Vec3 cur = start.scale(inv * inv).add(ctrl.scale(2.0F * inv * t)).add(end.scale(t * t));
+                    float width = Mth.lerp(t, 0.068F, 0.036F);
+                    drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
+                    prev = cur;
+                }
+            }
+            hasTentVerts = true;
+        }
+        if (hasTentVerts) {
+            MeshData tentMesh = tentBuf.build();
+            if (tentMesh != null) {
+                BufferUploader.drawWithShader(tentMesh);
+            }
+        } else {
+            MeshData tentMesh = tentBuf.build();
+            if (tentMesh != null) tentMesh.close();
         }
 
         // Restore GL / RenderSystem state
@@ -381,6 +613,33 @@ public class HeroWorldEffectsRenderer {
             buf.addVertex(mat, (float) p0o.x, (float) p0o.y, (float) p0o.z).setColor(r, g, b, alpha);
             buf.addVertex(mat, (float) p1o.x, (float) p1o.y, (float) p1o.z).setColor(r, g, b, alpha);
             buf.addVertex(mat, (float) p1i.x, (float) p1i.y, (float) p1i.z).setColor(r, g, b, alpha);
+        }
+    }
+
+    private static void drawForcefieldSphere(BufferBuilder buf, Matrix4f mat, Vec3 center,
+                                             float radius, int rgb, int alpha, float ageInTicks) {
+        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        int stacks = 8;
+        int slices = 14;
+        float pulse = 1.0F + 0.02F * Mth.sin(ageInTicks * 0.25F);
+        float rad = radius * pulse;
+        for (int i = 0; i < stacks; i++) {
+            float lat0 = (float) (-Math.PI * 0.5 + Math.PI * i / stacks);
+            float lat1 = (float) (-Math.PI * 0.5 + Math.PI * (i + 1) / stacks);
+            float y0 = Mth.sin(lat0) * rad, r0 = Mth.cos(lat0) * rad;
+            float y1 = Mth.sin(lat1) * rad, r1 = Mth.cos(lat1) * rad;
+            for (int j = 0; j < slices; j++) {
+                float lon0 = (float) (2.0 * Math.PI * j / slices);
+                float lon1 = (float) (2.0 * Math.PI * (j + 1) / slices);
+                float x00 = Mth.cos(lon0) * r0, z00 = Mth.sin(lon0) * r0;
+                float x01 = Mth.cos(lon1) * r0, z01 = Mth.sin(lon1) * r0;
+                float x11 = Mth.cos(lon1) * r1, z11 = Mth.sin(lon1) * r1;
+                float x10 = Mth.cos(lon0) * r1, z10 = Mth.sin(lon0) * r1;
+                buf.addVertex(mat, (float) center.x + x00, (float) center.y + y0, (float) center.z + z00).setColor(r, g, b, alpha);
+                buf.addVertex(mat, (float) center.x + x01, (float) center.y + y0, (float) center.z + z01).setColor(r, g, b, alpha);
+                buf.addVertex(mat, (float) center.x + x11, (float) center.y + y1, (float) center.z + z11).setColor(r, g, b, alpha);
+                buf.addVertex(mat, (float) center.x + x10, (float) center.y + y1, (float) center.z + z10).setColor(r, g, b, alpha);
+            }
         }
     }
 }

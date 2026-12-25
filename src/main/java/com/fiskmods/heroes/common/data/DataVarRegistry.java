@@ -28,10 +28,15 @@ public class DataVarRegistry {
         }
     }
 
-    public record VarDef(String key, VarType type, Object defaultValue, boolean resetWithoutSuit) {}
+    public record VarDef(String key, VarType type, Object defaultValue, boolean resetWithoutSuit, boolean resetOnDeath) {
+        public VarDef(String key, VarType type, Object defaultValue, boolean resetWithoutSuit) {
+            this(key, type, defaultValue, resetWithoutSuit, false);
+        }
+    }
 
     private static final Map<String, VarDef> VARS = new ConcurrentHashMap<>();
     private static final Set<String> RESET_WITHOUT_SUIT = ConcurrentHashMap.newKeySet();
+    private static final Set<String> RESET_ON_DEATH = ConcurrentHashMap.newKeySet();
 
     static {
         registerBuiltins();
@@ -101,6 +106,7 @@ public class DataVarRegistry {
         reg("tonfa_state", VarType.BYTE, (byte) 0, false);
         reg("aim_sprint_cooldown", VarType.BYTE, (byte) 0, true);
         reg("shield_cooldown", VarType.SHORT, (short) 0, true);
+        reg("flight_roll_dir", VarType.BYTE, (byte) 0, true);
         reg("metal_heat_cooldown", VarType.SHORT, (short) 0, true);
         reg("time_since_damaged", VarType.SHORT, (short) 32767, false);
         reg("ticks_since_swinging", VarType.SHORT, (short) 32767, false);
@@ -120,6 +126,7 @@ public class DataVarRegistry {
         reg("grab_distance", VarType.FLOAT, 0.0F, true);
         reg("gravity_amount", VarType.FLOAT, 0.0F, true);
         reg("shield_damage", VarType.FLOAT, 0.0F, true);
+        reg("flight_roll_timer", VarType.FLOAT, 0.0F, true);
         reg("qr_timer", VarType.FLOAT, 0.0F, true);
         reg("shape_shift_timer", VarType.FLOAT, 0.0F, true);
         reg("heat_vision_length", VarType.DOUBLE_INTERP, 0.0, true);
@@ -183,11 +190,43 @@ public class DataVarRegistry {
     }
 
     public static void registerDynamic(String domain, String name, String typeName, boolean resetWithoutSuit) {
+        registerDynamic(domain, name, typeName, resetWithoutSuit, false, null);
+    }
+
+    public static void registerDynamic(String domain, String name, String typeName, boolean resetWithoutSuit, boolean resetOnDeath, Object customDefault) {
         VarType type = parseType(typeName);
         String key = domain.toLowerCase(Locale.ROOT) + ":dyn/" + name.toLowerCase(Locale.ROOT);
-        VARS.put(key, new VarDef(key, type, type.defaultVal, resetWithoutSuit));
+        Object resolvedDefault = resolveCustomDefault(type, customDefault);
+        VARS.put(key, new VarDef(key, type, resolvedDefault, resetWithoutSuit, resetOnDeath));
         if (resetWithoutSuit) {
             RESET_WITHOUT_SUIT.add(key);
+        } else {
+            RESET_WITHOUT_SUIT.remove(key);
+        }
+        if (resetOnDeath) {
+            RESET_ON_DEATH.add(key);
+        } else {
+            RESET_ON_DEATH.remove(key);
+        }
+    }
+
+    private static Object resolveCustomDefault(VarType type, Object customDefault) {
+        if (customDefault == null) return type.defaultVal;
+        try {
+            return switch (type) {
+                case BOOLEAN -> customDefault instanceof Boolean b ? b
+                        : (customDefault instanceof Number n ? n.intValue() != 0 : Boolean.parseBoolean(String.valueOf(customDefault)));
+                case BYTE -> customDefault instanceof Number n ? n.byteValue() : Byte.parseByte(String.valueOf(customDefault).trim());
+                case SHORT -> customDefault instanceof Number n ? n.shortValue() : Short.parseShort(String.valueOf(customDefault).trim());
+                case INTEGER -> customDefault instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(customDefault).trim());
+                case LONG -> customDefault instanceof Number n ? n.longValue() : Long.parseLong(String.valueOf(customDefault).trim());
+                case FLOAT, FLOAT_INTERP -> customDefault instanceof Number n ? n.floatValue() : Float.parseFloat(String.valueOf(customDefault).trim());
+                case DOUBLE, DOUBLE_INTERP -> customDefault instanceof Number n ? n.doubleValue() : Double.parseDouble(String.valueOf(customDefault).trim());
+                case STRING -> String.valueOf(customDefault);
+                case COMPOUND_TAG, TAG_LIST, COORDS -> type.defaultVal;
+            };
+        } catch (NumberFormatException ignored) {
+            return type.defaultVal;
         }
     }
 
@@ -223,6 +262,10 @@ public class DataVarRegistry {
 
     public static Set<String> getResetWithoutSuitKeys() {
         return Collections.unmodifiableSet(RESET_WITHOUT_SUIT);
+    }
+
+    public static Set<String> getResetOnDeathKeys() {
+        return Collections.unmodifiableSet(RESET_ON_DEATH);
     }
 
     public static Object coerceValue(String key, Object value) {

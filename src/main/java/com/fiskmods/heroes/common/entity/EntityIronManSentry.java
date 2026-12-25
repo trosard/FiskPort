@@ -2,12 +2,17 @@ package com.fiskmods.heroes.common.entity;
 
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -73,19 +78,109 @@ public class EntityIronManSentry extends PathfinderMob implements RangedAttackMo
     }
 
     @Override
+    public boolean causeFallDamage(float fallDistance, float multiplier, DamageSource source) {
+        return false;
+    }
+
+    @Override
     public void tick() {
         super.tick();
-        if (!level().isClientSide && ownerUuid != null && tickCount % 20 == 0 && getTarget() == null) {
-            Player owner = level().getPlayerByUUID(ownerUuid);
-            if (owner != null && owner.isAlive()) {
-                double distSq = distanceToSqr(owner);
-                if (distSq > 256.0) {
-                    teleportTo(owner.getX(), owner.getY(), owner.getZ());
-                } else if (distSq > 36.0) {
-                    getNavigation().moveTo(owner, 1.15);
-                }
+        if (level().isClientSide) return;
+
+        LivingEntity target = getTarget();
+        Player owner = ownerUuid != null ? level().getPlayerByUUID(ownerUuid) : null;
+
+        boolean shouldFly = false;
+        Vec3 goalPos = null;
+
+        if (target != null && target.isAlive()) {
+            double dy = target.getY() - getY();
+            if (dy > 1.2 || !target.onGround() || !onGround()) {
+                shouldFly = true;
+                goalPos = new Vec3(target.getX(), target.getEyeY() + 0.5, target.getZ());
+            }
+        } else if (owner != null && owner.isAlive()) {
+            double distSq = distanceToSqr(owner);
+            if (distSq > 256.0) {
+                teleportTo(owner.getX(), owner.getY(), owner.getZ());
+                setNoGravity(false);
+                return;
+            }
+            double dy = owner.getY() - getY();
+            boolean ownerAirborne = !owner.onGround() && !owner.isInWater();
+            if (ownerAirborne || dy > 1.5 || (!onGround() && distSq > 25.0)) {
+                shouldFly = true;
+                goalPos = new Vec3(owner.getX(), owner.getY() + 1.5, owner.getZ());
+            } else if (tickCount % 20 == 0 && distSq > 36.0) {
+                getNavigation().moveTo(owner, 1.15);
             }
         }
+
+        // Smooth landing check when goal is near ground and sentry has dropped close to solid ground
+        if (shouldFly && goalPos != null) {
+            boolean nearGround = hasSolidGroundBelow(1.2);
+            double verticalGap = goalPos.y - getY();
+            if (nearGround && verticalGap < 0.8 && target == null && (owner == null || owner.onGround())) {
+                shouldFly = false;
+            }
+        }
+
+        if (shouldFly && goalPos != null) {
+            setNoGravity(true);
+            fallDistance = 0.0F;
+
+            Vec3 cur = getDeltaMovement();
+            double dx = goalPos.x - getX();
+            double dz = goalPos.z - getZ();
+            double horizDist = Math.sqrt(dx * dx + dz * dz);
+
+            double desiredVy = Mth.clamp((goalPos.y - getY()) * 0.22, -0.32, 0.42);
+            // Gentle hover oscillation so flight feels alive
+            if (Math.abs(goalPos.y - getY()) < 0.6) {
+                desiredVy += Mth.sin(tickCount * 0.2F) * 0.025;
+            }
+
+            double desiredVx = cur.x * 0.78;
+            double desiredVz = cur.z * 0.78;
+            double desiredRange = target != null ? 8.0 : 3.5;
+            if (horizDist > desiredRange) {
+                double accel = 0.14;
+                desiredVx += (dx / horizDist) * accel;
+                desiredVz += (dz / horizDist) * accel;
+                float maxHoriz = 0.42F;
+                double speed = Math.sqrt(desiredVx * desiredVx + desiredVz * desiredVz);
+                if (speed > maxHoriz) {
+                    desiredVx = (desiredVx / speed) * maxHoriz;
+                    desiredVz = (desiredVz / speed) * maxHoriz;
+                }
+            }
+
+            setDeltaMovement(desiredVx, Mth.lerp(0.35, cur.y, desiredVy), desiredVz);
+            hasImpulse = true;
+
+            if (tickCount % 2 == 0 && level() instanceof ServerLevel sl) {
+                sl.sendParticles(ParticleTypes.FLAME, getX(), getY() + 0.08, getZ(),
+                        2, 0.14, 0.05, 0.14, 0.01);
+                sl.sendParticles(ParticleTypes.SMOKE, getX(), getY() + 0.05, getZ(),
+                        1, 0.12, 0.04, 0.12, 0.005);
+            }
+        } else {
+            if (isNoGravity()) {
+                setNoGravity(false);
+            }
+        }
+    }
+
+    private boolean hasSolidGroundBelow(double maxDistance) {
+        BlockPos.MutableBlockPos pos = blockPosition().mutable();
+        int steps = Mth.ceil(maxDistance) + 1;
+        for (int i = 1; i <= steps; i++) {
+            pos.setY(Mth.floor(getY() - i));
+            if (!level().getBlockState(pos).isAir()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

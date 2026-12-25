@@ -16,6 +16,7 @@ import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.fiskmods.heroes.pack.accessor.entity.JSPlayer;
 import com.fiskmods.heroes.pack.js.JSJsonHelper;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -56,6 +57,7 @@ public class JSHero {
     private final Map<String, String> keyBindNames = new HashMap<>();
     private final Map<String, Object> functions = new HashMap<>();
     private final Map<String, Set<String>> soundEvents = new HashMap<>();
+    private final Map<String, Hero.SoundOverrideProfile> soundOverrides = new LinkedHashMap<>();
 
     private JSObject hasPropertyFn;
     private JSObject hasPermissionFn;
@@ -195,7 +197,70 @@ public class JSHero {
     }
 
     public void addSoundOverrides(String key, Object obj) {
-        // Sound profile overrides accepted cleanly for full Heropack JS compatibility
+        if (key == null || key.isBlank() || obj == null) return;
+        try {
+            JsonElement rootEl = JSJsonHelper.toJsonElement(obj);
+            if (rootEl == null || !rootEl.isJsonObject()) return;
+            JsonObject root = rootEl.getAsJsonObject();
+
+            Map<String, Set<String>> suitMap = new LinkedHashMap<>();
+            if (root.has("suit") && root.get("suit").isJsonObject()) {
+                parseSoundTriggers(root.getAsJsonObject("suit"), suitMap);
+            }
+
+            Map<Hero.ModifierTarget, Map<String, Set<String>>> powersMap = new LinkedHashMap<>();
+            if (root.has("powers") && root.get("powers").isJsonObject()) {
+                JsonObject powersObj = root.getAsJsonObject("powers");
+                for (Map.Entry<String, JsonElement> pe : powersObj.entrySet()) {
+                    if (!pe.getValue().isJsonObject()) continue;
+                    String powerId = FiskHeroes.namespace(pe.getKey().toLowerCase(Locale.ROOT));
+                    JsonObject modsObj = pe.getValue().getAsJsonObject();
+                    for (Map.Entry<String, JsonElement> me : modsObj.entrySet()) {
+                        if (!me.getValue().isJsonObject()) continue;
+                        String rawModKey = me.getKey();
+                        String modId = rawModKey;
+                        String subId = null;
+                        int bar = rawModKey.indexOf('|');
+                        if (bar >= 0) {
+                            modId = rawModKey.substring(0, bar);
+                            subId = rawModKey.substring(bar + 1).toLowerCase(Locale.ROOT);
+                        }
+                        String normModId = FiskHeroes.namespace(modId.toLowerCase(Locale.ROOT));
+                        Map<String, Set<String>> trigMap = new LinkedHashMap<>();
+                        parseSoundTriggers(me.getValue().getAsJsonObject(), trigMap);
+                        if (!trigMap.isEmpty()) {
+                            powersMap.put(new Hero.ModifierTarget(powerId, normModId, subId), trigMap);
+                        }
+                    }
+                }
+            }
+
+            if (!suitMap.isEmpty() || !powersMap.isEmpty()) {
+                this.soundOverrides.put(key.toUpperCase(Locale.ROOT), new Hero.SoundOverrideProfile(suitMap, powersMap));
+            }
+        } catch (Throwable ex) {
+            reportError("addSoundOverrides(" + key + ")", ex);
+            FiskHeroes.LOGGER.debug("Failed parsing sound overrides '{}': {}", key, ex.getMessage());
+        }
+    }
+
+    private static void parseSoundTriggers(JsonObject obj, Map<String, Set<String>> out) {
+        for (Map.Entry<String, JsonElement> te : obj.entrySet()) {
+            JsonElement val = te.getValue();
+            if (val == null || val.isJsonNull()) continue;
+            Set<String> events = out.computeIfAbsent(te.getKey().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>());
+            if (val.isJsonPrimitive()) {
+                String s = val.getAsString();
+                if (!s.isEmpty()) events.add(s);
+            } else if (val.isJsonArray()) {
+                for (JsonElement item : val.getAsJsonArray()) {
+                    if (item != null && item.isJsonPrimitive()) {
+                        String s = item.getAsString();
+                        if (!s.isEmpty()) events.add(s);
+                    }
+                }
+            }
+        }
     }
 
     private static JSObject asFunction(Object obj) {
@@ -269,6 +334,9 @@ public class JSHero {
             }
             for (Hero.WeaponEntry we : primaryEquipment) {
                 addWeaponEntry(we);
+            }
+            for (Map.Entry<String, Hero.SoundOverrideProfile> e : soundOverrides.entrySet()) {
+                addSoundOverride(e.getKey(), e.getValue());
             }
         }
 

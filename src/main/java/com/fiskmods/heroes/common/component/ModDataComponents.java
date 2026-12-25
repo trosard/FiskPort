@@ -84,10 +84,45 @@ public class ModDataComponents {
                     .persistent(SuitDriveComponent.CODEC)
                     .networkSynchronized(SuitDriveComponent.STREAM_CODEC));
 
+    public record BulletData(int tip, int casing, int propellant) {
+        public static final Codec<BulletData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                Codec.INT.optionalFieldOf("tip", 0).forGetter(BulletData::tip),
+                Codec.INT.optionalFieldOf("casing", 0).forGetter(BulletData::casing),
+                Codec.INT.optionalFieldOf("propellant", 0).forGetter(BulletData::propellant)
+        ).apply(instance, BulletData::new));
+
+        public static final StreamCodec<ByteBuf, BulletData> STREAM_CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, BulletData::tip,
+                ByteBufCodecs.VAR_INT, BulletData::casing,
+                ByteBufCodecs.VAR_INT, BulletData::propellant,
+                BulletData::new
+        );
+    }
+
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> ARROW_MODE =
             DATA_COMPONENTS.registerComponentType("arrow_mode", builder -> builder
                     .persistent(Codec.INT)
                     .networkSynchronized(ByteBufCodecs.VAR_INT));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> VARIANT =
+            DATA_COMPONENTS.registerComponentType("variant", builder -> builder
+                    .persistent(Codec.INT)
+                    .networkSynchronized(ByteBufCodecs.VAR_INT));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> DUAL_WIELD =
+            DATA_COMPONENTS.registerComponentType("dual_wield", builder -> builder
+                    .persistent(Codec.BOOL)
+                    .networkSynchronized(ByteBufCodecs.BOOL));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Boolean>> ELECTROMAGNETIC =
+            DATA_COMPONENTS.registerComponentType("electromagnetic", builder -> builder
+                    .persistent(Codec.BOOL)
+                    .networkSynchronized(ByteBufCodecs.BOOL));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<BulletData>> BULLET_DATA =
+            DATA_COMPONENTS.registerComponentType("bullet_data", builder -> builder
+                    .persistent(BulletData.CODEC)
+                    .networkSynchronized(BulletData.STREAM_CODEC));
 
     public static void register(IEventBus modBus) {
         DATA_COMPONENTS.register(modBus);

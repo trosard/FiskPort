@@ -1,12 +1,20 @@
 package com.fiskmods.heroes.common.event;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.*;
 import com.fiskmods.heroes.common.hero.*;
+import com.fiskmods.heroes.common.item.ItemAmmoBag;
+import com.fiskmods.heroes.common.item.ItemMiniSuit;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
+import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
+import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
+import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.network.AbilityActionPayload;
 import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.common.sound.ModSounds;
@@ -15,9 +23,12 @@ import com.google.gson.JsonObject;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -39,7 +50,9 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -67,7 +80,11 @@ public class HeroPowerEngine {
     private static final ResourceLocation ATTR_KNOCKBACK = FiskHeroes.id("suit_knockback");
     private static final ResourceLocation ATTR_SCALE = FiskHeroes.id("suit_scale");
     private static final ResourceLocation ATTR_ATTACK = FiskHeroes.id("suit_attack_damage");
+    private static final ResourceLocation ATTR_FISKTAG_HEALTH = FiskHeroes.id("suit_fisktag_health");
+    private static final ResourceLocation ATTR_ARMOR = FiskHeroes.id("suit_armor");
     private static final ResourceLocation ATTR_MOON_GRAVITY = FiskHeroes.id("moon_gravity");
+    private static final Map<UUID, Vec3> SPEED_DISINTEGRATION_PREV_POS = new WeakHashMap<>();
+    private static final Map<UUID, Float> SPEED_DISINTEGRATION_DIST = new WeakHashMap<>();
 
     public static void tickPlayer(Player player) {
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
@@ -122,6 +139,16 @@ public class HeroPowerEngine {
         int sinceDamaged = data.getInt("fiskheroes:time_since_damaged");
         if (sinceDamaged < 32767) {
             data.set("fiskheroes:time_since_damaged", (short) Math.min(32767, sinceDamaged + 1));
+        }
+        int sinceShieldDmg = data.getInt("fiskheroes:ticks_since_shield_damaged");
+        if (sinceShieldDmg < 32767) {
+            data.set("fiskheroes:ticks_since_shield_damaged", (short) Math.min(32767, sinceShieldDmg + 1));
+        }
+        int shieldCd = data.getInt("fiskheroes:shield_cooldown");
+        if (shieldCd > 0) {
+            data.set("fiskheroes:shield_cooldown", (short) Math.max(0, shieldCd - 1));
+            if (data.getBool("fiskheroes:shield")) data.setBool("fiskheroes:shield", false);
+            if (data.getBool("fiskheroes:shield_blocking")) data.setBool("fiskheroes:shield_blocking", false);
         }
 
         if (hero == null) {
@@ -188,6 +215,12 @@ public class HeroPowerEngine {
             boolean aiming = data.getBool("fiskheroes:aiming");
             data.incrementFloat("fiskheroes:aiming_timer", 4.0F, 4.0F, aiming, !aiming);
             data.incrementFloat("fiskheroes:aimed_timer", 10.0F, 10.0F, data.getFloat("fiskheroes:aiming_timer") >= 1.0F, data.getFloat("fiskheroes:aiming_timer") < 1.0F);
+            data.incrementFloat("fiskheroes:horizontal_bow_timer", 6.0F, 6.0F, data.getBool("fiskheroes:horizontal_bow"), !data.getBool("fiskheroes:horizontal_bow"));
+            float reloadTimer = data.getFloat("fiskheroes:reload_timer");
+            if (reloadTimer > 0.0F) {
+                float nextReload = reloadTimer + 1.0F / 18.0F;
+                data.setFloat("fiskheroes:reload_timer", nextReload >= 1.0F ? 0.0F : nextReload);
+            }
             data.incrementFloat("fiskheroes:wall_crawling_timer", 6.0F, 6.0F, data.getBool("fiskheroes:wall_crawling"), !data.getBool("fiskheroes:wall_crawling"));
             data.incrementFloat("fiskheroes:speed_sprinting_timer", 6.0F, 6.0F, speedSprinting, !speedSprinting);
             data.incrementFloat("fiskheroes:dyn/speed_sprint_timer", 6.0F, 6.0F, speedSprinting, !speedSprinting);
@@ -221,8 +254,9 @@ public class HeroPowerEngine {
     }
 
     private static void tickTransformationsAndCooldowns(Player player, Hero hero, HeroEntityData data) {
-        for (ModifierEntry entry : hero.getEnabledModifiers(player)) {
+        for (ModifierEntry entry : hero.getModifierEntries().toList()) {
             if (entry.modifier == Modifier.TRANSFORMATION) {
+                // Exact 1.7.10 ModifierTransformation.java: timer ALWAYS ticks regardless of enabled state
                 JsonObject t = entry.getObject("transformation");
                 if (t != null && t.has("toggleData") && t.has("timerData")) {
                     String toggleKey = t.get("toggleData").getAsString();
@@ -231,22 +265,29 @@ public class HeroPowerEngine {
                     boolean on = data.getBool(toggleKey);
                     data.incrementFloat(timerKey, time, time, on, !on);
                 }
-            } else if (entry.modifier == Modifier.COOLDOWN) {
+            } else if (entry.modifier == Modifier.COOLDOWN && hero.isModifierEnabled(player, entry)) {
                 JsonObject c = entry.getObject("cooldown");
                 if (c != null && c.has("toggleData") && c.has("cooldownData")) {
-                    String toggleKey = c.get("toggleData").getAsString();
+                    String toggleRaw = c.get("toggleData").getAsString();
                     String cdKey = c.get("cooldownData").getAsString();
                     int duration = c.has("duration") ? c.get("duration").getAsInt() : 200;
                     float recovery = c.has("recovery") ? c.get("recovery").getAsFloat() : 1.0F;
                     if (duration < 0) {
                         data.setFloat(cdKey, 0.0F);
                     } else if (duration > 0) {
-                        boolean active = data.getBool(toggleKey);
-                        float cur = data.getFloat(cdKey);
+                        boolean isVar = ModifierEntry.isCooldownToggleDataVar(toggleRaw);
+                        boolean active = entry.evaluateCooldownToggle(player, toggleRaw);
+                        float prev = data.getFloat(cdKey);
+                        float cur = prev;
                         if (active && cur < 1.0F) {
+                            if (prev <= 0.0F && !player.level().isClientSide) {
+                                ModNetworking.dispatchModifierSound(player, entry, "START", false);
+                            }
                             cur = Math.min(1.0F, cur + 1.0F / duration);
                             if (cur >= 1.0F) {
-                                data.setBool(toggleKey, false);
+                                if (isVar) {
+                                    data.setBool(toggleRaw, false);
+                                }
                                 if (!player.level().isClientSide) {
                                     ModNetworking.dispatchModifierSound(player, entry, "TIMEOUT", false);
                                 }
@@ -254,6 +295,9 @@ public class HeroPowerEngine {
                             data.setFloat(cdKey, cur);
                         } else if (!active && cur > 0.0F) {
                             cur = Math.max(0.0F, cur - recovery / duration);
+                            if (cur <= 0.0F && !player.level().isClientSide) {
+                                ModNetworking.dispatchModifierSound(player, entry, "RECOVER", false);
+                            }
                             data.setFloat(cdKey, cur);
                         }
                     }
@@ -378,6 +422,101 @@ public class HeroPowerEngine {
             data.setBool("fiskheroes:flight_diving", false);
         }
 
+        // --- SHIELD COOLDOWN LOCKOUT & REGENERATION ---
+        ModifierEntry shieldMod = hero.getEnabledModifier(player, Modifier.SHIELD);
+        if (shieldMod != null) {
+            int shieldCdNow = data.getInt("fiskheroes:shield_cooldown");
+            if (shieldCdNow > 0) {
+                data.setBool("fiskheroes:shield", false);
+                data.setBool("fiskheroes:shield_blocking", false);
+            } else {
+                float curShieldDmg = data.getFloat("fiskheroes:shield_damage");
+                if (curShieldDmg > 0.0F) {
+                    JsonObject shieldObj = shieldMod.getObject("shield");
+                    float shieldHealth = shieldObj != null && shieldObj.has("health") ? Math.max(1.0F, shieldObj.get("health").getAsFloat()) : 70.0F;
+                    int recoveryDelay = shieldObj != null && shieldObj.has("recoveryDelay") ? Math.max(0, shieldObj.get("recoveryDelay").getAsInt()) : 30;
+                    float regenRate = shieldObj != null && shieldObj.has("regeneration") ? Math.max(0.0F, shieldObj.get("regeneration").getAsFloat()) : 10.0F;
+                    if (regenRate > 0.0F && data.getInt("fiskheroes:time_since_damaged") >= recoveryDelay) {
+                        float step = (regenRate / shieldHealth) / 20.0F;
+                        data.setFloat("fiskheroes:shield_damage", Math.max(0.0F, curShieldDmg - step));
+                    }
+                }
+            }
+        }
+
+        // --- CONTROLLED FLIGHT BARREL ROLL DECAY ---
+        float rollTimer = data.getFloat("fiskheroes:flight_roll_timer");
+        if (rollTimer > 0.0F) {
+            int rollDuration = 10;
+            if (ctrlFlight != null) {
+                JsonObject rollObj = ctrlFlight.getObject("barrelRoll");
+                if (rollObj != null && rollObj.has("duration")) {
+                    rollDuration = Math.max(1, rollObj.get("duration").getAsInt());
+                }
+            }
+            float nextRoll = rollTimer - 1.0F / rollDuration;
+            if (nextRoll <= 0.0F) {
+                data.setFloat("fiskheroes:flight_roll_timer", 0.0F);
+                data.setByte("fiskheroes:flight_roll_dir", (byte) 0);
+                data.setFloat("fiskheroes:barrel_roll_timer", 0.0F);
+            } else {
+                data.setFloat("fiskheroes:flight_roll_timer", nextRoll);
+                data.setFloat("fiskheroes:barrel_roll_timer", data.getByte("fiskheroes:flight_roll_dir") * nextRoll);
+            }
+        }
+
+        // --- HIGH-SPEED FLIGHT / SUPER-SPEED IMPACT DAMAGE ---
+        if (server && (isFlyingNow || data.getBool("fiskheroes:speeding"))) {
+            Vec3 vel = player.getDeltaMovement();
+            double horizSpeed = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+            if (horizSpeed > 0.65) {
+                double impactAttr = hero.getAttributeProfile(player).compute(ArmorAttribute.IMPACT_DAMAGE, 0.0, hero.getEffectiveTier(player));
+                boolean dealEntityDmg = impactAttr > 0.0;
+                boolean takeBlockDmg = false;
+                if (ctrlFlight != null) {
+                    JsonObject coll = ctrlFlight.getObject("collision");
+                    if (coll != null) {
+                        if (coll.has("entities") && coll.get("entities").isJsonObject()) {
+                            JsonObject ents = coll.getAsJsonObject("entities");
+                            if (ents.has("dealDamage") && ents.get("dealDamage").getAsBoolean()) {
+                                dealEntityDmg = true;
+                            }
+                        }
+                        if (coll.has("blocks") && coll.get("blocks").isJsonObject()) {
+                            JsonObject blks = coll.getAsJsonObject("blocks");
+                            if (blks.has("takeDamage") && blks.get("takeDamage").getAsBoolean()) {
+                                takeBlockDmg = true;
+                            }
+                        }
+                    }
+                }
+                if (dealEntityDmg) {
+                    ModifierEntry activeFlightMod = ctrlFlight != null ? ctrlFlight : (stdFlight != null ? stdFlight : propFlight);
+                    float speedScale = Mth.clamp((float) (horizSpeed / 0.65), 1.0F, 3.0F);
+                    float dmg = (float) Math.max(2.0, impactAttr * speedScale);
+                    Vec3 dir = horizSpeed > 1e-4 ? new Vec3(vel.x / horizSpeed, 0.25, vel.z / horizSpeed) : player.getLookAngle();
+                    for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(0.8),
+                            e -> e != player && e.isAlive() && e.invulnerableTime <= 10)) {
+                        target.hurt(player.damageSources().playerAttack(player), dmg);
+                        target.push(dir.x * 0.9, 0.3, dir.z * 0.9);
+                        target.hurtMarked = true;
+                        if (activeFlightMod != null) {
+                            ModNetworking.dispatchModifierSound(player, activeFlightMod, "IMPACT_ENTITY", false);
+                        }
+                    }
+                }
+                if (takeBlockDmg && isFlyingNow && player.horizontalCollision && player.invulnerableTime <= 10) {
+                    float wallDmg = (float) Math.max(1.0, (horizSpeed - 0.5) * 4.0);
+                    player.hurt(player.damageSources().flyIntoWall(), wallDmg);
+                    player.setDeltaMovement(vel.x * -0.35, Math.max(0.1, vel.y * 0.25), vel.z * -0.35);
+                    player.hurtMarked = true;
+                    if (ctrlFlight != null) {
+                        ModNetworking.dispatchModifierSound(player, ctrlFlight, "IMPACT_BLOCK", false);
+                    }
+                }
+            }
+        }
+
         // Gliding (Batman cape glider / Spider-Man Web Wings / Kite Man powered kite)
         if (glideMod != null && data.getBool("fiskheroes:gliding") && !player.onGround() && !isFlyingNow) {
             boolean isPowered = glideMod.getBoolean("isPowered", false);
@@ -400,7 +539,7 @@ public class HeroPowerEngine {
         }
 
         // --- SENTRY MODE 5-TICK SUIT-OPEN ANIMATION (exact port of ModifierSentryMode!) ---
-        if (hero.hasEnabledModifier(player, Modifier.SENTRY_MODE)) {
+        if (hero.hasEnabledModifier(player, Modifier.SENTRY_MODE) && Rule.ALLOW_SENTRYMODE.get(player, hero)) {
             byte openTimer = data.getByte("fiskheroes:suit_open_timer");
             boolean isOpen = data.getBool("fiskheroes:suit_open");
             if (data.getByte("fiskheroes:mask_open_timer") == 0) {
@@ -487,8 +626,193 @@ public class HeroPowerEngine {
         if (cryoMod != null) {
             boolean chg = data.getBool("fiskheroes:cryo_charging");
             data.incrementFloat("fiskheroes:cryo_charge", 20.0F, 40.0F, chg, !chg);
+            if (cryoMod.getBoolean("isToggle", false) && chg && data.getFloat("fiskheroes:cryo_charge") >= 1.0F) {
+                data.setBool("fiskheroes:cryo_charging", false);
+            }
             if (server && chg && level instanceof ServerLevel sl && player.tickCount % 3 == 0) {
                 sl.sendParticles(ParticleTypes.SNOWFLAKE, player.getX(), player.getY() + 1.0, player.getZ(), 3, 0.35, 0.5, 0.35, 0.02);
+            }
+        }
+
+        // --- CHARGED PUNCH (exact port of ModifierChargedPunch.java) ---
+        ModifierEntry cpMod = hero.getEnabledModifier(player, Modifier.CHARGED_PUNCH);
+        if (cpMod != null) {
+            boolean pm = data.getBool("fiskheroes:punchmode");
+            boolean chargingPunch = player.isShiftKeyDown();
+            data.incrementFloat("fiskheroes:punchmode_timer", 5.0F, 5.0F, pm, !pm);
+            int chargeTicks = Math.max(5, cpMod.getInt("chargeTime", 40));
+            boolean charged = data.getBool("fiskheroes:punch_charged");
+            data.incrementFloat("fiskheroes:punch_charge", chargeTicks, chargeTicks, pm && (chargingPunch || charged), !(pm && (chargingPunch || charged)));
+            if (!pm) {
+                data.setBool("fiskheroes:punch_charged", false);
+            } else if (chargingPunch && data.getFloat("fiskheroes:punch_charge") >= 1.0F) {
+                data.setBool("fiskheroes:punch_charged", true);
+            }
+        } else {
+            data.incrementFloat("fiskheroes:punchmode_timer", 5.0F, 5.0F, false, true);
+        }
+
+        // --- METAL SKIN (exact port of ModifierMetalSkin.java) ---
+        float prevMetalHeat = data.getFloat("fiskheroes:metal_heat");
+        if (hero.hasEnabledModifier(player, Modifier.METAL_SKIN)) {
+            if (player.isInWater()) {
+                if (prevMetalHeat > 0.0F) {
+                    if (server && player.tickCount % 2 == 0) {
+                        level.playSound(null, player.blockPosition(), SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS,
+                                0.7F, 0.8F + 0.6F * (1.0F - prevMetalHeat));
+                    }
+                    data.setFloat("fiskheroes:metal_heat", Math.max(0.0F, prevMetalHeat - 1.0F / 30.0F));
+                    if (server && level instanceof ServerLevel sl) {
+                        sl.sendParticles(ParticleTypes.LARGE_SMOKE, player.getX(), player.getY() + 0.9, player.getZ(), 2, 0.25, 0.4, 0.25, 0.01);
+                    }
+                }
+            } else if (player.isInLava() || player.isOnFire()) {
+                data.setFloat("fiskheroes:metal_heat", Math.min(1.0F, prevMetalHeat + 1.0F / 80.0F));
+            }
+        }
+        float curMetalHeat = data.getFloat("fiskheroes:metal_heat");
+        short heatCd = data.getRaw("fiskheroes:metal_heat_cooldown") instanceof Number n ? n.shortValue() : 0;
+        if (curMetalHeat >= 1.0F && heatCd <= 0) {
+            heatCd = 200;
+            data.set("fiskheroes:metal_heat_cooldown", heatCd);
+        }
+        if (heatCd > 0) {
+            heatCd = (short) (heatCd - 1);
+            data.set("fiskheroes:metal_heat_cooldown", heatCd);
+        }
+        if (prevMetalHeat == curMetalHeat && curMetalHeat > 0.0F && heatCd <= 0) {
+            data.setFloat("fiskheroes:metal_heat", Math.max(0.0F, curMetalHeat - 1.0F / 300.0F));
+        }
+
+        // --- FIRE RESISTANCE ---
+        ModifierEntry fireRes = hero.getEnabledModifier(player, Modifier.FIRE_RESISTANCE);
+        if (fireRes != null) {
+            int maxFire = Math.max(1, fireRes.getInt("duration", 60));
+            if (player.getRemainingFireTicks() > maxFire) {
+                player.setRemainingFireTicks(maxFire);
+            }
+        }
+
+        // --- SPEED DISINTEGRATION ---
+        if (server) {
+            ModifierEntry disint = hero.getEnabledModifier(player, Modifier.SPEED_DISINTEGRATION);
+            Vec3 curPos = player.position();
+            UUID uid = player.getUUID();
+            Vec3 prevPos = SPEED_DISINTEGRATION_PREV_POS.put(uid, curPos);
+            float distAcc = SPEED_DISINTEGRATION_DIST.getOrDefault(uid, 0.0F);
+            if (disint != null && prevPos != null) {
+                float step = (float) curPos.distanceTo(prevPos);
+                distAcc += step;
+                float factor = Math.max(0.1F, disint.getFloat("factor", 0.25F));
+                if (step > 0.25F && distAcc >= factor) {
+                    int ticks = Math.min(4, (int) (distAcc / factor));
+                    distAcc -= ticks * factor;
+                    Vec3 saved = player.getDeltaMovement();
+                    player.hurt(player.damageSources().magic(), 1.0F * ticks);
+                    player.setDeltaMovement(saved);
+                }
+            }
+            SPEED_DISINTEGRATION_DIST.put(uid, Math.max(0.0F, distAcc - 1.0F));
+        }
+
+        // --- ETERNIUM WEAKNESS ---
+        if (server && player.tickCount % 10 == 0) {
+            ModifierEntry etWeak = hero.getEnabledModifier(player, Modifier.ETERNIUM_WEAKNESS);
+            if (etWeak != null) {
+                boolean exposed = false;
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    ItemStack s = player.getInventory().getItem(i);
+                    if (!s.isEmpty() && isPoisonEterniumId(BuiltInRegistries.ITEM.getKey(s.getItem()))) {
+                        exposed = true;
+                        break;
+                    }
+                }
+                if (!exposed) {
+                    int r = Mth.clamp((int) Math.ceil(etWeak.getFloat("radius", 3.0F)), 1, 6);
+                    BlockPos center = player.blockPosition();
+                    outer:
+                    for (BlockPos bp : BlockPos.betweenClosed(center.offset(-r, -r, -r), center.offset(r, r, r))) {
+                        if (isPoisonEterniumId(BuiltInRegistries.BLOCK.getKey(level.getBlockState(bp).getBlock()))) {
+                            exposed = true;
+                            break outer;
+                        }
+                    }
+                }
+                if (exposed) {
+                    int dur = Math.max(20, etWeak.getInt("duration", 120));
+                    if (!player.hasEffect(MobEffects.WEAKNESS)) {
+                        ModNetworking.dispatchModifierSound(player, etWeak, "INFLICT", false);
+                    }
+                    player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, dur, 1, false, true));
+                    player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, dur, 0, false, true));
+                }
+            }
+        }
+
+        // --- POTION RETENTION ---
+        if (server && player.tickCount % 2 == 1) {
+            ModifierEntry potRet = hero.getEnabledModifier(player, Modifier.POTION_RETENTION);
+            if (potRet != null) {
+                for (String effId : potRet.getStringList("potionEffects")) {
+                    ResourceLocation rl = ResourceLocation.tryParse(effId);
+                    if (rl != null) {
+                        BuiltInRegistries.MOB_EFFECT.getHolder(rl).ifPresent(h -> {
+                            MobEffectInstance cur = player.getEffect(h);
+                            if (cur != null && !cur.isInfiniteDuration()) {
+                                player.addEffect(new MobEffectInstance(h, cur.getDuration() + 1, cur.getAmplifier(),
+                                        cur.isAmbient(), cur.isVisible(), cur.showIcon()));
+                            }
+                        });
+                    }
+                }
+            }
+        }
+
+        // --- TENTACLES (Doc Ock / Iron Spider) ---
+        ModifierEntry tentMod = hero.getEnabledModifier(player, Modifier.TENTACLES);
+        if (tentMod != null) {
+            boolean extended = data.getBool("fiskheroes:tentacle_lift");
+            data.setBool("fiskheroes:tentacles_retracting", !extended);
+            data.incrementFloat("fiskheroes:tentacle_extend_timer", 10.0F, 10.0F, extended, !extended);
+            if (extended && data.getFloat("fiskheroes:tentacle_extend_timer") >= 0.8F) {
+                if (player.horizontalCollision && !player.onGround()) {
+                    Vec3 m = player.getDeltaMovement();
+                    double ty = player.isShiftKeyDown() ? 0.0 : 0.25;
+                    player.setDeltaMovement(m.x, ty, m.z);
+                    player.resetFallDistance();
+                }
+                int tGrabId = data.getInt("fiskheroes:grab_id");
+                if (tGrabId >= 0) {
+                    Entity grabbed = level.getEntity(tGrabId);
+                    if (grabbed != null && grabbed.isAlive()) {
+                        float range = tentMod.getFloat("range", 8.0F);
+                        float d = Mth.lerp(Mth.clamp(data.getFloat("fiskheroes:grab_distance"), 0.0F, 1.0F), 2.0F, range);
+                        Vec3 target = player.getEyePosition().add(player.getLookAngle().scale(d));
+                        Vec3 diff = target.subtract(grabbed.position().add(0, grabbed.getBbHeight() * 0.5, 0));
+                        grabbed.setDeltaMovement(grabbed.getDeltaMovement().scale(0.2).add(diff.scale(0.22)));
+                        grabbed.hurtMarked = true;
+                        grabbed.resetFallDistance();
+                    } else {
+                        data.setInt("fiskheroes:grab_id", -1);
+                    }
+                }
+            }
+        } else {
+            data.incrementFloat("fiskheroes:tentacle_extend_timer", 10.0F, 10.0F, false, true);
+        }
+
+        // --- SHAPE SHIFTING (exact port of ModifierShapeShifting.java) ---
+        if (hero.hasEnabledModifier(player, Modifier.SHAPE_SHIFTING)) {
+            boolean shifting = data.getBool("fiskheroes:shape_shifting");
+            float sst = data.getFloat("fiskheroes:shape_shift_timer");
+            if (shifting && sst >= 0.48F && sst <= 0.54F) {
+                String to = data.getString("fiskheroes:shape_shifting_to");
+                data.set("fiskheroes:disguise", to);
+            }
+            data.incrementFloat("fiskheroes:shape_shift_timer", 50.0F, 50.0F, shifting, false);
+            if (shifting && data.getFloat("fiskheroes:shape_shift_timer") >= 1.0F) {
+                data.setBool("fiskheroes:shape_shifting", false);
+                data.setFloat("fiskheroes:shape_shift_timer", 0.0F);
             }
         }
 
@@ -508,6 +832,18 @@ public class HeroPowerEngine {
                         player.setDeltaMovement(m.x, 0.02, m.z);
                         player.setOnGround(true);
                     }
+                }
+            }
+            // Super Speed Wall Running
+            if (curLvl >= 1 && player.isSprinting() && player.horizontalCollision) {
+                Vec3 m = player.getDeltaMovement();
+                double vy = Mth.clamp(0.32 + curLvl * 0.04, 0.32, 0.65);
+                player.setDeltaMovement(m.x, Math.max(m.y, vy), m.z);
+                player.resetFallDistance();
+                player.hurtMarked = true;
+                if (server && level instanceof ServerLevel sl && player.tickCount % 2 == 0) {
+                    sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, player.getX(), player.getY() + 0.5, player.getZ(),
+                            3, 0.25, 0.35, 0.25, 0.06);
                 }
             }
             if (server && level instanceof ServerLevel sl && player.getDeltaMovement().horizontalDistanceSqr() > 0.02) {
@@ -531,11 +867,10 @@ public class HeroPowerEngine {
 
         // --- SLOW MOTION ---
         if (hero.hasEnabledModifier(player, Modifier.SLOW_MOTION) && data.getBool("fiskheroes:slow_motion")) {
-            if (server && !SlowMotionHandler.isSlowMoActive()) {
-                AABB area = player.getBoundingBox().inflate(18.0);
-                for (LivingEntity other : level.getEntitiesOfClass(LivingEntity.class, area, e -> e != player && e.isAlive())) {
-                    other.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 10, 4, false, false));
-                }
+            if (server && SlowMotionHandler.isSlowMoActive()) {
+                // Keep speedster agile during global 4-TPS slow-motion
+                player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 10, 1, false, false));
+                player.addEffect(new MobEffectInstance(MobEffects.DIG_SPEED, 10, 1, false, false));
             }
         }
 
@@ -629,6 +964,7 @@ public class HeroPowerEngine {
         }
 
         // --- SIZE MANIPULATION ---
+        byte sizeStateBeforeTick = data.getByte("fiskheroes:size_state");
         ModifierEntry sizeMod = hero.getEnabledModifier(player, Modifier.SIZE_MANIPULATION);
         if (sizeMod != null) {
             float min = Math.max(0.0625F, sizeMod.getFloat("minSize", 0.5F));
@@ -658,8 +994,42 @@ public class HeroPowerEngine {
             data.setFloat("fiskheroes:scale", defScale);
         }
 
-        // --- TELEKINESIS / GRAVITY MANIPULATION ---
-        if (server && (data.getBool("fiskheroes:telekinesis") || data.getBool("fiskheroes:gravity_manip"))) {
+        // --- QUANTUM REALM ENTRY & EXIT TIMER ---
+        float curScaleForQR = data.getFloat("fiskheroes:scale");
+        boolean inQuantumRealm = level.dimension() == ModDimensions.QUANTUM_REALM;
+        boolean canQREnter = !inQuantumRealm && Rule.ALLOW_QR.get(player, hero) && curScaleForQR > 0.0F && curScaleForQR <= 0.12F;
+        boolean canQRExit = inQuantumRealm && sizeMod != null && curScaleForQR >= 1.0F && (sizeStateBeforeTick > 0 || data.getFloat("fiskheroes:qr_timer") >= 1.0F);
+        int qrTicks = Math.max(20, Rule.TICKS_QRTIMER.get(player, hero));
+        float qrTimer = data.getFloat("fiskheroes:qr_timer");
+        if (canQRExit) {
+            data.setFloat("fiskheroes:qr_timer", 1.0F);
+            if (server && player instanceof ServerPlayer sp) {
+                data.setFloat("fiskheroes:qr_timer", 0.0F);
+                data.setByte("fiskheroes:size_state", (byte) 0);
+                if (ModDimensions.teleportToDimension(sp, Level.OVERWORLD)) {
+                    sp.displayClientMessage(Component.literal("Exited the Quantum Realm!")
+                            .withStyle(ChatFormatting.AQUA), true);
+                }
+            }
+        } else if (canQREnter) {
+            qrTimer += 1.0F / qrTicks;
+            if (qrTimer >= 1.0F) {
+                data.setFloat("fiskheroes:qr_timer", 0.0F);
+                if (server && player instanceof ServerPlayer sp) {
+                    if (ModDimensions.teleportToDimension(sp, ModDimensions.QUANTUM_REALM)) {
+                        sp.displayClientMessage(Component.literal("Entered the Quantum Realm!")
+                                .withStyle(ChatFormatting.LIGHT_PURPLE), true);
+                    }
+                }
+            } else {
+                data.setFloat("fiskheroes:qr_timer", qrTimer);
+            }
+        } else if (qrTimer > 0.0F) {
+            data.setFloat("fiskheroes:qr_timer", Math.max(0.0F, qrTimer - 1.0F / 40.0F));
+        }
+
+        // --- TELEKINESIS ---
+        if (server && hero.hasEnabledModifier(player, Modifier.TELEKINESIS) && data.getBool("fiskheroes:telekinesis")) {
             int grabId = data.getInt("fiskheroes:grab_id");
             Entity grabbed = grabId >= 0 ? level.getEntity(grabId) : null;
             if (grabbed == null || !grabbed.isAlive()) {
@@ -683,8 +1053,44 @@ public class HeroPowerEngine {
                 grabbed.hurtMarked = true;
                 grabbed.resetFallDistance();
             }
-        } else if (data.getInt("fiskheroes:grab_id") >= 0) {
+        } else if (!hero.hasEnabledModifier(player, Modifier.TENTACLES) && data.getInt("fiskheroes:grab_id") >= 0) {
             data.setInt("fiskheroes:grab_id", -1);
+        }
+
+        // --- GRAVITY MANIPULATION (exact port of ModifierGravityManipulation.java) ---
+        ModifierEntry gravMod = hero.getEnabledModifier(player, Modifier.GRAVITY_MANIPULATION);
+        if (server && gravMod != null && data.getBool("fiskheroes:gravity_manip") && player.tickCount % 8 == 0 && level instanceof ServerLevel sl) {
+            float radius = gravMod.getFloat("radius", 16.0F);
+            float range = gravMod.getFloat("range", 24.0F);
+            float minG = gravMod.getFloat("minGravity", 1.0F);
+            float maxG = gravMod.getFloat("maxGravity", 2.0F);
+            boolean affectsUser = gravMod.getBoolean("affectsUser", false);
+            float f = data.getFloat("fiskheroes:gravity_amount");
+            float gAmt = f > 0.0F ? Mth.lerp(f, 1.0F, maxG) : (f < 0.0F ? Mth.lerp(-f, 1.0F, minG) : 1.0F);
+
+            Vec3 start = player.getEyePosition();
+            Vec3 end = start.add(player.getLookAngle().scale(range));
+            BlockHitResult bhr = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+            Vec3 center = bhr.getType() != HitResult.Type.MISS ? bhr.getLocation() : end;
+
+            AABB area = AABB.ofSize(center, radius * 2.0, radius * 1.5, radius * 2.0);
+            double impulseY = (1.0 - gAmt) * 0.45;
+            if (Math.abs(impulseY) < 0.05) impulseY = f < 0 ? 0.35 : -0.35;
+            for (Entity ent : level.getEntities(player, area)) {
+                if (!ent.isAlive()) continue;
+                ent.setDeltaMovement(ent.getDeltaMovement().add(0.0, impulseY, 0.0));
+                if (impulseY > 0) ent.resetFallDistance();
+                ent.hurtMarked = true;
+            }
+            if (affectsUser && player.position().distanceToSqr(center) <= radius * radius) {
+                player.setDeltaMovement(player.getDeltaMovement().add(0.0, impulseY * 0.65, 0.0));
+                if (impulseY > 0) player.resetFallDistance();
+                player.hurtMarked = true;
+            }
+            sl.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y + 0.5, center.z, 24, radius * 0.25, 0.4, radius * 0.25, 0.05);
+            EntityGravityWave wave = new EntityGravityWave(level, center.x, center.y + 0.1, center.z, radius);
+            level.addFreshEntity(wave);
+            ModNetworking.dispatchModifierSound(player, gravMod, "WAVE", false);
         }
 
         // --- CONTINUOUS BEAM POWERS (HEAT VISION / ENERGY PROJECTION / SONIC WAVES / FLAME BLAST) ---
@@ -738,11 +1144,12 @@ public class HeroPowerEngine {
 
         AABB search = player.getBoundingBox().expandTowards(look.scale(dist)).inflate(1.2);
         DamageProfile profile = entry.getDamageProfile(defaultDmg);
+        float masteryMult = 1.0F + 0.08F * getAugmentTrackLevel(player, 5);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, search, e -> e != player && e.isAlive())) {
             if (target.getBoundingBox().inflate(0.55).clip(start, hitPos).isPresent()) {
                 if (player.tickCount % 4 == 0) {
                     DamageSource src = igniteBlock ? player.damageSources().onFire() : player.damageSources().magic();
-                    profile.apply(target, player, src, 0.5F);
+                    profile.apply(target, player, src, 0.5F * masteryMult);
                     if (igniteBlock) target.igniteForSeconds(3);
                 }
             }
@@ -750,6 +1157,14 @@ public class HeroPowerEngine {
     }
 
     public static void handleAbilityAction(ServerPlayer player, byte actionType, int param, boolean pressed) {
+        if (actionType == AbilityActionPayload.ACTION_GUN_RELOAD) {
+            if (pressed) {
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                handleGunReload(player, data);
+                ModNetworking.syncToTracking(player);
+            }
+            return;
+        }
         HeroIteration iter = HeroTracker.iter(player);
         if (iter == null) return;
         Hero hero = iter.hero;
@@ -787,9 +1202,40 @@ public class HeroPowerEngine {
                             player.level().playSound(null, player.blockPosition(), ModSounds.ABILITY_FLIGHT_START.get(), SoundSource.PLAYERS, 0.85F, 1.0F);
                         }
                     } else {
-                        ModNetworking.dispatchModifierSound(player, fm, "DISABLE", false);
+                        float retention = fm != null ? fm.getFloat("diveSpeedRetention", 0.0F) : 0.0F;
+                        if (player.isSprinting() && retention > 0.0F) {
+                            Vec3 m = player.getDeltaMovement();
+                            player.setDeltaMovement(m.x * retention, m.y, m.z * retention);
+                            player.hurtMarked = true;
+                            data.setBool("fiskheroes:flight_diving", true);
+                            ModNetworking.dispatchModifierSound(player, fm, "DIVE", false);
+                        } else {
+                            ModNetworking.dispatchModifierSound(player, fm, "DISABLE", false);
+                        }
                     }
                     ModNetworking.syncToTracking(player);
+                }
+            }
+            case AbilityActionPayload.ACTION_BARREL_ROLL -> {
+                ModifierEntry cf = hero.getEnabledModifier(player, Modifier.CONTROLLED_FLIGHT);
+                if (cf != null && data.getBool("fiskheroes:flying") && data.getFloat("fiskheroes:flight_roll_timer") <= 0.0F) {
+                    JsonObject rollObj = cf.getObject("barrelRoll");
+                    if (rollObj != null) {
+                        int duration = rollObj.has("duration") ? Math.max(1, rollObj.get("duration").getAsInt()) : 10;
+                        float rollSpeed = rollObj.has("speed") ? rollObj.get("speed").getAsFloat() : 0.15F;
+                        if (duration > 0) {
+                            byte dir = (byte) (param < 0 ? -1 : 1);
+                            float yawRad = (player.getYRot() + 90.0F * dir) * Mth.DEG_TO_RAD;
+                            double burst = Math.max(0.45, rollSpeed * 5.0);
+                            player.setDeltaMovement(player.getDeltaMovement().add(-Math.sin(yawRad) * burst, 0.0, Math.cos(yawRad) * burst));
+                            player.hurtMarked = true;
+                            data.setFloat("fiskheroes:flight_roll_timer", 1.0F);
+                            data.setByte("fiskheroes:flight_roll_dir", dir);
+                            data.setFloat("fiskheroes:barrel_roll_timer", dir);
+                            ModNetworking.dispatchModifierSound(player, cf, "ROLL", false);
+                            ModNetworking.syncToTracking(player);
+                        }
+                    }
                 }
             }
             case AbilityActionPayload.ACTION_SCROLL_ABILITY -> {
@@ -803,6 +1249,23 @@ public class HeroPowerEngine {
                     ModNetworking.syncToTracking(player);
                 } else if (hero.hasEnabledModifier(player, Modifier.SIZE_MANIPULATION)) {
                     data.setByte("fiskheroes:size_state", (byte) delta);
+                    if (delta > 0 && player.level().dimension() == ModDimensions.QUANTUM_REALM && data.getFloat("fiskheroes:scale") >= 1.0F) {
+                        data.setFloat("fiskheroes:qr_timer", 1.0F);
+                    }
+                    ModNetworking.syncToTracking(player);
+                } else if (hero.hasEnabledModifier(player, Modifier.GRAVITY_MANIPULATION)) {
+                    ModifierEntry gm = hero.getEnabledModifier(player, Modifier.GRAVITY_MANIPULATION);
+                    float next = Mth.clamp(data.getFloat("fiskheroes:gravity_amount") + delta / 3.0F, -1.0F, 1.0F);
+                    data.setFloat("fiskheroes:gravity_amount", next);
+                    ModNetworking.dispatchModifierSound(player, gm, "SWITCH", false);
+                    player.displayClientMessage(Component.literal(String.format(Locale.ROOT, "Gravity: %.2f", next))
+                            .withStyle(ChatFormatting.LIGHT_PURPLE), true);
+                    ModNetworking.syncToTracking(player);
+                } else if (hero.hasEnabledModifier(player, Modifier.TENTACLES) && data.getInt("fiskheroes:grab_id") >= 0) {
+                    ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+                    float range = Math.max(2.0F, tm != null ? tm.getFloat("range", 8.0F) : 8.0F);
+                    float next = Mth.clamp(data.getFloat("fiskheroes:grab_distance") + (float) delta / range * 2.0F, 0.0F, 1.0F);
+                    data.setFloat("fiskheroes:grab_distance", next);
                     ModNetworking.syncToTracking(player);
                 } else if (hero.hasEnabledModifier(player, Modifier.EQUIPMENT)) {
                     ModifierEntry eq = hero.getEnabledModifier(player, Modifier.EQUIPMENT);
@@ -818,7 +1281,7 @@ public class HeroPowerEngine {
             }
             case AbilityActionPayload.ACTION_SHIELD_BLOCK -> {
                 ModifierEntry sh = hero.getEnabledModifier(player, Modifier.SHIELD);
-                if (sh != null && data.getBool("fiskheroes:shield")) {
+                if (sh != null && data.getBool("fiskheroes:shield") && data.getInt("fiskheroes:shield_cooldown") <= 0) {
                     boolean prev = data.getBool("fiskheroes:shield_blocking");
                     data.setBool("fiskheroes:shield_blocking", pressed);
                     if (prev != pressed) {
@@ -862,37 +1325,93 @@ public class HeroPowerEngine {
                         int idx = Mth.clamp(param, 0, weapons.length - 1);
                         Hero.WeaponEntry entry = entries.get(idx);
                         ItemStack stored = weapons[idx] != null ? weapons[idx] : ItemStack.EMPTY;
+                        boolean changed = false;
 
                         if (held.isEmpty() && !stored.isEmpty()) {
-                            // Draw stored weapon/item from suit Equipment NBT into main hand
+                            // 1. Draw stored weapon/item from suit Equipment NBT into main hand
                             player.setItemInHand(InteractionHand.MAIN_HAND, stored.copy());
                             weapons[idx] = ItemStack.EMPTY;
                             ItemHeroArmor.setWeapons(coreStack, weapons);
                             ModNetworking.dispatchHeroSound(player, hero, "WEAPON_EQUIP");
                             player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 0.7F, 1.15F);
-                            hero.onTick(player);
-                            ModNetworking.syncToTracking(player);
+                            changed = true;
                         } else if (!held.isEmpty() && stored.isEmpty() && entry.matches(held)) {
-                            // Store held weapon / Infinity Stone INTO suit Equipment NBT
-                            weapons[idx] = held.copy();
+                            // 2. Store 1 held item (e.g. Infinity Stone / weapon / ammo) INTO suit Equipment NBT
+                            weapons[idx] = held.copyWithCount(1);
                             ItemHeroArmor.setWeapons(coreStack, weapons);
-                            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                            if (held.getCount() <= 1) {
+                                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                            } else {
+                                held.shrink(1);
+                            }
                             ModNetworking.dispatchHeroSound(player, hero, "WEAPON_UNEQUIP");
                             player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 0.7F, 0.85F);
-                            hero.onTick(player);
-                            ModNetworking.syncToTracking(player);
+                            changed = true;
+                        } else if (!held.isEmpty() && !stored.isEmpty()) {
+                            // 3. Exact 1.7.10 MessageEquipment swap case
+                            int matchSlot = -1;
+                            for (int i = 0; i < entries.size(); i++) {
+                                boolean slotEmpty = weapons[i] == null || weapons[i].isEmpty();
+                                if (entries.get(i).matches(held) && (slotEmpty || i == idx)) {
+                                    matchSlot = i;
+                                    break;
+                                }
+                            }
+                            if (matchSlot >= 0) {
+                                ItemStack toStore = held.copyWithCount(1);
+                                weapons[matchSlot] = toStore;
+                                if (matchSlot != idx) {
+                                    weapons[idx] = ItemStack.EMPTY;
+                                }
+                                ItemHeroArmor.setWeapons(coreStack, weapons);
+                                if (held.getCount() <= 1) {
+                                    player.setItemInHand(InteractionHand.MAIN_HAND, stored.copy());
+                                } else {
+                                    held.shrink(1);
+                                    if (!player.getInventory().add(stored.copy())) {
+                                        player.drop(stored.copy(), false);
+                                    }
+                                }
+                                ModNetworking.dispatchHeroSound(player, hero, "WEAPON_UNEQUIP");
+                                ModNetworking.dispatchHeroSound(player, hero, "WEAPON_EQUIP");
+                                player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 0.7F, 1.0F);
+                                changed = true;
+                            }
                         } else if (!held.isEmpty()) {
-                            // Auto-match fallback for multi-slot suits (e.g. Thanos Infinity Stones)
+                            // 4. Auto-match fallback for multi-slot suits
                             int matchIdx = hero.findMatchingWeaponSlot(held, weapons);
                             if (matchIdx >= 0) {
-                                weapons[matchIdx] = held.copy();
+                                weapons[matchIdx] = held.copyWithCount(1);
                                 ItemHeroArmor.setWeapons(coreStack, weapons);
-                                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                                if (held.getCount() <= 1) {
+                                    player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                                } else {
+                                    held.shrink(1);
+                                }
                                 ModNetworking.dispatchHeroSound(player, hero, "WEAPON_UNEQUIP");
                                 player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 0.7F, 0.85F);
-                                hero.onTick(player);
-                                ModNetworking.syncToTracking(player);
+                                changed = true;
                             }
+                        } else if (held.isEmpty() && stored.isEmpty()) {
+                            // 5. Smart inventory-pull convenience: click an empty slice (e.g. Infinity Stone) to socket from inventory
+                            for (int invIdx = 0; invIdx < player.getInventory().getContainerSize(); invIdx++) {
+                                ItemStack invStack = player.getInventory().getItem(invIdx);
+                                if (!invStack.isEmpty() && entry.matches(invStack)) {
+                                    weapons[idx] = invStack.copyWithCount(1);
+                                    ItemHeroArmor.setWeapons(coreStack, weapons);
+                                    invStack.shrink(1);
+                                    ModNetworking.dispatchHeroSound(player, hero, "WEAPON_UNEQUIP");
+                                    player.level().playSound(null, player.blockPosition(), SoundEvents.ARMOR_EQUIP_GENERIC.value(), SoundSource.PLAYERS, 0.7F, 0.9F);
+                                    changed = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (changed) {
+                            hero.onTick(player);
+                            player.inventoryMenu.broadcastChanges();
+                            ModNetworking.syncToTracking(player);
                         }
                     }
                 }
@@ -933,6 +1452,14 @@ public class HeroPowerEngine {
     }
 
     private static void handleHeroRightClick(ServerPlayer player, Hero hero, HeroEntityData data) {
+        // 0. Super Speed Vortex (speeding + sneaking + empty hand)
+        if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)
+                && data.getBool("fiskheroes:speeding")
+                && player.isShiftKeyDown()
+                && player.getMainHandItem().isEmpty()) {
+            triggerSpeedVortex(player, data);
+            return;
+        }
         // 1. Web Swinging right-click launch!
         if (hero.hasEnabledModifier(player, Modifier.WEB_SWINGING) && data.getBool("fiskheroes:web_swinging")) {
             triggerWebSwing(player, hero, data);
@@ -966,6 +1493,7 @@ public class HeroPowerEngine {
         }
 
         // 2. Check dynamic TRANSFORMATION modifiers matching this keyId (NANITE_TRANSFORM, STEEL_TRANSFORM, etc.!)
+        boolean handledTransform = false;
         for (ModifierEntry entry : hero.getEnabledModifiers(player)) {
             if (entry.modifier == Modifier.TRANSFORMATION && keyId.equals(entry.getString("key", ""))) {
                 JsonObject t = entry.getObject("transformation");
@@ -985,11 +1513,18 @@ public class HeroPowerEngine {
                                     .withStyle(next ? ChatFormatting.GOLD : ChatFormatting.GRAY), true);
                         }
                     } else {
-                        data.setBool(toggleKey, pressed);
+                        boolean prev = data.getBool(toggleKey);
+                        if (prev != pressed) {
+                            data.setBool(toggleKey, pressed);
+                            ModNetworking.dispatchModifierSound(player, entry, pressed ? "ENABLE" : "DISABLE", false);
+                        }
                     }
-                    return;
+                    handledTransform = true;
                 }
             }
+        }
+        if (handledTransform) {
+            return;
         }
 
         switch (keyId) {
@@ -1045,22 +1580,32 @@ public class HeroPowerEngine {
             }
             case "INVISIBILITY" -> {
                 ModifierEntry invis = hero.getEnabledModifier(player, Modifier.INVISIBILITY);
-                if (pressed && invis != null) {
-                    boolean next = !data.getBool("fiskheroes:invisible");
-                    data.setBool("fiskheroes:invisible", next);
-                    if (!ModNetworking.dispatchModifierSound(player, invis, next ? "ENABLE" : "DISABLE", false)) {
-                        player.level().playSound(null, player.blockPosition(), ModSounds.ABILITY_PHASE_TOGGLE.get(), SoundSource.PLAYERS, 0.8F, next ? 1.4F : 0.7F);
+                if (invis != null) {
+                    boolean isToggle = invis.getBoolean("isToggle", true);
+                    boolean prev = data.getBool("fiskheroes:invisible");
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    if (prev != next) {
+                        data.setBool("fiskheroes:invisible", next);
+                        if (!ModNetworking.dispatchModifierSound(player, invis, next ? "ENABLE" : "DISABLE", false)) {
+                            player.level().playSound(null, player.blockPosition(), ModSounds.ABILITY_PHASE_TOGGLE.get(), SoundSource.PLAYERS, 0.8F, next ? 1.4F : 0.7F);
+                        }
+                        if (isToggle) {
+                            player.displayClientMessage(Component.literal("Invisibility: " + (next ? "ON" : "OFF"))
+                                    .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
+                        }
                     }
-                    player.displayClientMessage(Component.literal("Invisibility: " + (next ? "ON" : "OFF"))
-                            .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
                 }
             }
             case "SHADOWFORM" -> {
                 ModifierEntry sf = hero.getEnabledModifier(player, Modifier.SHADOWFORM);
-                if (pressed && sf != null) {
-                    boolean next = !data.getBool("fiskheroes:shadowform");
-                    data.setBool("fiskheroes:shadowform", next);
-                    ModNetworking.dispatchModifierSound(player, sf, next ? "ENABLE" : "DISABLE", false);
+                if (sf != null) {
+                    boolean isToggle = sf.getBoolean("isToggle", true);
+                    boolean prev = data.getBool("fiskheroes:shadowform");
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    if (prev != next) {
+                        data.setBool("fiskheroes:shadowform", next);
+                        ModNetworking.dispatchModifierSound(player, sf, next ? "ENABLE" : "DISABLE", false);
+                    }
                 }
             }
             case "SHADOWDOME" -> {
@@ -1069,8 +1614,12 @@ public class HeroPowerEngine {
                 }
             }
             case "HOVER" -> {
-                if (pressed && hero.hasEnabledModifier(player, Modifier.HOVER)) {
-                    data.setBool("fiskheroes:hovering", !data.getBool("fiskheroes:hovering"));
+                ModifierEntry hv = hero.getEnabledModifier(player, Modifier.HOVER);
+                if (hv != null) {
+                    boolean isToggle = hv.getBoolean("isToggle", true);
+                    boolean prev = data.getBool("fiskheroes:hovering");
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    data.setBool("fiskheroes:hovering", next);
                 }
             }
             case "GLIDING" -> {
@@ -1083,7 +1632,7 @@ public class HeroPowerEngine {
             }
             case "SHIELD" -> {
                 ModifierEntry sh = hero.getEnabledModifier(player, Modifier.SHIELD);
-                if (sh != null) {
+                if (sh != null && data.getInt("fiskheroes:shield_cooldown") <= 0) {
                     if (sh.getBoolean("isToggle", true)) {
                         if (pressed) {
                             boolean next = !data.getBool("fiskheroes:shield");
@@ -1124,8 +1673,12 @@ public class HeroPowerEngine {
                 }
             }
             case "CHARGED_PUNCH" -> {
-                if (pressed && hero.hasEnabledModifier(player, Modifier.CHARGED_PUNCH)) {
-                    data.setBool("fiskheroes:punchmode", !data.getBool("fiskheroes:punchmode"));
+                ModifierEntry cp = hero.getEnabledModifier(player, Modifier.CHARGED_PUNCH);
+                if (cp != null) {
+                    boolean isToggle = cp.getBoolean("isToggle", true);
+                    boolean prev = data.getBool("fiskheroes:punchmode");
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    data.setBool("fiskheroes:punchmode", next);
                 }
             }
             case "HEAT_VISION" -> {
@@ -1164,13 +1717,19 @@ public class HeroPowerEngine {
                 }
             }
             case "CHARGE_ENERGY" -> {
-                if (hero.hasEnabledModifier(player, Modifier.ENERGY_MANIPULATION)) {
-                    data.setBool("fiskheroes:energy_charging", pressed);
+                ModifierEntry em = hero.getEnabledModifier(player, Modifier.ENERGY_MANIPULATION);
+                if (em != null) {
+                    boolean isToggle = em.getBoolean("isToggle", false);
+                    boolean prev = data.getBool("fiskheroes:energy_charging");
+                    data.setBool("fiskheroes:energy_charging", isToggle ? (pressed ? !prev : prev) : pressed);
                 }
             }
             case "CHARGE_ICE" -> {
-                if (hero.hasEnabledModifier(player, Modifier.CRYO_CHARGE)) {
-                    data.setBool("fiskheroes:cryo_charging", pressed);
+                ModifierEntry cm = hero.getEnabledModifier(player, Modifier.CRYO_CHARGE);
+                if (cm != null) {
+                    boolean isToggle = cm.getBoolean("isToggle", false);
+                    boolean prev = data.getBool("fiskheroes:cryo_charging");
+                    data.setBool("fiskheroes:cryo_charging", isToggle ? (pressed ? !prev : prev) : pressed);
                 }
             }
             case "SONIC_WAVES" -> {
@@ -1189,8 +1748,11 @@ public class HeroPowerEngine {
                 }
             }
             case "GRAVITY_MANIPULATION" -> {
-                if (hero.hasEnabledModifier(player, Modifier.GRAVITY_MANIPULATION)) {
-                    data.setBool("fiskheroes:gravity_manip", pressed);
+                ModifierEntry gm = hero.getEnabledModifier(player, Modifier.GRAVITY_MANIPULATION);
+                if (gm != null) {
+                    boolean isToggle = gm.getBoolean("isToggle", false);
+                    boolean prev = data.getBool("fiskheroes:gravity_manip");
+                    data.setBool("fiskheroes:gravity_manip", isToggle ? (pressed ? !prev : prev) : pressed);
                 }
             }
             case "AIM" -> {
@@ -1221,17 +1783,24 @@ public class HeroPowerEngine {
                 if (pressed) triggerWebZip(player, hero, data);
             }
             case "WEB_SWINGING" -> {
-                if (pressed && hero.hasEnabledModifier(player, Modifier.WEB_SWINGING)) {
-                    boolean next = !data.getBool("fiskheroes:web_swinging");
-                    data.setBool("fiskheroes:web_swinging", next);
-                    if (!next) {
-                        EntityWebRope active = EntityWebRope.findActiveForPlayer(player);
-                        if (active != null) {
-                            active.disconnect(false);
+                ModifierEntry ws = hero.getEnabledModifier(player, Modifier.WEB_SWINGING);
+                if (ws != null) {
+                    boolean isToggle = ws.getBoolean("isToggle", true);
+                    boolean prev = data.getBool("fiskheroes:web_swinging");
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    if (prev != next) {
+                        data.setBool("fiskheroes:web_swinging", next);
+                        if (!next) {
+                            EntityWebRope active = EntityWebRope.findActiveForPlayer(player);
+                            if (active != null) {
+                                active.disconnect(false);
+                            }
+                        }
+                        if (isToggle) {
+                            player.displayClientMessage(Component.literal("Web-Swinging: " + (next ? "ON (Right-Click to swing, Space to release)" : "OFF"))
+                                    .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
                         }
                     }
-                    player.displayClientMessage(Component.literal("Web-Swinging: " + (next ? "ON (Right-Click to swing, Space to release)" : "OFF"))
-                            .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
                 }
             }
             case "GROUND_SMASH", "EARTHQUAKE" -> {
@@ -1246,6 +1815,10 @@ public class HeroPowerEngine {
                         float max = sizeMod.getFloat("maxSize", 1.0F);
                         float mid = (min + max) * 0.5F;
                         byte dir = (byte) (cur > mid ? -1 : 1);
+                        if (player.level().dimension() == ModDimensions.QUANTUM_REALM && cur >= 1.0F) {
+                            dir = 1;
+                            data.setFloat("fiskheroes:qr_timer", 1.0F);
+                        }
                         data.setByte("fiskheroes:size_state", dir);
                         if (!ModNetworking.dispatchModifierSound(player, sizeMod, dir > 0 ? "GROW" : "SHRINK", false)) {
                             player.level().playSound(null, player.blockPosition(), ModSounds.ABILITY_SIZE_CHANGE.get(), SoundSource.PLAYERS, 0.85F, dir > 0 ? 0.7F : 1.5F);
@@ -1258,6 +1831,7 @@ public class HeroPowerEngine {
             }
             case "SENTRY_MODE" -> {
                 if (pressed && hero.hasEnabledModifier(player, Modifier.SENTRY_MODE)) {
+                    if (!Rule.ALLOW_SENTRYMODE.get(player, hero)) return;
                     // Authentic 5-tick suit open sequence (spawns Sentry at tick 5)
                     data.setBool("fiskheroes:suit_open", !data.getBool("fiskheroes:suit_open"));
                 }
@@ -1268,12 +1842,88 @@ public class HeroPowerEngine {
                 }
             }
             case "SHOOT_SPIKES" -> {
-                if (pressed) triggerRangedAttack(player, hero, data);
+                if (pressed && hero.hasEnabledModifier(player, Modifier.SPIKE_BURST)) {
+                    triggerSpikeBurst(player, hero, data);
+                }
+            }
+            case "MINIATURIZE_SUIT" -> {
+                if (pressed && player.getMainHandItem().isEmpty()) {
+                    HeroIteration iter = HeroTracker.iter(player);
+                    if (iter != null) {
+                        ItemStack mini = ItemMiniSuit.createForHero(iter);
+                        for (EquipmentSlot slot : HeroTracker.ARMOR_SLOTS) {
+                            player.setItemSlot(slot, ItemStack.EMPTY);
+                        }
+                        player.setItemInHand(InteractionHand.MAIN_HAND, mini);
+                        player.level().playSound(null, player.blockPosition(), ModSounds.ABILITY_SIZE_CHANGE.get(), SoundSource.PLAYERS, 0.9F, 1.5F);
+                        player.inventoryMenu.broadcastChanges();
+                    }
+                }
+            }
+            case "QUIVER_CYCLE" -> {
+                if (pressed) {
+                    ItemStack held = player.getMainHandItem();
+                    int next = (data.getByte("fiskheroes:selected_arrow") + 1) & 7;
+                    data.setByte("fiskheroes:selected_arrow", (byte) next);
+                    if (held.getItem() instanceof ItemCompoundBow) {
+                        EntityTrickArrow.Mode mode = ItemCompoundBow.cycleMode(held);
+                        player.displayClientMessage(Component.literal("Trick Arrow: " + mode.displayName).withStyle(ChatFormatting.GREEN), true);
+                    } else {
+                        EntityTrickArrow.Mode mode = EntityTrickArrow.Mode.byOrdinal(next);
+                        player.displayClientMessage(Component.literal("Trick Arrow: " + mode.displayName).withStyle(ChatFormatting.GREEN), true);
+                    }
+                    player.level().playSound(null, player.blockPosition(), SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.5F, 1.2F);
+                }
+            }
+            case "HORIZONTAL_BOW" -> data.setBool("fiskheroes:horizontal_bow", pressed);
+            case "GUN_RELOAD" -> {
+                if (pressed) {
+                    handleGunReload(player, data);
+                }
+            }
+            case "TENTACLES" -> {
+                ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+                if (pressed && tm != null) {
+                    boolean next = !data.getBool("fiskheroes:tentacle_lift");
+                    data.setBool("fiskheroes:tentacle_lift", next);
+                    data.setBool("fiskheroes:tentacles_retracting", !next);
+                    if (!next) {
+                        data.setInt("fiskheroes:grab_id", -1);
+                    }
+                    ModNetworking.dispatchModifierSound(player, tm, next ? "ENABLE" : "DISABLE", false);
+                }
+            }
+            case "TENTACLE_JAB" -> {
+                if (pressed && hero.hasEnabledModifier(player, Modifier.TENTACLES)) {
+                    triggerTentacleJab(player, hero, data);
+                }
+            }
+            case "TENTACLE_GRAB" -> {
+                if (pressed && hero.hasEnabledModifier(player, Modifier.TENTACLES)) {
+                    triggerTentacleGrab(player, hero, data);
+                }
+            }
+            case "TENTACLE_STRIKE" -> {
+                if (pressed && hero.hasEnabledModifier(player, Modifier.TENTACLES)) {
+                    triggerTentacleStrike(player, hero, data);
+                }
+            }
+            case "SHAPE_SHIFT" -> {
+                if (pressed && hero.hasEnabledModifier(player, Modifier.SHAPE_SHIFTING)) {
+                    triggerShapeShift(player, data);
+                }
+            }
+            case "SHAPE_SHIFT_RESET" -> {
+                if (pressed && hero.hasEnabledModifier(player, Modifier.SHAPE_SHIFTING) && !data.getString("fiskheroes:disguise").isEmpty()) {
+                    data.set("fiskheroes:shape_shifting_from", data.getString("fiskheroes:disguise"));
+                    data.set("fiskheroes:shape_shifting_to", "");
+                    data.setBool("fiskheroes:shape_shifting", true);
+                    data.setFloat("fiskheroes:shape_shift_timer", 0.0F);
+                    player.displayClientMessage(Component.literal("Resetting disguise...").withStyle(ChatFormatting.AQUA), true);
+                }
             }
             default -> {
-                if (pressed) {
-                    triggerRangedAttack(player, hero, data);
-                }
+                // Intentionally ignore custom/display-only external HeroPack keybinds instead of misfiring ranged attacks
             }
         }
     }
@@ -1343,6 +1993,14 @@ public class HeroPowerEngine {
             }
             case DUPLICATION -> {
                 level.sendParticles(ParticleTypes.PORTAL, player.getX(), player.getY() + 1.0, player.getZ(), 60, 2.5, 1.5, 2.5, 0.2);
+                for (int i = 0; i < 2; i++) {
+                    double angle = (player.getYRot() + (i == 0 ? -65.0 : 65.0)) * (Math.PI / 180.0);
+                    double sx = player.getX() - Math.sin(angle) * 1.8;
+                    double sz = player.getZ() + Math.cos(angle) * 1.8;
+                    EntitySpellDuplicate clone = new EntitySpellDuplicate(level, player);
+                    clone.moveTo(sx, player.getY(), sz, player.getYRot(), player.getXRot());
+                    level.addFreshEntity(clone);
+                }
                 player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 200, 1));
                 player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 200, 1));
                 player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 120, 0, false, false));
@@ -1441,10 +2099,100 @@ public class HeroPowerEngine {
         }
     }
 
+    private static void triggerSpeedVortex(ServerPlayer player, HeroEntityData data) {
+        if (data.getCooldown("speed_vortex") > 0) return;
+        data.setCooldown("speed_vortex", 30);
+        ServerLevel level = player.serverLevel();
+        double radius = 6.0;
+        AABB area = player.getBoundingBox().inflate(radius);
+        for (int i = 0; i < 24; i++) {
+            double ang = (Math.PI * 2.0 * i) / 24.0;
+            double px = player.getX() + Math.cos(ang) * 2.2;
+            double pz = player.getZ() + Math.sin(ang) * 2.2;
+            level.sendParticles(ParticleTypes.CLOUD, px, player.getY() + 0.8, pz, 2, 0.25, 0.35, 0.25, 0.12);
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, px, player.getY() + 1.0, pz, 1, 0.15, 0.3, 0.15, 0.08);
+        }
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area, e -> e != player && e.isAlive())) {
+            Vec3 diff = target.position().subtract(player.position());
+            Vec3 dir = diff.lengthSqr() > 1e-6 ? diff.normalize() : player.getLookAngle();
+            target.push(dir.x * 1.4, 0.4, dir.z * 1.4);
+            target.hurtMarked = true;
+        }
+        for (Projectile proj : level.getEntitiesOfClass(Projectile.class, area, Projectile::isAlive)) {
+            Vec3 vm = proj.getDeltaMovement();
+            proj.setDeltaMovement(-vm.x * 1.1, Math.max(0.05, vm.y * -0.5), -vm.z * 1.1);
+            proj.hurtMarked = true;
+        }
+        level.playSound(null, player.blockPosition(), SoundEvents.ENDER_DRAGON_FLAP, SoundSource.PLAYERS, 0.9F, 1.5F);
+    }
+
+    private static void handleGunReload(ServerPlayer player, HeroEntityData data) {
+        ItemStack held = player.getMainHandItem();
+        if (held.isEmpty()) return;
+        if (held.getItem() instanceof ItemFiskTagWeapon) {
+            FiskTagWeaponRegistry.WeaponDef def = ItemFiskTagWeapon.getWeaponDef(held);
+            if (def != null && def.hasProjectiles()) {
+                ItemFiskTagWeapon.setAmmo(held, def.maxAmmo());
+                data.setFloat("fiskheroes:reload_timer", 0.05F);
+                player.getCooldowns().addCooldown(held.getItem(), Math.max(6, def.reloadTicks()));
+                player.level().playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_RELOAD.get(), SoundSource.PLAYERS, 0.9F, 1.0F);
+                player.displayClientMessage(Component.literal("Reloaded (" + def.maxAmmo() + "/" + def.maxAmmo() + ")")
+                        .withStyle(ChatFormatting.GREEN), true);
+            }
+        } else if (held.getItem() instanceof ItemFirearm) {
+            boolean hasAmmo = player.getAbilities().instabuild || hasFirearmAmmo(player);
+            if (hasAmmo) {
+                data.setFloat("fiskheroes:reload_timer", 0.05F);
+                player.getCooldowns().removeCooldown(held.getItem());
+                boolean dual = ItemFirearm.isDual(held);
+                player.level().playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_RELOAD.get(),
+                        SoundSource.PLAYERS, 0.9F, dual ? 0.9F : 1.0F);
+                player.displayClientMessage(Component.literal("Reloaded").withStyle(ChatFormatting.GREEN), true);
+            } else {
+                player.level().playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
+                player.displayClientMessage(Component.literal("No bullets in inventory or Ammo Bag!")
+                        .withStyle(ChatFormatting.RED), true);
+            }
+        }
+    }
+
+    private static boolean hasFirearmAmmo(Player player) {
+        if (ItemAmmoBag.countTotalBullets(player) > 0) {
+            return true;
+        }
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            if (player.getInventory().getItem(i).is(ModItems.BULLET.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static int getAugmentTrackLevel(LivingEntity entity, int track) {
+        if (entity == null || track < 0 || track >= 6) return 0;
+        int total = 0;
+        for (EquipmentSlot slot : HeroTracker.ARMOR_SLOTS) {
+            ItemStack stack = entity.getItemBySlot(slot);
+            if (!stack.isEmpty() && stack.getItem() instanceof ItemHeroArmor) {
+                CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+                CompoundTag tag = cd.copyTag();
+                if (tag.contains("AugmentSlots", Tag.TAG_INT_ARRAY)) {
+                    int[] arr = tag.getIntArray("AugmentSlots");
+                    if (track < arr.length && arr[track] > 0) {
+                        total += arr[track];
+                    }
+                }
+            }
+        }
+        return total;
+    }
+
     private static void triggerShadowDome(ServerPlayer player, HeroEntityData data) {
         if (data.getCooldown("shadowdome") > 0) return;
         data.setCooldown("shadowdome", 60);
         ServerLevel level = player.serverLevel();
+        EntityShadowDome dome = new EntityShadowDome(level, player.getX(), player.getY(), player.getZ(), player);
+        level.addFreshEntity(dome);
         level.sendParticles(ParticleTypes.LARGE_SMOKE, player.getX(), player.getY() + 1.0, player.getZ(), 60, 4.0, 2.0, 4.0, 0.03);
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(9.0), t -> t != player)) {
             e.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 140, 0));
@@ -1509,7 +2257,8 @@ public class HeroPowerEngine {
         if (data.getCooldown("ranged_attack") > 0) return;
         ModifierEntry entry = firstEnabled(player, hero,
                 Modifier.REPULSOR_BLAST, Modifier.ENERGY_BLAST, Modifier.ENERGY_BOLT,
-                Modifier.FIREBALL, Modifier.LIGHTNING_CAST, Modifier.CRYOBALL, Modifier.ICICLES, Modifier.SPIKE_BURST);
+                Modifier.FIREBALL, Modifier.LIGHTNING_CAST, Modifier.CRYOBALL, Modifier.ICICLES,
+                Modifier.SPIKE_BURST, Modifier.CACTUS_RECRUITMENT);
         if (entry == null) return;
 
         if (entry.modifier == Modifier.LIGHTNING_CAST) {
@@ -1522,7 +2271,8 @@ public class HeroPowerEngine {
 
         ServerLevel level = player.serverLevel();
         DamageProfile profile = entry.getDamageProfile(10.0F);
-        float dmg = Math.max(4.0F, profile.getDamage());
+        float masteryMult = 1.0F + 0.08F * getAugmentTrackLevel(player, 5);
+        float dmg = Math.max(4.0F, profile.getDamage()) * masteryMult;
 
         if (entry.modifier == Modifier.FIREBALL) {
             float radius = entry.getFloat("radius", 2.0F);
@@ -1540,6 +2290,24 @@ public class HeroPowerEngine {
             level.addFreshEntity(cold);
             if (!ModNetworking.dispatchModifierSound(player, entry, "SHOOT", false)) {
                 level.playSound(null, player.blockPosition(), ModSounds.ENTITY_ICICLE_IMPACT.get(), SoundSource.PLAYERS, 0.85F, 1.2F);
+            }
+        } else if (entry.modifier == Modifier.CACTUS_RECRUITMENT) {
+            if (player.isShiftKeyDown()) {
+                EntityCactus minion = new EntityCactus(level, player);
+                Vec3 lookFlat = player.getLookAngle().multiply(1.0, 0.0, 1.0);
+                Vec3 dir = lookFlat.lengthSqr() > 1e-4 ? lookFlat.normalize() : new Vec3(0.0, 0.0, 1.0);
+                Vec3 spawnPos = player.position().add(dir.scale(1.6));
+                minion.moveTo(spawnPos.x, player.getY(), spawnPos.z, player.getYRot(), 0.0F);
+                level.addFreshEntity(minion);
+                level.playSound(null, player.blockPosition(), SoundEvents.GRASS_PLACE, SoundSource.PLAYERS, 1.0F, 0.9F);
+            } else {
+                for (int i = -1; i <= 1; i++) {
+                    EntityEnergyBolt spike = new EntityEnergyBolt(level, player, Math.max(4.0F, dmg * 0.7F), 0x88CC66, false);
+                    spike.setPos(player.getX(), player.getEyeY() - 0.12, player.getZ());
+                    spike.shootFromRotation(player, player.getXRot(), player.getYRot() + i * 7.0F, 0.0F, 2.7F, 0.4F);
+                    level.addFreshEntity(spike);
+                }
+                level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 0.9F, 1.3F);
             }
         } else {
             boolean explosive = entry.modifier == Modifier.ENERGY_BLAST;
@@ -1659,6 +2427,139 @@ public class HeroPowerEngine {
         level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.8F);
     }
 
+    private static void triggerSpikeBurst(ServerPlayer player, Hero hero, HeroEntityData data) {
+        ModifierEntry entry = hero.getEnabledModifier(player, Modifier.SPIKE_BURST);
+        if (entry == null || data.getCooldown("spike_burst") > 0) return;
+        data.setCooldown("spike_burst", Math.max(10, entry.getInt("cooldownTime", 20)));
+        if (!player.getAbilities().instabuild) {
+            player.causeFoodExhaustion(4.0F);
+        }
+        ServerLevel level = player.serverLevel();
+        float dmg = Math.max(4.0F, entry.getDamageProfile(6.0F).getDamage());
+        int spikes = 24;
+        for (int i = 0; i < spikes; i++) {
+            float yaw = i * (360.0F / spikes);
+            EntityEnergyBolt spike = new EntityEnergyBolt(level, player, dmg, 0xDDCCAA, false);
+            spike.setPos(player.getX(), player.getEyeY() - 0.15, player.getZ());
+            spike.shootFromRotation(player, 0.0F, yaw, 0.0F, 2.2F, 0.2F);
+            level.addFreshEntity(spike);
+        }
+        level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 1.0F, 1.35F);
+    }
+
+    private static void triggerTentacleJab(ServerPlayer player, Hero hero, HeroEntityData data) {
+        ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+        if (tm == null || data.getCooldown("tentacle_jab") > 0) return;
+        data.setCooldown("tentacle_jab", 8);
+        if (!data.getBool("fiskheroes:tentacle_lift")) {
+            data.setBool("fiskheroes:tentacle_lift", true);
+            data.setBool("fiskheroes:tentacles_retracting", false);
+        }
+        ServerLevel level = player.serverLevel();
+        double range = tm.getFloat("range", 8.0F);
+        Vec3 start = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(range));
+        DamageProfile profile = tm.getDamageProfile(7.0F);
+        LivingEntity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.2), e -> e != player && e.isAlive())) {
+            var hit = cand.getBoundingBox().inflate(0.6).clip(start, end);
+            if (hit.isPresent()) {
+                double d = hit.get().distanceToSqr(start);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = cand;
+                }
+            }
+        }
+        if (best != null) {
+            profile.apply(best, player, player.damageSources().playerAttack(player), 1.0F);
+            best.push(look.x * 0.85, 0.35, look.z * 0.85);
+            best.hurtMarked = true;
+            level.sendParticles(ParticleTypes.SWEEP_ATTACK, best.getX(), best.getY() + best.getBbHeight() * 0.5, best.getZ(), 2, 0.2, 0.2, 0.2, 0.0);
+        }
+        level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 0.9F, 0.85F);
+    }
+
+    private static void triggerTentacleGrab(ServerPlayer player, Hero hero, HeroEntityData data) {
+        ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+        if (tm == null) return;
+        if (data.getInt("fiskheroes:grab_id") >= 0) {
+            data.setInt("fiskheroes:grab_id", -1);
+            return;
+        }
+        if (!data.getBool("fiskheroes:tentacle_lift")) {
+            data.setBool("fiskheroes:tentacle_lift", true);
+            data.setBool("fiskheroes:tentacles_retracting", false);
+        }
+        ServerLevel level = player.serverLevel();
+        double range = tm.getFloat("range", 8.0F);
+        Vec3 start = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(range));
+        for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.2), e -> e != player && e.isAlive())) {
+            if (cand.getBoundingBox().inflate(0.7).clip(start, end).isPresent()) {
+                data.setInt("fiskheroes:grab_id", cand.getId());
+                data.setFloat("fiskheroes:grab_distance", Mth.clamp((float) ((start.distanceTo(cand.position()) - 2.0) / Math.max(1.0, range - 2.0)), 0.0F, 1.0F));
+                level.playSound(null, player.blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE, SoundSource.PLAYERS, 0.9F, 0.8F);
+                break;
+            }
+        }
+    }
+
+    private static void triggerTentacleStrike(ServerPlayer player, Hero hero, HeroEntityData data) {
+        ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+        if (tm == null || data.getCooldown("tentacle_strike") > 0) return;
+        data.setCooldown("tentacle_strike", 25);
+        ServerLevel level = player.serverLevel();
+        float radius = Math.max(3.5F, tm.getFloat("range", 8.0F) * 0.75F);
+        float dmg = Math.max(10.0F, tm.getDamageProfile(10.0F).getDamage() * 1.4F);
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius), e -> e != player && e.isAlive())) {
+            target.hurt(player.damageSources().playerAttack(player), dmg);
+            Vec3 dir = target.position().subtract(player.position()).normalize();
+            target.push(dir.x * 1.1, 0.55, dir.z * 1.1);
+            target.hurtMarked = true;
+        }
+        level.sendParticles(ParticleTypes.EXPLOSION, player.getX(), player.getY() + 0.5, player.getZ(), 4, radius * 0.3, 0.3, radius * 0.3, 0.0);
+        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.9F, 1.2F);
+    }
+
+    private static void triggerShapeShift(ServerPlayer player, HeroEntityData data) {
+        ServerLevel level = player.serverLevel();
+        Vec3 start = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(24.0));
+        LivingEntity target = null;
+        double bestDist = Double.MAX_VALUE;
+        for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(24.0)).inflate(1.5), e -> e != player && e.isAlive())) {
+            var hit = cand.getBoundingBox().inflate(0.75).clip(start, end);
+            if (hit.isPresent()) {
+                double d = hit.get().distanceToSqr(start);
+                if (d < bestDist) {
+                    bestDist = d;
+                    target = cand;
+                }
+            }
+        }
+        String name = target != null ? target.getName().getString() : "";
+        if (!name.isEmpty()) {
+            data.set("fiskheroes:shape_shifting_from", data.getString("fiskheroes:disguise"));
+            data.set("fiskheroes:shape_shifting_to", name);
+            data.setBool("fiskheroes:shape_shifting", true);
+            data.setFloat("fiskheroes:shape_shift_timer", 0.0F);
+            player.displayClientMessage(Component.literal("Shape-shifting into: " + name).withStyle(ChatFormatting.LIGHT_PURPLE), true);
+        } else {
+            player.displayClientMessage(Component.literal("Look at a player or mob to shape-shift").withStyle(ChatFormatting.GRAY), true);
+        }
+    }
+
+    private static boolean isPoisonEterniumId(ResourceLocation id) {
+        if (id == null) return false;
+        String p = id.getPath();
+        return p.contains("eternium") && !p.contains("pickaxe") && !p.contains("boots");
+    }
+
     private static ModifierEntry firstEnabled(LivingEntity entity, Hero hero, Modifier... mods) {
         for (Modifier m : mods) {
             ModifierEntry e = hero.getEnabledModifier(entity, m);
@@ -1679,11 +2580,40 @@ public class HeroPowerEngine {
         AttributeProfile prof = hero.getAttributeProfile(player);
         Tier tier = hero.getEffectiveTier(player);
 
+        ItemStack chestStack = player.getItemBySlot(EquipmentSlot.CHEST);
+        ModDataComponents.HeroSuitComponent chestComp = chestStack.get(ModDataComponents.HERO_SUIT.get());
+        int upgrades = chestComp != null ? Math.max(0, chestComp.upgrades()) : 0;
+        if (upgrades == 0) {
+            ItemStack coreStack = HeroTracker.getHeroCore(player, hero);
+            if (!coreStack.isEmpty()) {
+                ModDataComponents.HeroSuitComponent coreComp = coreStack.get(ModDataComponents.HERO_SUIT.get());
+                if (coreComp != null) {
+                    upgrades = Math.max(0, coreComp.upgrades());
+                }
+            }
+        }
+        double upgradeMult = 1.0 + (upgrades * 0.08);
+
         double bonusHealth = prof.compute(ArmorAttribute.MAX_HEALTH, 0.0, tier);
+        bonusHealth = (bonusHealth + 20.0) * upgradeMult - 20.0;
         setModifier(player, Attributes.MAX_HEALTH, ATTR_HEALTH, bonusHealth, AttributeModifier.Operation.ADD_VALUE);
 
+        double fisktagHealth = prof.compute(ArmorAttribute.FISKTAG_HEALTH, 0.0, tier);
+        if (fisktagHealth > 0.0) {
+            setModifier(player, Attributes.MAX_HEALTH, ATTR_FISKTAG_HEALTH, fisktagHealth, AttributeModifier.Operation.ADD_VALUE);
+        } else {
+            removeModifier(player, Attributes.MAX_HEALTH, ATTR_FISKTAG_HEALTH);
+        }
+
+        double fisktagArmor = prof.compute(ArmorAttribute.FISKTAG_ARMOR, 0.0, tier);
+        double augmentArmor = getAugmentTrackLevel(player, 1) * 1.0;
+        double totalArmor = (fisktagArmor > 0.0 ? fisktagArmor : 0.0) + augmentArmor;
+        setModifier(player, Attributes.ARMOR, ATTR_ARMOR, totalArmor, AttributeModifier.Operation.ADD_VALUE);
+
         double baseSpeedBonus = prof.compute(ArmorAttribute.BASE_SPEED, 1.0, tier) - 1.0;
-        double sprintBonus = player.isSprinting() ? (prof.compute(ArmorAttribute.SPRINT_SPEED, 1.0, tier) - 1.0) : 0.0;
+        double sprintBonus = player.isSprinting()
+                ? (prof.compute(ArmorAttribute.SPRINT_SPEED, 1.0, tier) - 1.0) + getAugmentTrackLevel(player, 2) * 0.04
+                : 0.0;
         double speedsterBonus = 0.0;
         if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) && data.getBool("fiskheroes:speeding")) {
             int speedLvl = Math.max(1, data.getByte("fiskheroes:speed"));
@@ -1691,12 +2621,13 @@ public class HeroPowerEngine {
         } else if (data.getVelocity9Ticks() > 0) {
             speedsterBonus = 1.5;
         }
-        setModifier(player, Attributes.MOVEMENT_SPEED, ATTR_SPEED, baseSpeedBonus + sprintBonus + speedsterBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        double totalSpeedBonus = (1.0 + baseSpeedBonus + sprintBonus + speedsterBonus) * upgradeMult - 1.0;
+        setModifier(player, Attributes.MOVEMENT_SPEED, ATTR_SPEED, totalSpeedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         double jumpBonus = prof.compute(ArmorAttribute.JUMP_HEIGHT, 0.0, tier);
-        setModifier(player, Attributes.JUMP_STRENGTH, ATTR_JUMP, jumpBonus * 0.14, AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.JUMP_STRENGTH, ATTR_JUMP, jumpBonus * 0.14 + getAugmentTrackLevel(player, 3) * 0.08, AttributeModifier.Operation.ADD_VALUE);
 
-        double fallRes = prof.compute(ArmorAttribute.FALL_RESISTANCE, 0.0, tier);
+        double fallRes = prof.compute(ArmorAttribute.FALL_RESISTANCE, 0.0, tier) + getAugmentTrackLevel(player, 4) * 1.5;
         setModifier(player, Attributes.SAFE_FALL_DISTANCE, ATTR_SAFE_FALL, fallRes * 2.0, AttributeModifier.Operation.ADD_VALUE);
 
         double stepBonus = prof.compute(ArmorAttribute.STEP_HEIGHT, 0.0, tier);
@@ -1714,9 +2645,11 @@ public class HeroPowerEngine {
         double attackBonus = emptyHand
                 ? prof.compute(ArmorAttribute.PUNCH_DAMAGE, 0.0, tier)
                 : prof.compute(ArmorAttribute.WEAPON_DAMAGE, 0.0, tier);
+        attackBonus += getAugmentTrackLevel(player, 0) * 0.75;
         if (data.getBool("fiskheroes:punchmode")) attackBonus += 6.0;
         if (data.getBool("fiskheroes:blade")) attackBonus += 5.0;
         if (data.getFloat("fiskheroes:energy_charge") > 0.1F) attackBonus += data.getFloat("fiskheroes:energy_charge") * 8.0;
+        attackBonus = (1.0 + attackBonus) * upgradeMult - 1.0;
         setModifier(player, Attributes.ATTACK_DAMAGE, ATTR_ATTACK, attackBonus, AttributeModifier.Operation.ADD_VALUE);
 
         float scale = data.getFloat("fiskheroes:scale");
@@ -1726,6 +2659,8 @@ public class HeroPowerEngine {
 
     private static void clearSuitAttributes(Player player) {
         removeModifier(player, Attributes.MAX_HEALTH, ATTR_HEALTH);
+        removeModifier(player, Attributes.MAX_HEALTH, ATTR_FISKTAG_HEALTH);
+        removeModifier(player, Attributes.ARMOR, ATTR_ARMOR);
         removeModifier(player, Attributes.MOVEMENT_SPEED, ATTR_SPEED);
         removeModifier(player, Attributes.JUMP_STRENGTH, ATTR_JUMP);
         removeModifier(player, Attributes.SAFE_FALL_DISTANCE, ATTR_SAFE_FALL);

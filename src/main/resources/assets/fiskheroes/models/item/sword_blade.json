@@ -1,1 +1,20 @@
-{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/tutridium_gem" } }
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "fiskheroes:item/sword_blade_katana"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "fiskheroes:variant": 0.0
+      },
+      "model": "fiskheroes:item/sword_blade_katana"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 1.0
+      },
+      "model": "fiskheroes:item/sword_blade_scimitar"
+    }
+  ]
+}

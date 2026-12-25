@@ -91,13 +91,13 @@ public class HeroTracker {
             return !held.isEmpty() && hero.getWeaponEntries().get(0).matches(held);
         }
         if (held.isEmpty()) {
-            for (ItemStack w : weapons) {
-                if (w != null && !w.isEmpty()) {
-                    return true;
-                }
-            }
-            return false;
+            return true;
         }
-        return hero.findMatchingWeaponSlot(held, weapons) >= 0;
+        for (Hero.WeaponEntry entry : hero.getWeaponEntries()) {
+            if (entry.matches(held)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -39,6 +39,18 @@ public class ModBlockEntities {
             BLOCK_ENTITIES.register("suit_database", () ->
                     BlockEntityType.Builder.of(SuitDatabaseBlockEntity::new, ModBlocks.SUIT_DATABASE.get()).build(null));
 
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SuitAugmentorBlockEntity>> SUIT_AUGMENTOR =
+            BLOCK_ENTITIES.register("suit_augmentor", () ->
+                    BlockEntityType.Builder.of(SuitAugmentorBlockEntity::new, ModBlocks.SUIT_AUGMENTOR.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<BulletPressBlockEntity>> BULLET_PRESS =
+            BLOCK_ENTITIES.register("bullet_press", () ->
+                    BlockEntityType.Builder.of(BulletPressBlockEntity::new, ModBlocks.BULLET_PRESS.get()).build(null));
+
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<MasonryOvenBlockEntity>> MASONRY_OVEN =
+            BLOCK_ENTITIES.register("masonry_oven", () ->
+                    BlockEntityType.Builder.of(MasonryOvenBlockEntity::new, ModBlocks.MASONRY_OVEN.get()).build(null));
+
     public static void register(IEventBus modBus) {
         BLOCK_ENTITIES.register(modBus);
     }

@@ -1,8 +1,12 @@
 {
-  "parent": "minecraft:block/orientable",
+  "parent": "minecraft:block/cube",
   "textures": {
-    "top": "fiskheroes:block/masonry_oven_top",
-    "front": "fiskheroes:block/masonry_oven_front",
-    "side": "fiskheroes:block/masonry_oven_side"
+    "particle": "fiskheroes:block/masonry_oven_front",
+    "north": "fiskheroes:block/masonry_oven_front",
+    "south": "fiskheroes:block/masonry_oven_back",
+    "east": "fiskheroes:block/masonry_oven_side",
+    "west": "fiskheroes:block/masonry_oven_side",
+    "up": "fiskheroes:block/masonry_oven_top",
+    "down": "fiskheroes:block/masonry_oven_side"
   }
 }

@@ -13,13 +13,39 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class DamageProfile {
+    private static final ThreadLocal<Set<String>> ACTIVE_TYPES = new ThreadLocal<>();
+
     private final float damage;
     private final Map<String, Float> types = new HashMap<>();
     private final Map<String, Object> properties = new HashMap<>();
+
+    public static Set<String> getActiveDamageTypes() {
+        Set<String> set = ACTIVE_TYPES.get();
+        return set != null ? set : Collections.emptySet();
+    }
+
+    public static void runWithTypes(DamageProfile profile, Runnable action) {
+        Set<String> prev = ACTIVE_TYPES.get();
+        Set<String> next = (profile != null && !profile.types.isEmpty())
+                ? Collections.unmodifiableSet(new HashSet<>(profile.types.keySet()))
+                : Collections.emptySet();
+        ACTIVE_TYPES.set(next);
+        try {
+            action.run();
+        } finally {
+            if (prev == null) {
+                ACTIVE_TYPES.remove();
+            } else {
+                ACTIVE_TYPES.set(prev);
+            }
+        }
+    }
 
     public DamageProfile(float damage) {
         this.damage = damage;
@@ -72,7 +98,9 @@ public class DamageProfile {
             living.invulnerableTime = 0;
         }
 
-        boolean hurt = target.hurt(source, amount);
+        boolean[] hurtResult = {false};
+        runWithTypes(this, () -> hurtResult[0] = target.hurt(source, amount));
+        boolean hurt = hurtResult[0];
         if (hurt) {
             if (hitCooldown > 0 && target instanceof LivingEntity living) {
                 living.invulnerableTime = Math.min(living.invulnerableTime, hitCooldown);

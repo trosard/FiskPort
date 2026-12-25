@@ -1,6 +1,26 @@
 {
   "type": "minecraft:crafting_shaped",
-  "pattern": ["IDI", "BQI", "IDI"],
-  "key": { "D": { "item": "minecraft:diamond" }, "I": { "item": "minecraft:iron_ingot" }, "B": { "item": "minecraft:iron_block" }, "Q": { "item": "minecraft:quartz_slab" } },
-  "result": { "id": "fiskheroes:treadmill", "count": 1 }
+  "pattern": [
+    "IDI",
+    "BQI",
+    "IDI"
+  ],
+  "key": {
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "B": {
+      "item": "minecraft:iron_block"
+    },
+    "Q": {
+      "item": "minecraft:quartz_block"
+    }
+  },
+  "result": {
+    "id": "fiskheroes:treadmill",
+    "count": 1
+  }
 }

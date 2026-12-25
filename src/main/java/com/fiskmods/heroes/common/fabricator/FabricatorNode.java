@@ -205,7 +205,10 @@ public class FabricatorNode implements Comparable<FabricatorNode> {
                 String cDesc = c.has("description") ? readTextKey(c.get("description")) : "";
                 boolean ignoreReqs = c.has("ignoreRequirements") && c.get("ignoreRequirements").isJsonPrimitive() && c.get("ignoreRequirements").getAsBoolean();
                 int minCount = c.has("minSuccessCount") && c.get("minSuccessCount").isJsonPrimitive() ? Math.max(1, c.get("minSuccessCount").getAsInt()) : 1;
-                criteria.add(new CriterionInfo(e.getKey(), trigger, cDesc, ignoreReqs, minCount));
+                JsonObject cond = c.has("condition") && c.get("condition").isJsonObject()
+                        ? c.getAsJsonObject("condition").deepCopy()
+                        : null;
+                criteria.add(new CriterionInfo(e.getKey(), trigger, cDesc, ignoreReqs, minCount, cond));
             }
         }
 
@@ -229,7 +232,18 @@ public class FabricatorNode implements Comparable<FabricatorNode> {
     public record NodeIconData(String itemId, ResourceLocation texture, String text) {
     }
 
-    public record CriterionInfo(String key, String trigger, String descriptionKey, boolean ignoreRequirements, int minSuccessCount) {
+    public record CriterionInfo(
+            String key,
+            String trigger,
+            String descriptionKey,
+            boolean ignoreRequirements,
+            int minSuccessCount,
+            JsonObject conditionJson
+    ) {
+        public CriterionInfo(String key, String trigger, String descriptionKey, boolean ignoreRequirements, int minSuccessCount) {
+            this(key, trigger, descriptionKey, ignoreRequirements, minSuccessCount, null);
+        }
+
         public Component getDescription() {
             if (descriptionKey != null && !descriptionKey.isEmpty()) {
                 return descriptionKey.contains(".") ? Component.translatable(descriptionKey) : Component.literal(descriptionKey);

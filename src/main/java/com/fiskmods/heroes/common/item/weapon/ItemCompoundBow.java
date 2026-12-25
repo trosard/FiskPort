@@ -2,7 +2,12 @@ package com.fiskmods.heroes.common.item.weapon;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityTrickArrow;
+import com.fiskmods.heroes.common.hero.ArmorAttribute;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroTracker;
+import com.fiskmods.heroes.common.item.ItemQuiver;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.TrickArrowType;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -65,28 +70,55 @@ public class ItemCompoundBow extends BowItem {
     public void releaseUsing(ItemStack stack, Level level, LivingEntity entityLiving, int timeLeft) {
         if (!(entityLiving instanceof Player player)) return;
 
-        int useDuration = this.getUseDuration(stack, entityLiving) - timeLeft;
-        float power = getPowerForTime(useDuration);
+        int rawUseDuration = this.getUseDuration(stack, entityLiving) - timeLeft;
+        Hero hero = HeroTracker.get(player);
+        double drawback = hero != null
+                ? hero.getAttributeProfile(player).compute(ArmorAttribute.BOW_DRAWBACK, 0.0, hero.getEffectiveTier(player))
+                : 0.0;
+        int effectiveUseDuration = Math.round(rawUseDuration * (float) (1.0 + Math.max(0.0, drawback)));
+        float power = getPowerForTime(effectiveUseDuration);
         if (power < 0.1F) return;
 
-        boolean freeShot = player.getAbilities().instabuild || hasQuiver(player);
-        ItemStack ammoStack = freeShot ? new ItemStack(ModItems.TRICK_ARROW.get()) : findArrowStack(player);
-        if (ammoStack.isEmpty()) return;
-
         if (!level.isClientSide) {
-            EntityTrickArrow.Mode mode = getSelectedMode(stack);
-            EntityTrickArrow arrow = new EntityTrickArrow(level, player, new ItemStack(ModItems.TRICK_ARROW.get()), mode);
-            arrow.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, power * 3.4F, 0.8F);
-            arrow.setBaseDamage(4.0 + power * 3.0);
-            if (power >= 1.0F) {
-                arrow.setCritArrow(true);
-            }
+            boolean freeShot = player.getAbilities().instabuild;
+            ItemStack ammoStack;
             if (freeShot) {
-                arrow.pickup = AbstractArrow.Pickup.CREATIVE_ONLY;
+                ItemStack preview = ItemQuiver.getSelectedArrowPreview(player);
+                if (!preview.isEmpty()) {
+                    ammoStack = preview.copyWithCount(1);
+                } else {
+                    ItemStack raw = findArrowStack(player);
+                    ammoStack = !raw.isEmpty() ? raw.copyWithCount(1) : new ItemStack(ModItems.TRICK_ARROW.get());
+                }
             } else {
-                ammoStack.shrink(1);
+                ammoStack = ItemQuiver.findAndConsumeArrow(player);
+                if (ammoStack.isEmpty()) {
+                    ItemStack raw = findArrowStack(player);
+                    if (raw.isEmpty()) return;
+                    ammoStack = raw.copyWithCount(1);
+                    raw.shrink(1);
+                }
             }
-            level.addFreshEntity(arrow);
+
+            EntityTrickArrow.Mode mode = getSelectedMode(stack);
+            boolean usingSpecificTrickArrow = ammoStack.is(ModItems.TRICK_ARROW.get()) && ammoStack.has(ModDataComponents.VARIANT.get());
+            TrickArrowType chosenType = usingSpecificTrickArrow ? TrickArrowType.fromStack(ammoStack) : mode.arrowType;
+            int shots = (chosenType == TrickArrowType.TRIPLE || chosenType == TrickArrowType.TRIPLE_EXPLOSIVE) ? 3 : 1;
+            for (int i = 0; i < shots; i++) {
+                float yawOff = shots == 3 ? (i - 1) * 5.0F : 0.0F;
+                EntityTrickArrow arrow = usingSpecificTrickArrow
+                        ? new EntityTrickArrow(level, player, ammoStack.copyWithCount(1), chosenType)
+                        : new EntityTrickArrow(level, player, chosenType.createStack(), mode);
+                arrow.shootFromRotation(player, player.getXRot(), player.getYRot() + yawOff, 0.0F, power * 3.4F * Math.max(0.5F, chosenType.velocityMultiplier), 0.8F);
+                arrow.setBaseDamage((4.0 + power * 3.0) * chosenType.damageMultiplier);
+                if (power >= 1.0F) {
+                    arrow.setCritArrow(true);
+                }
+                if (freeShot || i > 0) {
+                    arrow.pickup = AbstractArrow.Pickup.CREATIVE_ONLY;
+                }
+                level.addFreshEntity(arrow);
+            }
             level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 1.0F, 1.0F / (level.getRandom().nextFloat() * 0.3F + 1.1F));
             if (!player.getAbilities().instabuild) {
                 stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(player.getUsedItemHand()));
@@ -94,17 +126,8 @@ public class ItemCompoundBow extends BowItem {
         }
     }
 
-    private boolean hasQuiver(Player player) {
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            if (player.getInventory().getItem(i).is(ModItems.QUIVER.get())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private boolean hasArrowOrQuiver(Player player) {
-        return hasQuiver(player) || !findArrowStack(player).isEmpty();
+        return !ItemQuiver.getSelectedArrowPreview(player).isEmpty() || !findArrowStack(player).isEmpty();
     }
 
     private ItemStack findArrowStack(Player player) {

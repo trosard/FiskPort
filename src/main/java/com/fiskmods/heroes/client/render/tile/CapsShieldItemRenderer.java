@@ -1,6 +1,11 @@
 package com.fiskmods.heroes.client.render.tile;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
+import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
+import com.fiskmods.heroes.common.hero.HeroIteration;
+import com.fiskmods.heroes.common.hero.HeroTracker;
+import com.fiskmods.heroes.common.item.weapon.ItemCapsShield;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -272,16 +277,33 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
     public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,
                                          int packedLight, int packedOverlay, boolean showArmStraps) {
         ensureBuilt();
-        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(TEXTURE));
+        ResourceLocation shieldTex = TEXTURE;
+        Player player = Minecraft.getInstance().player;
+        if (player != null) {
+            HeroIteration iter = HeroTracker.iter(player);
+            if (iter != null) {
+                HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                if (spec != null) {
+                    ResourceLocation liveryTex = spec.resolveShieldLivery(player, stack);
+                    if (liveryTex != null) {
+                        shieldTex = liveryTex;
+                    }
+                }
+            }
+        }
+        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(shieldTex));
+        boolean electromagnetic = ItemCapsShield.isElectromagnetic(stack);
         poseStack.pushPose();
         poseStack.scale(DISC_SCALE, DISC_SCALE, DISC_SCALE);
         emitQuads(poseStack.last(), vc, shapeQuads, packedLight, packedOverlay);
         poseStack.popPose();
 
-        emitQuads(poseStack.last(), vc, strapQuads, packedLight, packedOverlay);
-        if (showArmStraps) {
-            strapWrist.render(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
-            strapGrip.render(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
+        if (!electromagnetic) {
+            emitQuads(poseStack.last(), vc, strapQuads, packedLight, packedOverlay);
+            if (showArmStraps) {
+                strapWrist.render(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
+                strapGrip.render(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
+            }
         }
         if (stack != null && stack.hasFoil()) {
             VertexConsumer glint = buffer.getBuffer(RenderType.armorEntityGlint());

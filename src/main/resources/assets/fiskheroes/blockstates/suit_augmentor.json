@@ -1,1 +1,8 @@
-{ "variants": { "": { "model": "fiskheroes:block/suit_augmentor" } } }
+{
+  "variants": {
+    "facing=north": { "model": "fiskheroes:block/suit_augmentor" },
+    "facing=east": { "model": "fiskheroes:block/suit_augmentor", "y": 90 },
+    "facing=south": { "model": "fiskheroes:block/suit_augmentor", "y": 180 },
+    "facing=west": { "model": "fiskheroes:block/suit_augmentor", "y": 270 }
+  }
+}

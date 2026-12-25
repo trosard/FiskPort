@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "bites=0": { "model": "fiskheroes:block/pizza" },
+    "bites=1": { "model": "fiskheroes:block/pizza" },
+    "bites=2": { "model": "fiskheroes:block/pizza" },
+    "bites=3": { "model": "fiskheroes:block/pizza" },
+    "bites=4": { "model": "fiskheroes:block/pizza" },
+    "bites=5": { "model": "fiskheroes:block/pizza" }
+  }
+}

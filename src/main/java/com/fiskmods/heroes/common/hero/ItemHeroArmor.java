@@ -153,6 +153,9 @@ public class ItemHeroArmor extends ArmorItem {
         itemTag.putShort("id", (short) PackLoader.INSTANCE.getNumericalItemId(jsName));
         itemTag.putString("ItemName", jsName);
         itemTag.putByte("Count", (byte) Math.max(1, stack.getCount()));
+        if (stack.isDamageableItem() && stack.getDamageValue() > 0) {
+            itemTag.putShort("Damage", (short) stack.getDamageValue());
+        }
 
         CompoundTag subTag = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
         if (stack.getItem() instanceof ItemHeroArmor) {
@@ -167,6 +170,21 @@ public class ItemHeroArmor extends ArmorItem {
                 subTag.putString(ItemFiskTagWeapon.TAG_WEAPON_TYPE, wt);
             }
         }
+        if (Boolean.TRUE.equals(stack.get(ModDataComponents.DUAL_WIELD.get()))) {
+            subTag.putByte("Dual", (byte) 1);
+        }
+        if (Boolean.TRUE.equals(stack.get(ModDataComponents.ELECTROMAGNETIC.get()))) {
+            subTag.putByte("Electromagnetic", (byte) 1);
+        }
+        String storedHero = stack.get(ModDataComponents.STORED_HERO.get());
+        if (storedHero != null && !storedHero.isEmpty()) {
+            subTag.putString("Suit", storedHero);
+        }
+        if (stack.has(DataComponents.CUSTOM_NAME)) {
+            CompoundTag disp = subTag.contains("display", Tag.TAG_COMPOUND) ? subTag.getCompound("display").copy() : new CompoundTag();
+            disp.putString("Name", stack.getHoverName().getString());
+            subTag.put("display", disp);
+        }
         if (!subTag.isEmpty()) {
             itemTag.put("tag", subTag);
         }
@@ -176,6 +194,7 @@ public class ItemHeroArmor extends ArmorItem {
     private static ItemStack deserializeWeaponTag(CompoundTag itemTag) {
         String itemName = itemTag.getString("ItemName");
         int count = Math.max(1, itemTag.getByte("Count") & 0xFF);
+        int damage = itemTag.contains("Damage", Tag.TAG_ANY_NUMERIC) ? (itemTag.getShort("Damage") & 0xFFFF) : 0;
         CompoundTag subTag = itemTag.contains("tag", Tag.TAG_COMPOUND) ? itemTag.getCompound("tag").copy() : new CompoundTag();
 
         if ("fisktag:weapon".equalsIgnoreCase(itemName) || subTag.contains(ItemFiskTagWeapon.TAG_WEAPON_TYPE, Tag.TAG_STRING)) {
@@ -184,6 +203,7 @@ public class ItemHeroArmor extends ArmorItem {
             if (!st.isEmpty()) {
                 st.set(DataComponents.CUSTOM_DATA, CustomData.of(subTag));
                 st.setCount(count);
+                applyRestoredMeta(st, subTag, damage);
             }
             return st;
         }
@@ -196,6 +216,7 @@ public class ItemHeroArmor extends ArmorItem {
                 if (!suitPiece.isEmpty()) {
                     suitPiece.set(DataComponents.CUSTOM_DATA, CustomData.of(subTag));
                     suitPiece.setCount(count);
+                    applyRestoredMeta(suitPiece, subTag, damage);
                     return suitPiece;
                 }
             }
@@ -210,11 +231,35 @@ public class ItemHeroArmor extends ArmorItem {
                     if (!subTag.isEmpty()) {
                         st.set(DataComponents.CUSTOM_DATA, CustomData.of(subTag));
                     }
+                    applyRestoredMeta(st, subTag, damage);
                     return st;
                 }
             }
         }
         return ItemStack.EMPTY;
+    }
+
+    private static void applyRestoredMeta(ItemStack st, CompoundTag subTag, int damage) {
+        if (subTag.getByte("Dual") != 0) {
+            st.set(ModDataComponents.DUAL_WIELD.get(), true);
+        }
+        if (subTag.getByte("Electromagnetic") != 0) {
+            st.set(ModDataComponents.ELECTROMAGNETIC.get(), true);
+        }
+        if (subTag.contains("Suit", Tag.TAG_STRING)) {
+            String suit = subTag.getString("Suit");
+            if (!suit.isEmpty()) st.set(ModDataComponents.STORED_HERO.get(), suit);
+        }
+        if (damage > 0 && st.isDamageableItem()) {
+            st.setDamageValue(damage);
+        }
+        if (subTag.contains("display", Tag.TAG_COMPOUND)) {
+            CompoundTag disp = subTag.getCompound("display");
+            if (disp.contains("Name", Tag.TAG_STRING)) {
+                String nm = disp.getString("Name");
+                if (!nm.isEmpty()) st.set(DataComponents.CUSTOM_NAME, Component.literal(nm));
+            }
+        }
     }
 
     public String getArmorPieceKey(ItemStack stack) {

@@ -1,26 +1,36 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.EntityBullet;
+import com.fiskmods.heroes.common.entity.EntityEnergyBolt;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 1.21.1 port of FiskHeroes 1.7.10 {@code fisktag:weapon}.
@@ -29,6 +39,7 @@ import java.util.List;
  */
 public class ItemFiskTagWeapon extends Item {
     public static final String TAG_WEAPON_TYPE = "WeaponType";
+    public static final String TAG_AMMO = "Ammo";
 
     public ItemFiskTagWeapon(Properties properties) {
         super(properties);
@@ -43,6 +54,20 @@ public class ItemFiskTagWeapon extends Item {
     public static FiskTagWeaponRegistry.WeaponDef getWeaponDef(ItemStack stack) {
         String wt = getWeaponType(stack);
         return wt.isEmpty() ? null : FiskTagWeaponRegistry.INSTANCE.get(wt);
+    }
+
+    public static int getAmmo(ItemStack stack, FiskTagWeaponRegistry.WeaponDef def) {
+        int max = def != null ? def.maxAmmo() : 12;
+        if (stack == null || stack.isEmpty()) return max;
+        CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+        CompoundTag tag = cd.copyTag();
+        return tag.contains(TAG_AMMO) ? Math.max(0, tag.getInt(TAG_AMMO)) : max;
+    }
+
+    public static void setAmmo(ItemStack stack, int ammo) {
+        if (stack == null || stack.isEmpty()) return;
+        int clamped = Math.max(0, ammo);
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putInt(TAG_AMMO, clamped));
     }
 
     public static ItemStack create(String weaponType) {
@@ -90,12 +115,21 @@ public class ItemFiskTagWeapon extends Item {
     }
 
     @Override
-    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
+    public ItemAttributeModifiers getDefaultAttributeModifiers(ItemStack stack) {
         FiskTagWeaponRegistry.WeaponDef def = getWeaponDef(stack);
-        float bonus = def != null ? Math.max(0.0F, def.meleeAttackDamage() - 1.0F) : 6.0F;
-        if (bonus > 0.0F && !attacker.level().isClientSide && attacker instanceof Player player) {
-            target.hurt(player.damageSources().playerAttack(player), bonus);
-        }
+        double dmg = def != null ? Math.max(0.0, def.meleeAttackDamage() - 1.0) : 6.0;
+        return ItemAttributeModifiers.builder()
+                .add(Attributes.ATTACK_DAMAGE,
+                        new AttributeModifier(Item.BASE_ATTACK_DAMAGE_ID, dmg, AttributeModifier.Operation.ADD_VALUE),
+                        EquipmentSlotGroup.MAINHAND)
+                .add(Attributes.ATTACK_SPEED,
+                        new AttributeModifier(Item.BASE_ATTACK_SPEED_ID, -2.4, AttributeModifier.Operation.ADD_VALUE),
+                        EquipmentSlotGroup.MAINHAND)
+                .build();
+    }
+
+    @Override
+    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
         return super.hurtEnemy(stack, target, attacker);
     }
 
@@ -103,14 +137,54 @@ public class ItemFiskTagWeapon extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         FiskTagWeaponRegistry.WeaponDef def = getWeaponDef(stack);
-        if (def != null && (def.hasProjectiles() || "DOUBLE".equalsIgnoreCase(def.holdingPose()) || "DUAL".equalsIgnoreCase(def.holdingPose()))) {
+        if (def != null && def.canScope() && player.isShiftKeyDown()) {
             if (!level.isClientSide) {
-                float dmg = Math.max(4.0F, def.damage());
-                EntityBullet bullet = new EntityBullet(level, player, dmg);
-                bullet.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.0F, 0.35F);
-                level.addFreshEntity(bullet);
-                level.playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_DEAGLE_SHOOT.get(), SoundSource.PLAYERS, 0.75F, 1.0F);
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                boolean next = !data.getBool("fiskheroes:scoping");
+                data.setBool("fiskheroes:scoping", next);
+                ModNetworking.syncToTracking(player);
+                player.displayClientMessage(Component.literal("Scope: " + (next ? "ON" : "OFF"))
+                        .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        }
+        if (def != null && (def.hasProjectiles() || "DOUBLE".equalsIgnoreCase(def.holdingPose()) || "DUAL".equalsIgnoreCase(def.holdingPose()))) {
+            int ammo = getAmmo(stack, def);
+            if (!player.getAbilities().instabuild && ammo <= 0) {
+                if (!level.isClientSide) {
+                    level.playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
+                    player.displayClientMessage(Component.literal("Press R to reload").withStyle(ChatFormatting.RED), true);
+                }
+                player.getCooldowns().addCooldown(this, 8);
+                return InteractionResultHolder.fail(stack);
+            }
+            if (!level.isClientSide) {
+                if (!player.getAbilities().instabuild) {
+                    setAmmo(stack, ammo - 1);
+                }
+                String pType = def.projectileType() != null ? def.projectileType().toUpperCase(Locale.ROOT) : "BULLET";
+                boolean isEnergy = "LASER".equals(pType) || "BEAM".equals(pType) || "PLASMA".equals(pType);
+                int pellets = Math.max(1, def.pelletCount());
+                float speed = Math.max(0.8F, def.projectileSpeed());
+                float spread = Math.max(0.0F, def.spread());
+                float dmg = Math.max(2.0F, def.damage());
+                int energyColor = "PLASMA".equals(pType) ? 0x55FF88 : 0xFF3333;
+
+                for (int i = 0; i < pellets; i++) {
+                    if (isEnergy) {
+                        EntityEnergyBolt bolt = new EntityEnergyBolt(level, player, dmg, energyColor, false);
+                        bolt.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
+                        bolt.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, speed, spread);
+                        level.addFreshEntity(bolt);
+                    } else {
+                        EntityBullet bullet = new EntityBullet(level, player, dmg);
+                        bullet.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
+                        bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, speed, spread);
+                        level.addFreshEntity(bullet);
+                    }
+                }
+                SoundEvent shootSnd = isEnergy ? ModSounds.ITEM_CHRONOSRIFLE_SHOOT.get() : ModSounds.ITEM_GUN_DEAGLE_SHOOT.get();
+                level.playSound(null, player.blockPosition(), shootSnd, SoundSource.PLAYERS, 0.75F, 1.0F);
             }
             player.getCooldowns().addCooldown(this, Math.max(3, def.cooldown()));
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
@@ -127,7 +201,12 @@ public class ItemFiskTagWeapon extends Item {
                         .withStyle(ChatFormatting.BLUE));
             }
             if (def.hasProjectiles()) {
-                tooltip.add(Component.literal("Right-Click to fire").withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                int ammo = getAmmo(stack, def);
+                tooltip.add(Component.literal("Ammo: " + ammo + " / " + def.maxAmmo()).withStyle(ChatFormatting.YELLOW));
+                tooltip.add(Component.literal("Right-Click to fire (R to reload)").withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                if (def.canScope()) {
+                    tooltip.add(Component.literal("Shift + Right-Click to toggle scope").withStyle(ChatFormatting.DARK_AQUA, ChatFormatting.ITALIC));
+                }
             }
         }
         if (flag.isAdvanced()) {

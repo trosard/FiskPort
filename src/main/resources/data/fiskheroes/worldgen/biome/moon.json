@@ -8,7 +8,16 @@
     "water_color": 4159204,
     "water_fog_color": 329011
   },
-  "spawners": {},
+  "spawners": {
+    "creature": [
+      {
+        "type": "fiskheroes:creetle",
+        "weight": 10,
+        "minCount": 1,
+        "maxCount": 3
+      }
+    ]
+  },
   "spawn_costs": {},
   "carvers": {},
   "features": [
@@ -19,6 +28,10 @@
       "fiskheroes:ore_lunar_redstone",
       "fiskheroes:ore_lunar_olivine"
     ],
-    [], [], [], []
+    [], [],
+    [
+      "fiskheroes:patch_moonshroom"
+    ],
+    []
   ]
 }

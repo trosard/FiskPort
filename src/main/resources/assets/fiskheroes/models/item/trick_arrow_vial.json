@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "fiskheroes:item/arrows/vial_arrow_overlay",
+    "layer1": "fiskheroes:item/arrows/vial_arrow"
+  }
+}

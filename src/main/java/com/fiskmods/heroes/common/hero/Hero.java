@@ -57,6 +57,98 @@ public abstract class Hero implements Comparable<Hero> {
         }
     }
 
+    public record ModifierTarget(String power, String modifier, String id) {
+        public boolean matches(String powerId, String modifierId, String entryId) {
+            if (!Objects.equals(this.power, powerId) || !Objects.equals(this.modifier, modifierId)) {
+                return false;
+            }
+            if (this.id == null) {
+                return true;
+            }
+            return Objects.equals(this.id, entryId);
+        }
+    }
+
+    public static final class SoundOverrideProfile {
+        public static final SoundOverrideProfile EMPTY = new SoundOverrideProfile(Collections.emptyMap(), Collections.emptyMap());
+
+        private final Map<String, Set<String>> suitSounds;
+        private final Map<ModifierTarget, Map<String, Set<String>>> powerSounds;
+
+        public SoundOverrideProfile(Map<String, Set<String>> suitSounds, Map<ModifierTarget, Map<String, Set<String>>> powerSounds) {
+            Map<String, Set<String>> sCopy = new LinkedHashMap<>();
+            if (suitSounds != null) {
+                for (Map.Entry<String, Set<String>> e : suitSounds.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                        sCopy.put(e.getKey().toUpperCase(Locale.ROOT), Collections.unmodifiableSet(new LinkedHashSet<>(e.getValue())));
+                    }
+                }
+            }
+            this.suitSounds = Collections.unmodifiableMap(sCopy);
+
+            Map<ModifierTarget, Map<String, Set<String>>> pCopy = new LinkedHashMap<>();
+            if (powerSounds != null) {
+                for (Map.Entry<ModifierTarget, Map<String, Set<String>>> e : powerSounds.entrySet()) {
+                    if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
+                    Map<String, Set<String>> trigCopy = new LinkedHashMap<>();
+                    for (Map.Entry<String, Set<String>> te : e.getValue().entrySet()) {
+                        if (te.getKey() != null && te.getValue() != null && !te.getValue().isEmpty()) {
+                            trigCopy.put(te.getKey().toUpperCase(Locale.ROOT), Collections.unmodifiableSet(new LinkedHashSet<>(te.getValue())));
+                        }
+                    }
+                    if (!trigCopy.isEmpty()) {
+                        pCopy.put(e.getKey(), Collections.unmodifiableMap(trigCopy));
+                    }
+                }
+            }
+            this.powerSounds = Collections.unmodifiableMap(pCopy);
+        }
+
+        public Map<String, Set<String>> suitSounds() {
+            return suitSounds;
+        }
+
+        public Map<ModifierTarget, Map<String, Set<String>>> powerSounds() {
+            return powerSounds;
+        }
+
+        public Set<String> getSuitSounds(String trigger) {
+            if (trigger == null) return Collections.emptySet();
+            return suitSounds.getOrDefault(trigger.toUpperCase(Locale.ROOT), Collections.emptySet());
+        }
+
+        public Set<String> getModifierSounds(String powerId, String modifierId, String entryId, String trigger) {
+            if (powerId == null || modifierId == null || trigger == null) return Collections.emptySet();
+            String normPower = com.fiskmods.heroes.FiskHeroes.namespace(powerId.toLowerCase(Locale.ROOT));
+            String normMod = com.fiskmods.heroes.FiskHeroes.namespace(modifierId.toLowerCase(Locale.ROOT));
+            String normId = entryId != null ? entryId.toLowerCase(Locale.ROOT) : null;
+            String normTrig = trigger.toUpperCase(Locale.ROOT);
+
+            // 1. Exact match (power, modifier, entryId)
+            Map<String, Set<String>> exact = powerSounds.get(new ModifierTarget(normPower, normMod, normId));
+            if (exact != null && exact.containsKey(normTrig)) {
+                return exact.get(normTrig);
+            }
+            // 2. Fallback to wildcard entry (power, modifier, null)
+            if (normId != null) {
+                Map<String, Set<String>> wild = powerSounds.get(new ModifierTarget(normPower, normMod, null));
+                if (wild != null && wild.containsKey(normTrig)) {
+                    return wild.get(normTrig);
+                }
+            }
+            // 3. Fallback when entryId matches modifier name (e.g. "fiskheroes:super_speed")
+            Map<String, Set<String>> selfId = powerSounds.get(new ModifierTarget(normPower, normMod, normMod));
+            if (selfId != null && selfId.containsKey(normTrig)) {
+                return selfId.get(normTrig);
+            }
+            return Collections.emptySet();
+        }
+
+        public boolean isEmpty() {
+            return suitSounds.isEmpty() && powerSounds.isEmpty();
+        }
+    }
+
     private ResourceLocation registryName;
     private HeroIteration defaultIteration;
     private final Map<Integer, HeroIteration> iterations = new LinkedHashMap<>();
@@ -68,6 +160,7 @@ public abstract class Hero implements Comparable<Hero> {
     private final List<Power> resolvedPowers = new ArrayList<>();
     private final List<String> equipmentIds = new ArrayList<>();
     private final List<WeaponEntry> weaponEntries = new ArrayList<>();
+    private final Map<String, SoundOverrideProfile> soundOverrides = new LinkedHashMap<>();
 
     void register(ResourceLocation id, Map<String, HeroIteration.Candidate> altMap) {
         if (this.registryName != null) return;
@@ -120,6 +213,21 @@ public abstract class Hero implements Comparable<Hero> {
         if (entry != null) {
             this.weaponEntries.add(entry);
         }
+    }
+
+    protected final void addSoundOverride(String key, SoundOverrideProfile profile) {
+        if (key != null && !key.isEmpty() && profile != null && !profile.isEmpty()) {
+            this.soundOverrides.put(key.toUpperCase(Locale.ROOT), profile);
+        }
+    }
+
+    public SoundOverrideProfile getSoundOverride(String key) {
+        if (key == null || key.isEmpty()) return null;
+        return soundOverrides.get(key.toUpperCase(Locale.ROOT));
+    }
+
+    public Map<String, SoundOverrideProfile> getSoundOverrides() {
+        return Collections.unmodifiableMap(soundOverrides);
     }
 
     public void resolvePowers() {
@@ -198,6 +306,21 @@ public abstract class Hero implements Comparable<Hero> {
 
     public List<String> getEquipmentIds() {
         return Collections.unmodifiableList(equipmentIds);
+    }
+
+    public boolean hasEquipmentId(String idSuffix) {
+        if (idSuffix == null) return false;
+        String needle = idSuffix.toLowerCase(Locale.ROOT);
+        for (String eq : equipmentIds) {
+            if (eq != null && eq.toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean hasKeyBinding(String keyId) {
+        return keyId != null && getKeyBinding(keyId) > 0;
     }
 
     public List<WeaponEntry> getWeaponEntries() {
@@ -288,6 +411,7 @@ public abstract class Hero implements Comparable<Hero> {
      */
     public boolean isKeyBindActive(LivingEntity entity, String keyId) {
         if (keyId == null || !isKeyBindEnabled(entity, keyId)) return false;
+        if ("AIM".equals(keyId) && !getFuncBoolean(entity, "canAim", true)) return false;
         if (getKeyBindFuncs().containsKey(keyId)) return true;
 
         boolean hasMatchingTransform = false;
@@ -339,9 +463,15 @@ public abstract class Hero implements Comparable<Hero> {
             case "SENTRY_MODE" -> Modifier.SENTRY_MODE;
             case "GROUND_SMASH" -> Modifier.GROUND_SMASH;
             case "EARTHQUAKE" -> Modifier.EARTHQUAKE;
-            case "ENERGY_MANIPULATION" -> Modifier.ENERGY_MANIPULATION;
-            case "SHAPE_SHIFTING" -> Modifier.SHAPE_SHIFTING;
-            case "TENTACLES" -> Modifier.TENTACLES;
+            case "SHIELD_THROW", "SHIELD_THROWING" -> Modifier.SHIELD_THROWING;
+            case "LIGHTNING_CAST" -> Modifier.LIGHTNING_CAST;
+            case "SHOOT_SPIKES" -> Modifier.SPIKE_BURST;
+            case "QUIVER_CYCLE", "HORIZONTAL_BOW" -> Modifier.ARCHERY;
+            case "WEB_SWINGING" -> Modifier.WEB_SWINGING;
+            case "CHARGE_ENERGY", "ENERGY_MANIPULATION" -> Modifier.ENERGY_MANIPULATION;
+            case "CHARGE_ICE" -> Modifier.CRYO_CHARGE;
+            case "SHAPE_SHIFT", "SHAPE_SHIFT_RESET", "SHAPE_SHIFTING" -> Modifier.SHAPE_SHIFTING;
+            case "TENTACLES", "TENTACLE_JAB", "TENTACLE_GRAB", "TENTACLE_STRIKE" -> Modifier.TENTACLES;
             default -> null;
         };
     }

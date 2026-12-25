@@ -75,6 +75,45 @@ public class ModEntities {
                     .updateInterval(1)
                     .build("web_rope"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<EntitySpellDuplicate>> SPELL_DUPLICATE =
+            ENTITIES.register("spell_duplicate", () -> EntityType.Builder.<EntitySpellDuplicate>of(EntitySpellDuplicate::new, MobCategory.MISC)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(10)
+                    .build("spell_duplicate"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityShadowDome>> SHADOW_DOME =
+            ENTITIES.register("shadow_dome", () -> EntityType.Builder.<EntityShadowDome>of(EntityShadowDome::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(12)
+                    .updateInterval(2)
+                    .build("shadow_dome"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityGravityWave>> GRAVITY_WAVE =
+            ENTITIES.register("gravity_wave", () -> EntityType.Builder.<EntityGravityWave>of(EntityGravityWave::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(10)
+                    .updateInterval(2)
+                    .build("gravity_wave"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityCactus>> CACTUS_MINION =
+            ENTITIES.register("cactus_minion", () -> EntityType.Builder.<EntityCactus>of(EntityCactus::new, MobCategory.MISC)
+                    .sized(0.6F, 0.95F)
+                    .clientTrackingRange(8)
+                    .build("cactus_minion"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityCreetle>> CREETLE =
+            ENTITIES.register("creetle", () -> EntityType.Builder.<EntityCreetle>of(EntityCreetle::new, MobCategory.CREATURE)
+                    .sized(0.5F, 0.35F)
+                    .clientTrackingRange(8)
+                    .build("creetle"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityRottenTomato>> ROTTEN_TOMATO =
+            ENTITIES.register("rotten_tomato", () -> EntityType.Builder.<EntityRottenTomato>of(EntityRottenTomato::new, MobCategory.MISC)
+                    .sized(0.25F, 0.25F)
+                    .clientTrackingRange(8)
+                    .updateInterval(2)
+                    .build("rotten_tomato"));
+
     public static void register(IEventBus modBus) {
         ENTITIES.register(modBus);
         modBus.addListener(ModEntities::onEntityAttributes);
@@ -82,5 +121,8 @@ public class ModEntities {
 
     private static void onEntityAttributes(EntityAttributeCreationEvent event) {
         event.put(IRON_MAN_SENTRY.get(), EntityIronManSentry.createAttributes().build());
+        event.put(SPELL_DUPLICATE.get(), EntitySpellDuplicate.createAttributes().build());
+        event.put(CACTUS_MINION.get(), EntityCactus.createAttributes().build());
+        event.put(CREETLE.get(), EntityCreetle.createAttributes().build());
     }
 }

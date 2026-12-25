@@ -4,16 +4,26 @@ import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.screen.wheel.SpellSequenceHud;
 import com.fiskmods.heroes.client.screen.wheel.UtilityBeltWheelHud;
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.event.HeroPowerEngine;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
+import com.fiskmods.heroes.common.item.ItemAmmoBag;
+import com.fiskmods.heroes.common.item.ItemQuiver;
+import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
+import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
+import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
+import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -21,9 +31,12 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
 
 import java.util.Map;
@@ -35,13 +48,25 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         Player player = mc.player;
         if (player == null || mc.options.hideGui) return;
 
+        Font font = mc.font;
+        int screenW = mc.getWindow().getGuiScaledWidth();
+        int screenH = mc.getWindow().getGuiScaledHeight();
+        float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+
+        // Full-screen scope & non-suit weapon/archery/treadmill HUDs render regardless of worn suit
+        boolean scopingChronos = ItemLaserGun.isScopingChronos(player);
+        if (scopingChronos) {
+            renderChronosScope(gui, screenW, screenH);
+        }
+        renderWeaponHud(gui, font, player, screenW, screenH);
+        renderQuiverHud(gui, font, player, screenW, screenH);
+        renderTreadmillHud(gui, font, player, data, screenW, screenH);
+
         HeroIteration iter = HeroTracker.iter(player);
         if (iter == null) return;
 
         Hero hero = iter.hero;
-        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
-        Font font = mc.font;
-
         int x = 8;
         int y = 8;
 
@@ -54,11 +79,18 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
 
         int shownKeyCount = 0;
+        // Deduplicate ability slots 1..5 matching 1.7.10 KeyBindTranslator (last active mapping wins per slot)
+        String[] activeKeyForSlot = new String[6];
         for (Map.Entry<String, Integer> entry : hero.getKeyBindings().entrySet()) {
             int slot = entry.getValue();
             if (slot < 1 || slot > 5) continue;
             String keyId = entry.getKey();
             if (!hero.isKeyBindActive(player, keyId)) continue;
+            activeKeyForSlot[slot] = keyId;
+        }
+        for (int slot = 1; slot <= 5; slot++) {
+            String keyId = activeKeyForSlot[slot];
+            if (keyId == null) continue;
             KeyMapping km = SHKeyBinds.getAbility(slot);
             if (km == null) continue;
             String label = Component.translatable(hero.getKeyName(keyId)).getString();
@@ -71,10 +103,10 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         // Authentic 1.7.10 HudElementKeybinds line 44: show [X] Equip Weapon / [X] Store <Item>
         if (HeroTracker.canEquipWeapon(player, hero)) {
             String keyName = SHKeyBinds.WEAPON.getTranslatedKeyMessage().getString();
-            net.minecraft.world.item.ItemStack held = player.getMainHandItem();
+            ItemStack held = player.getMainHandItem();
             String actionLabel;
             if (!held.isEmpty()) {
-                actionLabel = "Store " + net.minecraft.ChatFormatting.stripFormatting(held.getHoverName().getString());
+                actionLabel = "Store " + ChatFormatting.stripFormatting(held.getHoverName().getString());
             } else {
                 actionLabel = Component.translatable(SHKeyBinds.WEAPON.getName()).getString();
                 if (actionLabel.equals(SHKeyBinds.WEAPON.getName())) {
@@ -100,17 +132,324 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
 
         if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) && data.getBool("fiskheroes:speeding")) {
             gui.drawString(font, "[Scroll] Adjust Speed", x, y, 0xFFAAAAAA, true);
+            y += 10;
         }
 
+        // Status Effects HUD (Velocity-9 / Eternium Weakness) stacked neatly below keybinds
+        renderStatusEffects(gui, font, player, hero, data, x, y + 4);
+
         // Authentic FiskHeroes circular radial charge ring around center crosshair
-        float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-        int screenW = mc.getWindow().getGuiScaledWidth();
-        int screenH = mc.getWindow().getGuiScaledHeight();
-        renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
+        if (!scopingChronos) {
+            renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
+        }
+        renderSpeedBars(gui, mc, font, player, hero, data, screenW, screenH);
+        renderShieldIndicator(gui, font, player, hero, data, screenW, screenH);
         renderAbilityProgressBar(gui, mc, player, hero, data, partialTick, screenW, screenH);
         UtilityBeltWheelHud.render(gui, mc, player, iter, data, partialTick, screenW, screenH);
         SpellSequenceHud.render(gui, screenW, screenH);
+    }
+
+    private void renderSpeedBars(GuiGraphics gui, Minecraft mc, Font font, Player player, Hero hero,
+                                 HeroEntityData data, int screenW, int screenH) {
+        if (!hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) || !data.getBool("fiskheroes:speeding")) {
+            return;
+        }
+
+        int maxLvl = Math.max(1, HeroPowerEngine.getMaxSpeedLevel(player, hero, data));
+        int curLvl = Mth.clamp(data.getByte("fiskheroes:speed"), 1, maxLvl);
+        float xpProgress = Mth.clamp(data.getFloat("fiskheroes:speed_experience_bar"), 0.0F, 1.0F);
+        int xpLvl = Math.max(0, data.getByte("fiskheroes:speed_experience_level"));
+
+        boolean survivalHud = mc.gameMode != null && mc.gameMode.canHurtPlayer();
+        int barW = 81;
+        int bx;
+        int by;
+        if (survivalHud) {
+            // Left side stacked neatly above hearts / armor so it never overlaps the right-side ability bar
+            bx = screenW / 2 - 91;
+            int leftH = Math.max(mc.gui.leftHeight, 49);
+            by = screenH - leftH - 2;
+        } else {
+            // Creative / Spectator: centered neatly above ability bar (screenH - 30) and hotbar
+            bx = screenW / 2 - barW / 2;
+            by = screenH - 42;
+        }
+
+        // Segmented speed level pips
+        int pips = Math.min(maxLvl, 12);
+        int filledPips = maxLvl <= 12
+                ? curLvl
+                : Math.max(1, Math.round((curLvl / (float) maxLvl) * pips));
+        int gap = 1;
+        int pipW = Math.max(2, (barW - gap * (pips - 1)) / pips);
+        int totalPipW = pipW * pips + gap * (pips - 1);
+        int pipStartX = bx + (barW - totalPipW) / 2;
+
+        gui.fill(pipStartX - 1, by - 1, pipStartX + totalPipW + 1, by + 5, 0xAA000000);
+        for (int i = 0; i < pips; i++) {
+            int px = pipStartX + i * (pipW + gap);
+            boolean active = i < filledPips;
+            int fillCol = active ? 0xFFFFD84A : 0x66333333;
+            gui.fill(px, by, px + pipW, by + 4, fillCol);
+            if (active) {
+                gui.fill(px, by, px + pipW, by + 1, 0xFFFFF2A6);
+            }
+        }
+
+        // Thin yellow Speed XP bar directly underneath the pips
+        int xpY = by + 6;
+        gui.fill(bx - 1, xpY - 1, bx + barW + 1, xpY + 3, 0xAA000000);
+        gui.fill(bx, xpY, bx + barW, xpY + 2, 0x88222222);
+        int fillW = Math.round(barW * xpProgress);
+        if (fillW > 0) {
+            gui.fill(bx, xpY, bx + fillW, xpY + 2, 0xFFFFEE55);
+        }
+
+        // Compact speed readout label above pips
+        String label = xpLvl > 0 ? ("SPD " + curLvl + "/" + maxLvl + "  XP " + xpLvl) : ("SPD " + curLvl + "/" + maxLvl);
+        gui.pose().pushPose();
+        float scale = 0.72F;
+        gui.pose().translate(bx, by - 7, 0.0F);
+        gui.pose().scale(scale, scale, 1.0F);
+        gui.drawString(font, label, 0, 0, 0xFFFFE57F, true);
+        gui.pose().popPose();
+    }
+
+    private void renderShieldIndicator(GuiGraphics gui, Font font, Player player, Hero hero,
+                                       HeroEntityData data, int screenW, int screenH) {
+        if (!hero.hasEnabledModifier(player, Modifier.SHIELD)) return;
+
+        boolean shieldActive = data.getBool("fiskheroes:shield");
+        boolean blocking = data.getBool("fiskheroes:shield_blocking");
+        float damage = Mth.clamp(data.getFloat("fiskheroes:shield_damage"), 0.0F, 1.0F);
+        if (!shieldActive && !blocking && damage <= 0.005F) return;
+
+        float integrity = Mth.clamp(1.0F - damage, 0.0F, 1.0F);
+        boolean hasEquipment = hero.hasEnabledModifier(player, Modifier.EQUIPMENT);
+        int barW = 58;
+        int bx = screenW / 2 - barW / 2;
+        int by = screenH / 2 + (hasEquipment ? 42 : 22);
+
+        gui.fill(bx - 1, by - 1, bx + barW + 1, by + 5, 0xBB000000);
+        gui.fill(bx, by, bx + barW, by + 4, 0xAA162238);
+        int fillW = Math.round(barW * integrity);
+        if (fillW > 0) {
+            int barCol = blocking ? 0xFFFFD15C : 0xFF4CA8FF;
+            int hiCol = blocking ? 0xFFFFF0A8 : 0xFF9AD4FF;
+            gui.fill(bx, by, bx + fillW, by + 4, barCol);
+            gui.fill(bx, by, bx + fillW, by + 1, hiCol);
+        }
+
+        // Gold border trim
+        gui.fill(bx - 1, by - 1, bx + barW + 1, by, 0xFFD9A93E);
+        gui.fill(bx - 1, by + 4, bx + barW + 1, by + 5, 0xFFD9A93E);
+
+        String label = blocking ? "SHIELD BLOCK" : "SHIELD";
+        gui.pose().pushPose();
+        float scale = 0.65F;
+        int lw = font.width(label);
+        gui.pose().translate(screenW * 0.5F - lw * scale * 0.5F, by + 6.5F, 0.0F);
+        gui.pose().scale(scale, scale, 1.0F);
+        gui.drawString(font, label, 0, 0, blocking ? 0xFFFFE082 : 0xFFAAD8FF, true);
+        gui.pose().popPose();
+    }
+
+    private void renderChronosScope(GuiGraphics gui, int screenW, int screenH) {
+        gui.flush();
+        float cx = screenW * 0.5F;
+        float cy = screenH * 0.5F;
+        float apertureR = Math.min(screenW, screenH) * 0.40F;
+        float haloR = apertureR * 0.86F;
+        float outerR = (float) Math.hypot(screenW, screenH) * 0.65F;
+        int segments = 64;
+
+        Matrix4f mat = gui.pose().last().pose();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+        BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        for (int i = 0; i < segments; i++) {
+            float a0 = (float) (Math.PI * 2.0 * i / segments);
+            float a1 = (float) (Math.PI * 2.0 * (i + 1) / segments);
+            float c0 = Mth.cos(a0), s0 = Mth.sin(a0);
+            float c1 = Mth.cos(a1), s1 = Mth.sin(a1);
+
+            // Outer opaque dark mask outside the scope lens
+            buf.addVertex(mat, cx + c0 * apertureR, cy + s0 * apertureR, 0.0F).setColor(0, 0, 0, 240);
+            buf.addVertex(mat, cx + c0 * outerR, cy + s0 * outerR, 0.0F).setColor(0, 0, 0, 250);
+            buf.addVertex(mat, cx + c1 * outerR, cy + s1 * outerR, 0.0F).setColor(0, 0, 0, 250);
+            buf.addVertex(mat, cx + c1 * apertureR, cy + s1 * apertureR, 0.0F).setColor(0, 0, 0, 240);
+
+            // Soft inner lens vignette halo
+            buf.addVertex(mat, cx + c0 * haloR, cy + s0 * haloR, 0.0F).setColor(0, 0, 0, 0);
+            buf.addVertex(mat, cx + c0 * apertureR, cy + s0 * apertureR, 0.0F).setColor(0, 0, 0, 175);
+            buf.addVertex(mat, cx + c1 * apertureR, cy + s1 * apertureR, 0.0F).setColor(0, 0, 0, 175);
+            buf.addVertex(mat, cx + c1 * haloR, cy + s1 * haloR, 0.0F).setColor(0, 0, 0, 0);
+        }
+        MeshData maskMesh = buf.build();
+        if (maskMesh != null) {
+            BufferUploader.drawWithShader(maskMesh);
+        }
+
+        // Crisp subtle amber/gold scope ring
+        drawRadialRingArc(mat, cx, cy, apertureR - 1.2F, apertureR + 0.8F, 1.0F, 64, 255, 190, 80, 180);
+
+        RenderSystem.enableCull();
+        RenderSystem.disableBlend();
+
+        // Crosshair hairlines & range ticks
+        int icx = screenW / 2;
+        int icy = screenH / 2;
+        int span = Math.round(apertureR);
+        gui.fill(icx - span, icy, icx - 4, icy + 1, 0xCC111111);
+        gui.fill(icx + 5, icy, icx + span, icy + 1, 0xCC111111);
+        gui.fill(icx, icy - span, icx + 1, icy - 4, 0xCC111111);
+        gui.fill(icx, icy + 5, icx + 1, icy + span, 0xCC111111);
+        // Center amber reticle dot
+        gui.fill(icx - 1, icy - 1, icx + 2, icy + 2, 0xFFFFB833);
+        // Mildot ticks
+        for (int step = 16; step < span - 8; step += 16) {
+            gui.fill(icx + step, icy - 2, icx + step + 1, icy + 3, 0xAAFFCC66);
+            gui.fill(icx - step, icy - 2, icx - step + 1, icy + 3, 0xAAFFCC66);
+            gui.fill(icx - 2, icy + step, icx + 3, icy + step + 1, 0xAAFFCC66);
+            gui.fill(icx - 2, icy - step, icx + 3, icy - step + 1, 0xAAFFCC66);
+        }
+    }
+
+    private void renderWeaponHud(GuiGraphics gui, Font font, Player player, int screenW, int screenH) {
+        ItemStack held = findHeldMatching(player, ItemFirearm.class);
+        if (!held.isEmpty()) {
+            int bagBullets = ItemAmmoBag.countTotalBullets(player);
+            int invBullets = countLooseBullets(player);
+            int totalBullets = bagBullets + invBullets;
+            String mode = ItemFirearm.getFireModeName(held);
+            String line1 = "AMMO: " + totalBullets;
+            String line2 = "MODE: " + mode;
+
+            int boxW = Math.max(font.width(line1), font.width(line2)) + 12;
+            int bx = screenW - boxW - 10;
+            int by = screenH - 36;
+            gui.fill(bx, by, bx + boxW, by + 26, 0xAA000000);
+            gui.fill(bx, by, bx + 2, by + 26, totalBullets > 0 ? 0xFFFFC44D : 0xFFFF4D4D);
+            gui.drawString(font, line1, bx + 6, by + 4, totalBullets > 0 ? 0xFFFFFFFF : 0xFFFF7777, true);
+            gui.drawString(font, line2, bx + 6, by + 14, 0xFFFFD877, true);
+            return;
+        }
+
+        ItemStack coldGun = findHeldMatching(player, ItemColdGun.class);
+        if (!coldGun.isEmpty()) {
+            String mode = ItemColdGun.getFireModeName(coldGun);
+            String label = "MODE: " + mode;
+            int boxW = font.width(label) + 12;
+            int bx = screenW - boxW - 10;
+            int by = screenH - 28;
+            gui.fill(bx, by, bx + boxW, by + 18, 0xAA000000);
+            gui.fill(bx, by, bx + 2, by + 18, 0xFF66EEFF);
+            gui.drawString(font, label, bx + 6, by + 5, 0xFFA8F4FF, true);
+        }
+    }
+
+    private void renderQuiverHud(GuiGraphics gui, Font font, Player player, int screenW, int screenH) {
+        ItemStack bow = findHeldMatching(player, ItemCompoundBow.class);
+        if (bow.isEmpty()) return;
+
+        ItemStack preview = ItemQuiver.getSelectedArrowPreview(player);
+        String label = !preview.isEmpty()
+                ? ChatFormatting.stripFormatting(preview.getHoverName().getString())
+                : ItemCompoundBow.getSelectedMode(bow).displayName;
+        if (label == null || label.isEmpty()) {
+            label = "Normal";
+        }
+
+        int textW = font.width(label);
+        int boxW = 24 + textW + 6;
+        int bx = screenW / 2 + 98;
+        int by = screenH - 22;
+        if (bx + boxW > screenW - 4) {
+            bx = screenW - boxW - 4;
+            by = screenH - 42;
+        }
+
+        gui.fill(bx, by, bx + boxW, by + 20, 0xAA000000);
+        gui.fill(bx, by, bx + 2, by + 20, 0xFF66CC55);
+        if (!preview.isEmpty()) {
+            gui.renderItem(preview, bx + 4, by + 2);
+        }
+        gui.drawString(font, label, bx + 22, by + 6, 0xFFCCFFBB, true);
+    }
+
+    private void renderStatusEffects(GuiGraphics gui, Font font, Player player, Hero hero,
+                                     HeroEntityData data, int x, int y) {
+        int vel9 = data.getVelocity9Ticks();
+        if (vel9 > 0) {
+            int secs = Math.max(1, (vel9 + 19) / 20);
+            String label = "Velocity-9 (" + secs + "s)";
+            int boxW = Math.max(76, font.width(label) + 10);
+            gui.fill(x, y, x + boxW, y + 16, 0xAA000000);
+            gui.fill(x, y, x + 2, y + 16, 0xFF55EEFF);
+            gui.drawString(font, label, x + 6, y + 3, 0xFFAAFFFF, true);
+            float frac = Mth.clamp(vel9 / 2400.0F, 0.0F, 1.0F);
+            int barW = boxW - 8;
+            gui.fill(x + 5, y + 12, x + 5 + barW, y + 14, 0x88222222);
+            gui.fill(x + 5, y + 12, x + 5 + Math.round(barW * frac), y + 14, 0xFF55EEFF);
+            y += 20;
+        }
+
+        if (player.hasEffect(MobEffects.WEAKNESS) && hero.hasEnabledModifier(player, Modifier.ETERNIUM_WEAKNESS)) {
+            String label = "Eternium Weakness";
+            int boxW = font.width(label) + 10;
+            gui.fill(x, y, x + boxW, y + 14, 0xBB1A0505);
+            gui.fill(x, y, x + 2, y + 14, 0xFF55FF55);
+            gui.drawString(font, label, x + 6, y + 3, 0xFFAAFFAA, true);
+        }
+    }
+
+    private void renderTreadmillHud(GuiGraphics gui, Font font, Player player, HeroEntityData data,
+                                    int screenW, int screenH) {
+        BlockPos pos = player.blockPosition();
+        boolean onTreadmill = player.level().getBlockState(pos).is(ModBlocks.TREADMILL.get())
+                || player.level().getBlockState(pos.below()).is(ModBlocks.TREADMILL.get());
+        if (!onTreadmill) return;
+
+        int lvl = Math.max(0, Math.min(30, data.getByte("fiskheroes:speed_experience_level")));
+        float progress = Mth.clamp(data.getFloat("fiskheroes:speed_experience_bar"), 0.0F, 1.0F);
+        String label = "Speed XP Level: " + lvl + " / 30";
+
+        int barW = 120;
+        int bx = screenW / 2 - barW / 2;
+        int by = screenH - 64;
+
+        gui.fill(bx - 4, by - 12, bx + barW + 4, by + 7, 0xAA000000);
+        gui.drawCenteredString(font, label, screenW / 2, by - 10, 0xFFFFEE66);
+        gui.fill(bx, by, bx + barW, by + 4, 0xAA222222);
+        int fillW = Math.round(barW * (lvl >= 30 ? 1.0F : progress));
+        if (fillW > 0) {
+            gui.fill(bx, by, bx + fillW, by + 4, 0xFFFFDD33);
+            gui.fill(bx, by, bx + fillW, by + 1, 0xFFFFFFAA);
+        }
+    }
+
+    private static ItemStack findHeldMatching(Player player, Class<?> itemClass) {
+        ItemStack main = player.getMainHandItem();
+        if (!main.isEmpty() && itemClass.isInstance(main.getItem())) return main;
+        ItemStack off = player.getOffhandItem();
+        if (!off.isEmpty() && itemClass.isInstance(off.getItem())) return off;
+        return ItemStack.EMPTY;
+    }
+
+    private static int countLooseBullets(Player player) {
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.is(ModItems.BULLET.get())) {
+                total += s.getCount();
+            }
+        }
+        return total;
     }
 
     private void renderAbilityProgressBar(GuiGraphics gui, Minecraft mc, Player player, Hero hero,

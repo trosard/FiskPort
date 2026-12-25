@@ -1,1 +1,3 @@
-{ "parent": "fiskheroes:block/glass_display_stand" }
+{
+  "parent": "minecraft:builtin/entity"
+}

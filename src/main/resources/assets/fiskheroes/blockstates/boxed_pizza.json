@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "open=false,bites=0": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=false,bites=1": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=false,bites=2": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=false,bites=3": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=false,bites=4": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=false,bites=5": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=0": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=1": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=2": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=3": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=4": { "model": "fiskheroes:block/boxed_pizza" },
+    "open=true,bites=5": { "model": "fiskheroes:block/boxed_pizza" }
+  }
+}

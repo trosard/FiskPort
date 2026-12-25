@@ -191,10 +191,12 @@ public final class HeroSpellEquipment {
 
     private static final Pattern WEAPON_TYPE_PATTERN = Pattern.compile("WeaponType\\s*:\\s*\"?([a-zA-Z0-9_./:-]+)\"?");
     private static final Pattern HERO_TYPE_PATTERN = Pattern.compile("HeroType\\s*:\\s*\"?([a-zA-Z0-9_./:-]+)\"?");
-    private static final Pattern DISPLAY_NAME_PATTERN = Pattern.compile("Name\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+    private static final Pattern DISPLAY_NAME_PATTERN = Pattern.compile("Name\\s*:\\s*(?:\"((?:\\\\.|[^\"])*)\"|([^,}]+))");
     private static final Pattern DISPLAY_LORE_PATTERN = Pattern.compile("Lore\\s*:\\s*\\[(.*?)]");
     private static final Pattern QUOTED_STRING_PATTERN = Pattern.compile("\"((?:\\\\.|[^\"])*)\"");
     private static final Pattern SUIT_TAG_PATTERN = Pattern.compile("Suit\\s*:\\s*\"?([a-zA-Z0-9_./:-]+)\"?");
+    private static final Pattern DUAL_TAG_PATTERN = Pattern.compile("\\bDual\\s*:\\s*1b?\\b");
+    private static final Pattern EMAG_TAG_PATTERN = Pattern.compile("\\bElectromagnetic\\s*:\\s*1b?\\b");
 
     /**
      * Resolves a HeroPack {@code addEquipment}/{@code addPrimaryEquipment} string (e.g.
@@ -228,7 +230,7 @@ public final class HeroSpellEquipment {
                     String customName = null;
                     Matcher nm = DISPLAY_NAME_PATTERN.matcher(nbtPart);
                     if (nm.find()) {
-                        customName = unescapeNbtString(nm.group(1));
+                        customName = unescapeNbtString(nm.group(1) != null ? nm.group(1) : nm.group(2).trim());
                     }
                     List<String> lore = new ArrayList<>();
                     Matcher lm = DISPLAY_LORE_PATTERN.matcher(nbtPart);
@@ -269,8 +271,10 @@ public final class HeroSpellEquipment {
             if (!mini.isEmpty() && nbtPart != null) {
                 Matcher sm = SUIT_TAG_PATTERN.matcher(nbtPart);
                 if (sm.find()) {
+                    String suitId = sm.group(1).trim();
+                    mini.set(ModDataComponents.STORED_HERO.get(), suitId);
                     CompoundTag cd = new CompoundTag();
-                    cd.putString("Suit", sm.group(1).trim());
+                    cd.putString("Suit", suitId);
                     mini.set(DataComponents.CUSTOM_DATA, CustomData.of(cd));
                 }
             }
@@ -300,7 +304,33 @@ public final class HeroSpellEquipment {
                     yield Items.AIR;
                 }
             };
-            return item == Items.AIR ? ItemStack.EMPTY : new ItemStack(item);
+            if (item == Items.AIR) return ItemStack.EMPTY;
+            ItemStack out = new ItemStack(item);
+            if (nbtPart != null) {
+                CompoundTag cd = out.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+                boolean changed = false;
+                if (DUAL_TAG_PATTERN.matcher(nbtPart).find()) {
+                    out.set(ModDataComponents.DUAL_WIELD.get(), true);
+                    cd.putByte("Dual", (byte) 1);
+                    changed = true;
+                }
+                if (EMAG_TAG_PATTERN.matcher(nbtPart).find()) {
+                    out.set(ModDataComponents.ELECTROMAGNETIC.get(), true);
+                    cd.putByte("Electromagnetic", (byte) 1);
+                    changed = true;
+                }
+                Matcher nm = DISPLAY_NAME_PATTERN.matcher(nbtPart);
+                if (nm.find()) {
+                    String customName = unescapeNbtString(nm.group(1) != null ? nm.group(1) : nm.group(2).trim());
+                    if (customName != null && !customName.isEmpty()) {
+                        out.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal(customName));
+                    }
+                }
+                if (changed) {
+                    out.set(DataComponents.CUSTOM_DATA, CustomData.of(cd));
+                }
+            }
+            return out;
         } catch (Throwable ignored) {
             return ItemStack.EMPTY;
         }

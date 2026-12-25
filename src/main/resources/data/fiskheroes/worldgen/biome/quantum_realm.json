@@ -15,7 +15,8 @@
     [], [], [], [], [], [],
     [
       "fiskheroes:ore_tutrite",
-      "fiskheroes:ore_unstable_qm"
+      "fiskheroes:ore_unstable_qm",
+      "fiskheroes:patch_nexus_soil"
     ],
     [], [], [], []
   ]

@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityThrownShield;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
@@ -48,9 +49,27 @@ public class ItemCapsShield extends ShieldItem {
         return super.use(level, player, hand);
     }
 
+    public static boolean isElectromagnetic(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        Boolean b = stack.get(ModDataComponents.ELECTROMAGNETIC.get());
+        return Boolean.TRUE.equals(b);
+    }
+
+    public static ItemStack setElectromagnetic(ItemStack stack, boolean electromagnetic) {
+        if (electromagnetic) {
+            stack.set(ModDataComponents.ELECTROMAGNETIC.get(), true);
+        } else {
+            stack.remove(ModDataComponents.ELECTROMAGNETIC.get());
+        }
+        return stack;
+    }
+
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         super.appendHoverText(stack, context, tooltip, flag);
+        if (isElectromagnetic(stack)) {
+            tooltip.add(Component.translatable("tooltip.shield.electromagnetic").withStyle(ChatFormatting.BLUE));
+        }
         tooltip.add(Component.literal("Shift + Right-Click to throw (boomerang)").withStyle(ChatFormatting.AQUA));
     }
 }

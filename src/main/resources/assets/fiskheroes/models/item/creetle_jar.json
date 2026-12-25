@@ -1,1 +1,6 @@
-{ "parent": "fiskheroes:block/creetle_jar" }
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "fiskheroes:item/creetle_jar"
+  }
+}

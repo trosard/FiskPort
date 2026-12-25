@@ -93,6 +93,10 @@ public class HeroIteration implements Comparable<HeroIteration> {
         return name;
     }
 
+    public String getSoundKey() {
+        return soundProfile;
+    }
+
     public boolean hasName() {
         return name != null || !isDefault();
     }

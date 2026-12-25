@@ -29,8 +29,31 @@ public enum FiskTagWeaponRegistry {
             float damage,
             float meleeAttackDamage,
             boolean hasProjectiles,
-            ResourceLocation iconTexture
-    ) {}
+            ResourceLocation iconTexture,
+            int pelletCount,
+            float spread,
+            float projectileSpeed,
+            String projectileType,
+            boolean canScope,
+            float scopeZoom,
+            int maxAmmo,
+            int reloadTicks
+    ) {
+        public WeaponDef(
+                String id,
+                String displayName,
+                String permission,
+                String holdingPose,
+                int cooldown,
+                float damage,
+                float meleeAttackDamage,
+                boolean hasProjectiles,
+                ResourceLocation iconTexture
+        ) {
+            this(id, displayName, permission, holdingPose, cooldown, damage, meleeAttackDamage,
+                    hasProjectiles, iconTexture, 1, 0.35F, 3.0F, "BULLET", false, 0.5F, 12, 24);
+        }
+    }
 
     private final Map<String, WeaponDef> weapons = new LinkedHashMap<>();
 
@@ -74,9 +97,13 @@ public enum FiskTagWeaponRegistry {
                 }
 
                 boolean hasProjectiles = false;
+                JsonObject firstProj = null;
                 if (obj.has("projectiles") && obj.get("projectiles").isJsonArray()) {
                     JsonArray arr = obj.getAsJsonArray("projectiles");
                     hasProjectiles = !arr.isEmpty();
+                    if (hasProjectiles && arr.get(0).isJsonObject()) {
+                        firstProj = arr.get(0).getAsJsonObject();
+                    }
                 }
 
                 float meleeDmg = hasProjectiles ? 4.0F : 7.0F;
@@ -87,8 +114,83 @@ public enum FiskTagWeaponRegistry {
                     }
                 }
 
+                String lowerId = id.toLowerCase(Locale.ROOT);
+                boolean isShotgun = lowerId.contains("shotgun") || lowerId.contains("scatter");
+                boolean isSniper = lowerId.contains("sniper") || lowerId.contains("rifle");
+                boolean isEnergyId = lowerId.contains("plasma") || lowerId.contains("laser") || lowerId.contains("beam");
+
+                int pelletCount = isShotgun ? 6 : 1;
+                if (obj.has("pelletCount") && obj.get("pelletCount").isJsonPrimitive()) {
+                    pelletCount = Math.max(1, obj.get("pelletCount").getAsInt());
+                } else if (firstProj != null && firstProj.has("count") && firstProj.get("count").isJsonPrimitive()) {
+                    pelletCount = Math.max(1, firstProj.get("count").getAsInt());
+                }
+
+                float spread = isShotgun ? 5.5F : 0.35F;
+                if (obj.has("spread") && obj.get("spread").isJsonPrimitive()) {
+                    spread = Math.max(0.0F, obj.get("spread").getAsFloat());
+                } else if (firstProj != null && firstProj.has("spread") && firstProj.get("spread").isJsonPrimitive()) {
+                    spread = Math.max(0.0F, firstProj.get("spread").getAsFloat());
+                }
+
+                float projectileSpeed = 3.0F;
+                if (obj.has("projectileSpeed") && obj.get("projectileSpeed").isJsonPrimitive()) {
+                    projectileSpeed = Math.max(0.5F, obj.get("projectileSpeed").getAsFloat());
+                } else if (firstProj != null && firstProj.has("speed") && firstProj.get("speed").isJsonPrimitive()) {
+                    float rawSpd = firstProj.get("speed").getAsFloat();
+                    projectileSpeed = rawSpd > 10.0F ? Math.min(4.5F, rawSpd / 10.0F) : Math.max(0.5F, rawSpd);
+                }
+
+                String projectileType = isEnergyId ? "LASER" : "BULLET";
+                if (obj.has("projectileType") && obj.get("projectileType").isJsonPrimitive()) {
+                    projectileType = obj.get("projectileType").getAsString().toUpperCase(Locale.ROOT);
+                } else if (firstProj != null && firstProj.has("type") && firstProj.get("type").isJsonPrimitive()) {
+                    String rawType = firstProj.get("type").getAsString().toUpperCase(Locale.ROOT);
+                    if (rawType.contains("LASER") || rawType.contains("BEAM") || rawType.contains("PLASMA")) {
+                        projectileType = rawType.contains("PLASMA") ? "PLASMA"
+                                : rawType.contains("BEAM") ? "BEAM" : "LASER";
+                    }
+                }
+
+                boolean canScope = isSniper;
+                float scopeZoom = isSniper ? 0.30F : 0.5F;
+                if (obj.has("canScope") && obj.get("canScope").isJsonPrimitive()) {
+                    canScope = obj.get("canScope").getAsBoolean();
+                } else if (obj.has("scope")) {
+                    if (obj.get("scope").isJsonPrimitive() && obj.get("scope").getAsJsonPrimitive().isBoolean()) {
+                        canScope = obj.get("scope").getAsBoolean();
+                    } else if (obj.get("scope").isJsonObject()) {
+                        canScope = true;
+                        JsonObject sc = obj.getAsJsonObject("scope");
+                        if (sc.has("zoom") && sc.get("zoom").isJsonPrimitive()) {
+                            scopeZoom = Math.max(0.1F, Math.min(1.0F, sc.get("zoom").getAsFloat()));
+                        }
+                    }
+                }
+                if (obj.has("scopeZoom") && obj.get("scopeZoom").isJsonPrimitive()) {
+                    scopeZoom = Math.max(0.1F, Math.min(1.0F, obj.get("scopeZoom").getAsFloat()));
+                }
+
+                int maxAmmo = isShotgun ? 6 : (isSniper ? 5 : 12);
+                if (obj.has("maxAmmo") && obj.get("maxAmmo").isJsonPrimitive()) {
+                    maxAmmo = Math.max(1, obj.get("maxAmmo").getAsInt());
+                } else if (obj.has("ammo") && obj.get("ammo").isJsonPrimitive()) {
+                    maxAmmo = Math.max(1, obj.get("ammo").getAsInt());
+                } else if (obj.has("magazine") && obj.get("magazine").isJsonPrimitive()) {
+                    maxAmmo = Math.max(1, obj.get("magazine").getAsInt());
+                }
+
+                int reloadTicks = 24;
+                if (obj.has("reloadTicks") && obj.get("reloadTicks").isJsonPrimitive()) {
+                    reloadTicks = Math.max(4, obj.get("reloadTicks").getAsInt());
+                } else if (obj.has("reloadTime") && obj.get("reloadTime").isJsonPrimitive()) {
+                    reloadTicks = Math.max(4, obj.get("reloadTime").getAsInt());
+                }
+
                 ResourceLocation icon = resolveWeaponIcon(index, domain, path);
-                weapons.put(id, new WeaponDef(id, displayName, permission, holdingPose, cooldown, damage, meleeDmg, hasProjectiles, icon));
+                weapons.put(id, new WeaponDef(id, displayName, permission, holdingPose, cooldown, damage, meleeDmg,
+                        hasProjectiles, icon, pelletCount, spread, projectileSpeed, projectileType,
+                        canScope, scopeZoom, maxAmmo, reloadTicks));
             } catch (Throwable t) {
                 FiskHeroes.LOGGER.debug("Failed loading FiskTag weapon {}: {}", id, t.getMessage());
             }

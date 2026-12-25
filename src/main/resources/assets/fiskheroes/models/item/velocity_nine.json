@@ -1,1 +1,7 @@
-{ "parent": "minecraft:item/generated", "textures": { "layer0": "fiskheroes:item/tutridium_gem" } }
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/potion_overlay",
+    "layer1": "minecraft:item/potion"
+  }
+}

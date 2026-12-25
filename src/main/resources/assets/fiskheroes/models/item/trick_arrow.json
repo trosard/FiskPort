@@ -2,5 +2,175 @@
   "parent": "minecraft:item/generated",
   "textures": {
     "layer0": "fiskheroes:item/arrows/normal_arrow"
-  }
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "fiskheroes:variant": 0.0
+      },
+      "model": "fiskheroes:item/trick_arrow_normal"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 1.0
+      },
+      "model": "fiskheroes:item/trick_arrow_explosive"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 2.0
+      },
+      "model": "fiskheroes:item/trick_arrow_grappling_hook"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 3.0
+      },
+      "model": "fiskheroes:item/trick_arrow_triple"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 4.0
+      },
+      "model": "fiskheroes:item/trick_arrow_carrot"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 5.0
+      },
+      "model": "fiskheroes:item/trick_arrow_firework"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 6.0
+      },
+      "model": "fiskheroes:item/trick_arrow_fire_charge"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 7.0
+      },
+      "model": "fiskheroes:item/trick_arrow_cactus"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 8.0
+      },
+      "model": "fiskheroes:item/trick_arrow_boxing_glove"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 9.0
+      },
+      "model": "fiskheroes:item/trick_arrow_vial"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 10.0
+      },
+      "model": "fiskheroes:item/trick_arrow_torch"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 11.0
+      },
+      "model": "fiskheroes:item/trick_arrow_vibranium"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 12.0
+      },
+      "model": "fiskheroes:item/trick_arrow_phantom"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 13.0
+      },
+      "model": "fiskheroes:item/trick_arrow_pufferfish"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 14.0
+      },
+      "model": "fiskheroes:item/trick_arrow_explosive_pufferfish"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 15.0
+      },
+      "model": "fiskheroes:item/trick_arrow_vine"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 16.0
+      },
+      "model": "fiskheroes:item/trick_arrow_smoke_bomb"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 17.0
+      },
+      "model": "fiskheroes:item/trick_arrow_slime"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 18.0
+      },
+      "model": "fiskheroes:item/trick_arrow_triple_explosive"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 19.0
+      },
+      "model": "fiskheroes:item/trick_arrow_ender_pearl"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 20.0
+      },
+      "model": "fiskheroes:item/trick_arrow_tutridium"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 21.0
+      },
+      "model": "fiskheroes:item/trick_arrow_excessive"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 22.0
+      },
+      "model": "fiskheroes:item/trick_arrow_gross"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 23.0
+      },
+      "model": "fiskheroes:item/trick_arrow_glitch"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 24.0
+      },
+      "model": "fiskheroes:item/trick_arrow_blaze"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 25.0
+      },
+      "model": "fiskheroes:item/trick_arrow_pulse"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 26.0
+      },
+      "model": "fiskheroes:item/trick_arrow_detonator"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 27.0
+      },
+      "model": "fiskheroes:item/trick_arrow_fireball"
+    }
+  ]
 }

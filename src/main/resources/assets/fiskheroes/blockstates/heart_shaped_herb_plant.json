@@ -1,0 +1,9 @@
+{
+  "variants": {
+    "age=0": { "model": "fiskheroes:block/heart_shaped_herb_plant_stage0" },
+    "age=1": { "model": "fiskheroes:block/heart_shaped_herb_plant_stage1" },
+    "age=2": { "model": "fiskheroes:block/heart_shaped_herb_plant_stage2" },
+    "age=3": { "model": "fiskheroes:block/heart_shaped_herb_plant_stage3" },
+    "age=4": { "model": "fiskheroes:block/heart_shaped_herb_plant_stage4" }
+  }
+}

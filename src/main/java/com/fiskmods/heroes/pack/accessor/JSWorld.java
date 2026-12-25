@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.pack.accessor;
 
+import com.fiskmods.heroes.common.world.ModDimensions;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -31,6 +32,8 @@ public class JSWorld {
         if (level.dimension() == Level.OVERWORLD) return 0;
         if (level.dimension() == Level.NETHER) return -1;
         if (level.dimension() == Level.END) return 1;
+        if (level.dimension() == ModDimensions.MOON) return 2595;
+        if (level.dimension() == ModDimensions.QUANTUM_REALM) return 2594;
         return level.dimension().location().hashCode();
     }
 

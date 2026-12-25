@@ -1,6 +1,200 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "fiskheroes:item/suit_data_drive_blue"
-  }
+    "layer0": "fiskheroes:item/suit_data_drive_black"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "fiskheroes:variant": 0.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_black"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 1.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_red"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 2.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_green"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 3.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_brown"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 4.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_blue"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 5.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_purple"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 6.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_cyan"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 7.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_silver"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 8.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_gray"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 9.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_pink"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 10.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_lime"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 11.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_yellow"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 12.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_light_blue"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 13.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_magenta"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 14.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_orange"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 15.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_white"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 16.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_black_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 17.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_red_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 18.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_green_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 19.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_brown_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 20.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_blue_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 21.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_purple_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 22.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_cyan_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 23.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_silver_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 24.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_gray_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 25.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_pink_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 26.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_lime_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 27.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_yellow_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 28.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_light_blue_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 29.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_magenta_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 30.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_orange_active"
+    },
+    {
+      "predicate": {
+        "fiskheroes:variant": 31.0
+      },
+      "model": "fiskheroes:item/suit_data_drive_white_active"
+    }
+  ]
 }

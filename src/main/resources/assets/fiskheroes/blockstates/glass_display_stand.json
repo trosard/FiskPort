@@ -1,1 +1,8 @@
-{ "variants": { "": { "model": "fiskheroes:block/glass_display_stand" } } }
+{
+  "variants": {
+    "facing=north": { "model": "fiskheroes:block/glass_display_stand" },
+    "facing=east": { "model": "fiskheroes:block/glass_display_stand", "y": 90 },
+    "facing=south": { "model": "fiskheroes:block/glass_display_stand", "y": 180 },
+    "facing=west": { "model": "fiskheroes:block/glass_display_stand", "y": 270 }
+  }
+}

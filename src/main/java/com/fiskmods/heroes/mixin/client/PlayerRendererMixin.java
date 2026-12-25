@@ -42,7 +42,6 @@ public abstract class PlayerRendererMixin {
 
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
         boolean maskOpen = data.getBool("fiskheroes:mask_open") && data.getFloat("fiskheroes:mask_open_timer2") > 0.5F;
-        float naniteTimer = data.getFloat("fiskheroes:dyn/nanite_timer");
 
         boolean coverHead = false;
         boolean coverBody = false;
@@ -57,14 +56,10 @@ public abstract class PlayerRendererMixin {
             HeroIteration iter = ItemHeroArmor.get(stack);
             if (iter == null) continue;
 
-            // Nanite Iron Man suits expose the player skin while retracted (reactor-only mode).
-            String heroId = iter.hero != null ? iter.hero.getName() : "";
-            boolean isNaniteSuit = heroId.contains("iron_man_mk85") || heroId.contains("iron_man_mk50");
-            if (isNaniteSuit && naniteTimer <= 0.05F) {
+            HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+            if (spec != null && (spec.resolveBaseTexture(player, slotIdx) == null || spec.resolveOpacity(player, 1.0F) < 0.05F)) {
                 continue;
             }
-
-            HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
             boolean[] vis = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
             if (vis[HeroRendererSpec.PART_HEAD] || vis[HeroRendererSpec.PART_HEADWEAR]) {
                 coverHead = true;

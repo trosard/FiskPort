@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.entity.EntityFireBlast;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -25,7 +26,7 @@ public class ItemHeatGun extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (!level.isClientSide) {
-            EntityFireBlast fire = new EntityFireBlast(level, player, 8.5F, 2.2F);
+            EntityFireBlast fire = new EntityFireBlast(level, player, Rule.DMG_HEATGUN.get(), 2.2F);
             fire.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
             fire.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 2.2F, 1.0F);
             level.addFreshEntity(fire);

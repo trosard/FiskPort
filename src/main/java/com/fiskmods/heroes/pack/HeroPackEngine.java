@@ -3,6 +3,7 @@ package com.fiskmods.heroes.pack;
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.damage.DamageType;
 import com.fiskmods.heroes.common.data.DataVarRegistry;
+import com.fiskmods.heroes.common.fabricator.FabricatorCriteriaTracker;
 import com.fiskmods.heroes.common.fabricator.FabricatorNode;
 import com.fiskmods.heroes.common.fabricator.FabricatorRecipe;
 import com.fiskmods.heroes.common.fabricator.FabricatorRegistry;
@@ -29,18 +30,22 @@ public enum HeroPackEngine {
     INSTANCE;
 
     public record LoadReport(int packCount, int heroCount, int iterationCount, int powerCount, List<String> errors) {}
+    public record PackFilterEntry(String domain, String name) {}
 
     private volatile boolean initialized = false;
     private LoadReport lastReport = new LoadReport(0, 0, 0, 0, List.of());
     private final Map<String, String> remaps = new LinkedHashMap<>();
+    private final Map<String, String> packNamesByDomain = new LinkedHashMap<>();
 
     public synchronized LoadReport reloadAll(Path externalPacksDir) {
         List<String> errors = new ArrayList<>();
         HeroRegistry.INSTANCE.clear();
         PowerRegistry.INSTANCE.clear();
         FabricatorRegistry.INSTANCE.clear();
+        FabricatorCriteriaTracker.clearCache();
         HeroTextureResolver.clearCache();
         remaps.clear();
+        packNamesByDomain.clear();
 
         if (externalPacksDir != null) {
             try {
@@ -197,6 +202,29 @@ public enum HeroPackEngine {
         return Collections.unmodifiableMap(remaps);
     }
 
+    /**
+     * Returns every HeroPack domain that contains at least 1 non-hidden hero, with built-in
+     * {@code fiskheroes} listed first as "Fisk's Superheroes".
+     */
+    public synchronized List<PackFilterEntry> getVisiblePacks() {
+        Set<String> activeDomains = new LinkedHashSet<>();
+        for (Hero h : HeroRegistry.INSTANCE.getAllHeroes()) {
+            if (!h.isHidden()) {
+                activeDomains.add(h.getDomain().toLowerCase(Locale.ROOT));
+            }
+        }
+        List<PackFilterEntry> list = new ArrayList<>();
+        if (activeDomains.remove(FiskHeroes.MODID)) {
+            list.add(new PackFilterEntry(FiskHeroes.MODID, "Fisk's Superheroes"));
+        }
+        List<String> rest = new ArrayList<>(activeDomains);
+        Collections.sort(rest);
+        for (String d : rest) {
+            list.add(new PackFilterEntry(d, packNamesByDomain.getOrDefault(d, d)));
+        }
+        return list;
+    }
+
     private Bindings implementExternal(String rawPath, Map<ResourceLocation, JSScript> externals, AtomicBoolean evaluated) {
         if (evaluated.get()) {
             throw new IllegalStateException("implement() cannot be invoked dynamically!");
@@ -227,6 +255,9 @@ public enum HeroPackEngine {
     private String parseHeropackJson(String raw, Map<String, Map<String, HeroIteration.Candidate>> altsByHero) {
         JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(raw)).getAsJsonObject();
         String domain = root.has("domain") ? root.get("domain").getAsString().toLowerCase(Locale.ROOT) : FiskHeroes.MODID;
+        if (root.has("name") && root.get("name").isJsonPrimitive()) {
+            packNamesByDomain.putIfAbsent(domain, root.get("name").getAsString());
+        }
 
         if (root.has("dataVars") && root.get("dataVars").isJsonObject()) {
             for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("dataVars").entrySet()) {
@@ -237,7 +268,15 @@ public enum HeroPackEngine {
                     JsonObject o = e.getValue().getAsJsonObject();
                     String type = o.has("type") ? o.get("type").getAsString() : "FLOAT";
                     boolean reset = o.has("resetWithoutSuit") && o.get("resetWithoutSuit").getAsBoolean();
-                    DataVarRegistry.registerDynamic(domain, varName, type, reset);
+                    boolean resetOnDeath = o.has("resetOnDeath") && o.get("resetOnDeath").getAsBoolean();
+                    Object customDefault = null;
+                    if (o.has("default") && o.get("default").isJsonPrimitive()) {
+                        var prim = o.get("default").getAsJsonPrimitive();
+                        if (prim.isBoolean()) customDefault = prim.getAsBoolean();
+                        else if (prim.isNumber()) customDefault = prim.getAsDouble();
+                        else customDefault = prim.getAsString();
+                    }
+                    DataVarRegistry.registerDynamic(domain, varName, type, reset, resetOnDeath, customDefault);
                 }
             }
         }

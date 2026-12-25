@@ -14,9 +14,11 @@ public final class JSRendererProxies {
 
     public static class ColorHolder {
         public int value = 0xFFFFFF;
+        public boolean set = false;
         public ColorHolder set(Object rgb) {
             if (rgb instanceof Number n) {
                 this.value = n.intValue() & 0xFFFFFF;
+                this.set = true;
             }
             return this;
         }
@@ -52,27 +54,79 @@ public final class JSRendererProxies {
 
     public static class AnimationData {
         public final double[] slots = new double[8];
+        public final boolean[] slotsLoaded = new boolean[8];
         public double singleValue = 0.0;
         public boolean hasSingle = false;
 
         public void load(double v) {
             this.singleValue = v;
             this.slots[0] = v;
+            this.slotsLoaded[0] = true;
             this.hasSingle = true;
         }
 
         public void load(int index, double v) {
             if (index >= 0 && index < slots.length) {
                 slots[index] = v;
+                slotsLoaded[index] = true;
                 if (index == 0) singleValue = v;
             }
         }
 
+        public boolean isSlotLoaded(int index) {
+            return index >= 0 && index < slotsLoaded.length && slotsLoaded[index];
+        }
+
         public void reset() {
             Arrays.fill(slots, 0.0);
+            Arrays.fill(slotsLoaded, false);
             singleValue = 0.0;
             hasSingle = false;
         }
+    }
+
+    private static double toDouble(Object o, double def) {
+        if (o instanceof Number n) return n.doubleValue();
+        if (o != null) {
+            try { return Double.parseDouble(String.valueOf(o)); } catch (NumberFormatException ignored) {}
+        }
+        return def;
+    }
+
+    private static double[] toDoubleArray(Object obj) {
+        if (obj == null) return null;
+        if (obj instanceof double[] da) return da;
+        if (obj instanceof List<?> list) {
+            double[] out = new double[list.size()];
+            for (int i = 0; i < list.size(); i++) out[i] = toDouble(list.get(i), 0.0);
+            return out;
+        }
+        if (obj instanceof JSObject js && js.isArray()) {
+            Object lenObj = js.getMember("length");
+            int len = lenObj instanceof Number n ? n.intValue() : 0;
+            double[] out = new double[len];
+            for (int i = 0; i < len; i++) out[i] = toDouble(js.getSlot(i), 0.0);
+            return out;
+        }
+        if (obj instanceof Object[] arr) {
+            double[] out = new double[arr.length];
+            for (int i = 0; i < arr.length; i++) out[i] = toDouble(arr[i], 0.0);
+            return out;
+        }
+        return null;
+    }
+
+    private static Object getMapOrJSMember(Object container, String key) {
+        if (container instanceof Map<?, ?> map) return map.get(key);
+        if (container instanceof JSObject js && js.hasMember(key)) return js.getMember(key);
+        return null;
+    }
+
+    private static String extractKey(Object arg) {
+        if (arg == null) return null;
+        if (arg instanceof JSResource r) return r.key != null ? r.key : r.textureKey;
+        if (arg instanceof String s) return s;
+        return String.valueOf(arg);
     }
 
     public static class JSResource {
@@ -82,6 +136,15 @@ public final class JSRendererProxies {
         public double priority = 0.0;
         public JSObject dataFunc;
         public JSObject conditionFunc;
+        public JSObject tickHandler;
+
+        public String beamKey;
+        public String lineKey;
+        public String shapeKey;
+        public String textureKey;
+        public double offsetX, offsetY, offsetZ;
+        public double rotX, rotY, rotZ;
+        public double scale = 1.0;
 
         // Cape physics fields
         public double maxFlare = 0.4;
@@ -91,6 +154,9 @@ public final class JSRendererProxies {
         public double flutter = 0.0;
 
         public final List<String> eventAnimKeys = new ArrayList<>();
+        public final List<double[]> beamOffsets = new ArrayList<>();
+        public final List<double[]> lineEntries = new ArrayList<>();
+        public final List<JSResource> boundShapes = new ArrayList<>();
 
         public JSResource(String type, String key) {
             this.type = type;
@@ -116,7 +182,13 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public JSResource setTickHandler(Object... args) { return this; }
+        public JSResource setTickHandler(Object... args) {
+            if (args != null && args.length > 0 && args[0] instanceof JSObject js && js.isFunction()) {
+                this.tickHandler = js;
+            }
+            return this;
+        }
+
         public JSResource bindAnimation(Object anim, Object... rest) {
             if (anim instanceof JSResource r && r.key != null) {
                 eventAnimKeys.add(r.key);
@@ -126,20 +198,157 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public JSResource bindBeam(Object... args) { return this; }
-        public JSResource bindLine(Object... args) { return this; }
-        public JSResource bindShape(Object... args) { return this; }
-        public JSResource setOffset(Object... args) { return this; }
-        public JSResource setRotation(Object... args) { return this; }
-        public JSResource setScale(Object... args) { return this; }
-        public JSResource generateAnimation(Object... args) { return this; }
+        public JSResource bindBeam(Object... args) {
+            if (args == null || args.length == 0) return this;
+            Object first = args[0];
+            if (first instanceof String s) {
+                this.beamKey = s;
+            } else if (first instanceof JSResource r) {
+                this.beamKey = r.key != null ? r.key : r.beamKey;
+            } else if (first instanceof Map<?, ?> || first instanceof JSObject) {
+                double[] off = toDoubleArray(getMapOrJSMember(first, "offset"));
+                double[] size = toDoubleArray(getMapOrJSMember(first, "size"));
+                double ox = off != null && off.length > 0 ? off[0] : 0.0;
+                double oy = off != null && off.length > 1 ? off[1] : 0.0;
+                double oz = off != null && off.length > 2 ? off[2] : 0.0;
+                double sx = size != null && size.length > 0 ? size[0] : 1.0;
+                double sy = size != null && size.length > 1 ? size[1] : sx;
+                beamOffsets.add(new double[]{ox, oy, oz, sx, sy});
+            }
+            return this;
+        }
+
+        public JSResource bindLine(Object... args) {
+            if (args == null || args.length == 0) return this;
+            Object first = args[0];
+            if (first instanceof String s) {
+                this.lineKey = s;
+            } else if (first instanceof JSResource r) {
+                this.lineKey = r.key != null ? r.key : r.lineKey;
+            } else if (first instanceof Map<?, ?> || first instanceof JSObject) {
+                double[] start = toDoubleArray(getMapOrJSMember(first, "start"));
+                double[] end = toDoubleArray(getMapOrJSMember(first, "end"));
+                double[] size = toDoubleArray(getMapOrJSMember(first, "size"));
+                double x0 = start != null && start.length > 0 ? start[0] : 0.0;
+                double y0 = start != null && start.length > 1 ? start[1] : 0.0;
+                double z0 = start != null && start.length > 2 ? start[2] : 0.0;
+                double x1 = end != null && end.length > 0 ? end[0] : 0.0;
+                double y1 = end != null && end.length > 1 ? end[1] : 0.0;
+                double z1 = end != null && end.length > 2 ? end[2] : 0.0;
+                double sx = size != null && size.length > 0 ? size[0] : 1.0;
+                lineEntries.add(new double[]{x0, y0, z0, x1, y1, z1, sx});
+            }
+            return this;
+        }
+
+        public JSResource bindShape(Object... args) {
+            if (args == null || args.length == 0) return this;
+            Object first = args[0];
+            if (first instanceof JSResource r) {
+                this.boundShapes.add(r);
+                if (this.shapeKey == null) this.shapeKey = r.key;
+            } else if (first instanceof String s) {
+                this.shapeKey = s;
+            }
+            return this;
+        }
+
+        public JSResource setOffset(Object... args) {
+            if (args != null && args.length >= 3) {
+                this.offsetX = toDouble(args[0], 0.0);
+                this.offsetY = toDouble(args[1], 0.0);
+                this.offsetZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.offsetX = arr[0];
+                    this.offsetY = arr[1];
+                    this.offsetZ = arr[2];
+                }
+            }
+            return this;
+        }
+
+        public JSResource setRotation(Object... args) {
+            if (args != null && args.length >= 3) {
+                this.rotX = toDouble(args[0], 0.0);
+                this.rotY = toDouble(args[1], 0.0);
+                this.rotZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.rotX = arr[0];
+                    this.rotY = arr[1];
+                    this.rotZ = arr[2];
+                }
+            }
+            return this;
+        }
+
+        public JSResource setScale(Object... args) {
+            if (args != null && args.length >= 1) {
+                this.scale = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
+        public JSResource generateAnimation(Object... args) {
+            if (args != null && args.length > 0) {
+                String k = extractKey(args[0]);
+                if (k != null && !k.isEmpty()) eventAnimKeys.add(k);
+            }
+            return this;
+        }
+
         public JSResource generateMirror(Object... args) { return this; }
-        public JSResource setTexture(Object... args) { return this; }
-        public double[] getCubeOffset(Object... args) { return new double[]{0.0, 0.0, 0.0}; }
-        public double getFlutter(JSEntity entity) { return 0.1; }
-        public double getFlare(JSEntity entity) { return 0.2; }
-        public double getFlutter(Object entity) { return 0.1; }
-        public double getFlare(Object entity) { return 0.2; }
+
+        public JSResource setTexture(Object... args) {
+            if (args != null && args.length >= 1 && args[0] != null) {
+                String base = String.valueOf(args[0]);
+                this.textureKey = base;
+                if (args.length >= 2 && args[1] != null) {
+                    this.texture.set(base, String.valueOf(args[1]));
+                } else {
+                    this.texture.set(base);
+                }
+            }
+            return this;
+        }
+
+        public double[] getCubeOffset(Object... args) {
+            return new double[]{offsetX, offsetY, offsetZ};
+        }
+
+        public double getFlutter(JSEntity entity) {
+            if (entity == null || !entity.exists()) return flutter > 0.0 ? flutter : 0.1;
+            double ticks = entity.ticksExisted() + JSEntity.getRenderPartialTick();
+            double mx = entity.motionX();
+            double mz = entity.motionZ();
+            double speed = Math.min(2.0, Math.sqrt(mx * mx + mz * mz) * 4.0);
+            double amp = (flutter > 0.0 ? flutter : 0.08) + speed * 0.12;
+            return Math.sin(ticks * 0.28) * amp;
+        }
+
+        public double getFlare(JSEntity entity) {
+            if (entity == null || !entity.exists()) return Math.min(maxFlare, 0.2);
+            double mx = entity.motionX();
+            double mz = entity.motionZ();
+            double my = entity.motionY();
+            double hSpeed = Math.sqrt(mx * mx + mz * mz);
+            double raw = Math.max(0.0, hSpeed * flareFactor + Math.max(0.0, -my) * 0.35);
+            double degScale = Math.max(0.1, flareDegree) / 1.5;
+            double clamped = Math.min(maxFlare > 0.0 ? maxFlare : 1.0, raw * degScale);
+            double elastic = Math.max(0.2, flareElasticity / 5.0);
+            return Math.min(maxFlare > 0.0 ? maxFlare : 1.0, clamped / Math.sqrt(elastic));
+        }
+
+        public double getFlutter(Object entity) {
+            return entity instanceof JSEntity je ? getFlutter(je) : 0.1;
+        }
+
+        public double getFlare(Object entity) {
+            return entity instanceof JSEntity je ? getFlare(je) : 0.2;
+        }
     }
 
     public static class JSEffect {
@@ -167,9 +376,19 @@ public final class JSRendererProxies {
         public double flutter = 0.0;
         public double flare = 0.0;
         public double size = 1.0;
+        public double sizeX = 1.0;
+        public double sizeY = 1.0;
+        public double range = 1.0;
+        public double angle = 90.0;
+        public double spread = 0.0;
+        public double alpha = 1.0;
+        public double thickness = 1.0;
+        public double offset = 0.0;
+        public int segments = 8;
         public boolean large = false;
         public boolean mirror = false;
         public boolean isToggle = false;
+        public boolean ignoreAnchor = false;
         public boolean rendered = false;
         public double offsetX, offsetY, offsetZ;
         public double rotX, rotY, rotZ;
@@ -177,7 +396,20 @@ public final class JSRendererProxies {
         public String side = "RIGHT";
         public Object mesh;
         public String modelKey;
+        public String shapeKey;
+        public String constellationKey;
+        public String rendererKey;
+        public String iconKey;
+        public String cloudKey;
+        public String particlesKey;
+        public JSResource shapeResource;
+        public JSResource rendererResource;
+        public JSResource constellationResource;
+        public JSResource capePhysics;
         public JSObject conditionFunc;
+        public final List<String> listItems = new ArrayList<>();
+        public final List<double[]> boxes = new ArrayList<>();
+        public final List<JSEffect> includedEffects = new ArrayList<>();
 
         public JSEffect(String type) {
             this.type = type;
@@ -188,63 +420,204 @@ public final class JSRendererProxies {
         }
 
         public JSEffect setMesh(Object mesh) { this.mesh = mesh; return this; }
+
         public JSEffect setModel(Object... args) {
             if (args != null && args.length > 0 && args[0] != null) {
-                if (args[0] instanceof JSResource r && r.key != null) {
-                    this.modelKey = r.key;
-                } else if (args[0] instanceof String s) {
-                    this.modelKey = s;
+                this.modelKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
+        public JSEffect setShape(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof JSResource r) {
+                    this.shapeResource = r;
+                    this.shapeKey = r.key != null ? r.key : r.shapeKey;
+                } else {
+                    this.shapeKey = extractKey(args[0]);
                 }
             }
             return this;
         }
-        public JSEffect setShape(Object... args) { return this; }
-        public JSEffect setConstellation(Object... args) { return this; }
-        public JSEffect setRenderer(Object... args) { return this; }
-        public JSEffect setIcon(Object... args) { return this; }
-        public JSEffect setSegments(Object... args) { return this; }
-        public JSEffect setExtrude(Object... args) { return this; }
-        public JSEffect setYOffset(Object... args) { return this; }
-        public JSEffect setXOffset(Object... args) { return this; }
-        public JSEffect setZOffset(Object... args) { return this; }
+
+        public JSEffect setConstellation(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof JSResource r) {
+                    this.constellationResource = r;
+                    this.constellationKey = r.key;
+                } else {
+                    this.constellationKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSEffect setRenderer(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof JSResource r) {
+                    this.rendererResource = r;
+                    this.rendererKey = r.key != null ? r.key : r.beamKey;
+                } else {
+                    this.rendererKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSEffect setIcon(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.iconKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
+        public JSEffect setSegments(Object... args) {
+            if (args != null && args.length > 0) {
+                this.segments = Math.max(1, (int) Math.round(toDouble(args[0], 8.0)));
+            }
+            return this;
+        }
+
+        public JSEffect setExtrude(Object... args) {
+            if (args != null && args.length > 0) {
+                this.extrude = toDouble(args[0], 0.0);
+            }
+            return this;
+        }
+
+        public JSEffect setYOffset(Object... args) {
+            if (args != null && args.length > 0) {
+                this.offsetY = toDouble(args[0], 0.0);
+            }
+            return this;
+        }
+
+        public JSEffect setXOffset(Object... args) {
+            if (args != null && args.length > 0) {
+                this.offsetX = toDouble(args[0], 0.0);
+            }
+            return this;
+        }
+
+        public JSEffect setZOffset(Object... args) {
+            if (args != null && args.length > 0) {
+                this.offsetZ = toDouble(args[0], 0.0);
+            }
+            return this;
+        }
+
         public JSEffect setSide(Object... args) {
             if (args != null && args.length > 0 && args[0] != null) {
                 this.side = String.valueOf(args[0]).toUpperCase(Locale.ROOT);
             }
             return this;
         }
-        public JSEffect setSize(Object... args) { return this; }
-        public JSEffect setSpeed(Object... args) { return this; }
-        public JSEffect setRange(Object... args) { return this; }
-        public JSEffect setAngle(Object... args) { return this; }
-        public JSEffect setSpread(Object... args) { return this; }
-        public JSEffect setAlpha(Object... args) { return this; }
-        public JSEffect setThickness(Object... args) { return this; }
+
+        public JSEffect setSize(Object... args) {
+            if (args != null && args.length >= 2) {
+                this.sizeX = toDouble(args[0], 1.0);
+                this.sizeY = toDouble(args[1], 1.0);
+                this.size = Math.max(this.sizeX, this.sizeY);
+            } else if (args != null && args.length == 1) {
+                double s = toDouble(args[0], 1.0);
+                this.size = s;
+                this.sizeX = s;
+                this.sizeY = s;
+            }
+            return this;
+        }
+
+        public JSEffect setSpeed(Object... args) {
+            if (args != null && args.length > 0) {
+                this.speed = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
+        public JSEffect setRange(Object... args) {
+            if (args != null && args.length > 0) {
+                this.range = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
+        public JSEffect setAngle(Object... args) {
+            if (args != null && args.length > 0) {
+                this.angle = toDouble(args[0], 90.0);
+            }
+            return this;
+        }
+
+        public JSEffect setSpread(Object... args) {
+            if (args != null && args.length > 0) {
+                this.spread = toDouble(args[0], 0.0);
+            }
+            return this;
+        }
+
+        public JSEffect setAlpha(Object... args) {
+            if (args != null && args.length > 0) {
+                this.alpha = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
+        public JSEffect setThickness(Object... args) {
+            if (args != null && args.length > 0) {
+                this.thickness = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
         public JSEffect setCondition(Object... args) {
             if (args != null && args.length > 0 && args[0] instanceof JSObject js && js.isFunction()) {
                 this.conditionFunc = js;
             }
             return this;
         }
-        public JSEffect ignoreAnchor(Object... args) { return this; }
+
+        public JSEffect ignoreAnchor(Object... args) {
+            this.ignoreAnchor = args == null || args.length == 0 || Boolean.TRUE.equals(args[0]);
+            this.anchor.ignoreAnchor(this.ignoreAnchor);
+            return this;
+        }
+
         public JSEffect setOffset(double x, double y, double z) { this.offsetX = x; this.offsetY = y; this.offsetZ = z; return this; }
         public JSEffect setOffset(Object... args) {
             if (args != null && args.length >= 3) {
                 this.offsetX = toDouble(args[0], 0.0);
                 this.offsetY = toDouble(args[1], 0.0);
                 this.offsetZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.offsetX = arr[0];
+                    this.offsetY = arr[1];
+                    this.offsetZ = arr[2];
+                } else {
+                    this.offset = toDouble(args[0], 0.0);
+                }
             }
             return this;
         }
+
         public JSEffect setRotation(double x, double y, double z) { this.rotX = x; this.rotY = y; this.rotZ = z; return this; }
         public JSEffect setRotation(Object... args) {
             if (args != null && args.length >= 3) {
                 this.rotX = toDouble(args[0], 0.0);
                 this.rotY = toDouble(args[1], 0.0);
                 this.rotZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.rotX = arr[0];
+                    this.rotY = arr[1];
+                    this.rotZ = arr[2];
+                }
             }
             return this;
         }
+
         public JSEffect setCurve(Object... args) {
             if (args != null && args.length >= 2) {
                 this.curveX = toDouble(args[0], 0.0);
@@ -252,6 +625,7 @@ public final class JSRendererProxies {
             }
             return this;
         }
+
         public JSEffect setScale(double s) { this.scale = s; return this; }
         public JSEffect setScale(Object... args) {
             if (args != null && args.length >= 1) {
@@ -260,23 +634,94 @@ public final class JSRendererProxies {
             return this;
         }
 
-        private static double toDouble(Object o, double def) {
-            if (o instanceof Number n) return n.doubleValue();
-            if (o != null) {
-                try { return Double.parseDouble(String.valueOf(o)); } catch (NumberFormatException ignored) {}
-            }
-            return def;
-        }
         public JSEffect setColor(Object c) { this.color.set(c); return this; }
         public JSEffect setOpacity(double o) { this.opacity = o; return this; }
+        public JSEffect setOpacity(Object... args) {
+            if (args != null && args.length > 0) this.opacity = toDouble(args[0], 1.0);
+            return this;
+        }
         public JSEffect setAnchor(String a) { this.anchor.set(a); return this; }
-        public JSEffect includeEffects(Object... effects) { return this; }
-        public JSEffect add(Object... args) { return this; }
-        public JSEffect addBox(Object... args) { return this; }
-        public JSEffect addCloud(Object... args) { return this; }
-        public JSEffect setCloud(Object... args) { return this; }
-        public JSEffect setParticles(Object... args) { return this; }
-        public JSEffect setList(Object... args) { return this; }
+        public JSEffect setPhysics(Object physics) {
+            if (physics instanceof JSResource r) this.capePhysics = r;
+            return this;
+        }
+
+        public JSEffect includeEffects(Object... effects) {
+            if (effects != null) {
+                for (Object o : effects) {
+                    if (o instanceof JSEffect eff) {
+                        includedEffects.add(eff);
+                    }
+                }
+            }
+            return this;
+        }
+
+        public JSEffect add(Object... args) {
+            if (args != null) {
+                for (Object o : args) {
+                    if (o instanceof JSEffect eff) includedEffects.add(eff);
+                    else if (o != null) listItems.add(String.valueOf(o));
+                }
+            }
+            return this;
+        }
+
+        public JSEffect addBox(Object... args) {
+            if (args != null && args.length > 0) {
+                double[] box = new double[args.length];
+                for (int i = 0; i < args.length; i++) box[i] = toDouble(args[i], 0.0);
+                boxes.add(box);
+            }
+            return this;
+        }
+
+        public JSEffect addCloud(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                String k = extractKey(args[0]);
+                if (k != null) {
+                    this.cloudKey = k;
+                    this.listItems.add(k);
+                }
+            }
+            return this;
+        }
+
+        public JSEffect setCloud(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.cloudKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
+        public JSEffect setParticles(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.particlesKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
+        public JSEffect setList(Object... args) {
+            listItems.clear();
+            if (args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof List<?> l) {
+                        for (Object o : l) if (o != null) listItems.add(String.valueOf(o));
+                    } else if (arg instanceof JSObject js && js.isArray()) {
+                        Object lenObj = js.getMember("length");
+                        int len = lenObj instanceof Number n ? n.intValue() : 0;
+                        for (int i = 0; i < len; i++) {
+                            Object o = js.getSlot(i);
+                            if (o != null) listItems.add(String.valueOf(o));
+                        }
+                    } else if (arg != null) {
+                        listItems.add(String.valueOf(arg));
+                    }
+                }
+            }
+            return this;
+        }
+
         public JSResource bindAnimation(String key) { return new JSResource("ANIMATION", key); }
         public void render() { this.rendered = true; }
         public void render(Object... args) { this.rendered = true; }
@@ -304,57 +749,319 @@ public final class JSRendererProxies {
         public double opacity = 1.0;
         public double width = 1.0;
         public double length = 1.0;
+        public double offsetX, offsetY, offsetZ;
+        public double rotX, rotY, rotZ;
+        public double scale = 1.0;
+        public double segmentLength = 1.8;
+        public int segments = 16;
+        public int tentaclesCount = 0;
+        public boolean firstPerson = false;
         public String weaponType;
+        public String liveryKey;
         public String trailKey;
+        public String constellationKey;
+        public String rendererKey;
+        public String particlesKey;
+        public String cloudKey;
+        public String shapeKey;
+        public String headModelKey;
+        public String segmentModelKey;
+        public String armModelKey;
+        public String headPart;
+        public String armPart;
+        public JSResource constellationResource;
+        public JSResource rendererResource;
         public JSObject conditionFunc;
         public JSObject opacityFunc;
+        public final List<Object> items = new ArrayList<>();
+        public final List<double[]> offsets = new ArrayList<>();
+        public final Map<String, double[]> offsetsByType = new LinkedHashMap<>();
+        public final List<double[]> tentacles = new ArrayList<>();
 
         public JSProperty(String type) {
             this.type = type;
         }
 
         public JSProperty setAnchor(String a) { this.anchor.set(a); return this; }
-        public JSProperty setConstellation(Object... args) { return this; }
-        public JSProperty setRenderer(Object... args) { return this; }
-        public JSProperty setParticles(Object... args) { return this; }
-        public JSProperty setCloud(Object... args) { return this; }
+
+        public JSProperty setConstellation(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof JSResource r) {
+                    this.constellationResource = r;
+                    this.constellationKey = r.key;
+                } else {
+                    this.constellationKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSProperty setRenderer(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof JSResource r) {
+                    this.rendererResource = r;
+                    this.rendererKey = r.key != null ? r.key : r.beamKey;
+                } else {
+                    this.rendererKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSProperty setParticles(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.particlesKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
+        public JSProperty setCloud(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.cloudKey = extractKey(args[0]);
+            }
+            return this;
+        }
+
         public JSProperty setTrail(Object t) {
             if (t instanceof JSResource r) this.trailKey = r.key;
             else if (t instanceof String s) this.trailKey = s;
             return this;
         }
+
         public JSProperty setCondition(Object fn) {
             if (fn instanceof JSObject js && js.isFunction()) this.conditionFunc = js;
             return this;
         }
+
         public JSProperty setOpacity(Object fn) {
             if (fn instanceof JSObject js && js.isFunction()) this.opacityFunc = js;
             else if (fn instanceof Number n) this.opacity = n.doubleValue();
             return this;
         }
-        public JSProperty setItems(Object... args) { return this; }
-        public JSProperty addOffset(Object... args) { return this; }
-        public JSProperty setColor(Object c) { this.color.set(c); return this; }
-        public JSProperty setColor(String key, Object c) { this.color.set(c); return this; }
-        public JSProperty setShape(Object... args) { return this; }
-        public JSProperty setOffset(Object... args) { return this; }
-        public JSProperty setRotation(Object... args) { return this; }
-        public JSProperty setScale(Object... args) { return this; }
-        public JSProperty setFirstPerson(Object... args) { return this; }
-        public JSProperty setHeadPart(Object... args) { return this; }
-        public JSProperty setArmPart(Object... args) { return this; }
-        public JSProperty setHeadModel(Object... args) { return this; }
-        public JSProperty setSegmentModel(Object... args) { return this; }
-        public JSProperty setArmModel(Object... args) { return this; }
-        public JSProperty setTentacles(Object... args) { return this; }
-        public JSProperty headModel(Object... args) { return this; }
-        public JSProperty segmentModel(Object... args) { return this; }
-        public JSProperty setGeneric(Object... args) { return this; }
-        public JSProperty setWhip(Object... args) { return this; }
-        public JSProperty setShield(Object... args) { return this; }
-        public JSProperty setAtmosphere(Object... args) { return this; }
-        public JSProperty setForcefield(Object... args) { return this; }
-        public JSProperty setWeb(Object... args) { return this; }
-        public JSProperty setSpell(Object... args) { return this; }
+
+        public JSProperty setItems(Object... args) {
+            if (args == null) return this;
+            for (Object arg : args) {
+                if (arg instanceof List<?> list) {
+                    items.addAll(list);
+                } else if (arg instanceof JSObject js && js.isArray()) {
+                    Object lenObj = js.getMember("length");
+                    int len = lenObj instanceof Number n ? n.intValue() : 0;
+                    for (int i = 0; i < len; i++) {
+                        Object el = js.getSlot(i);
+                        if (el != null) items.add(el);
+                    }
+                } else if (arg != null) {
+                    items.add(arg);
+                }
+            }
+            return this;
+        }
+
+        public JSProperty addOffset(Object... args) {
+            if (args == null || args.length == 0) return this;
+            if (args.length >= 4 && args[0] instanceof String wType) {
+                double[] off = new double[]{toDouble(args[1], 0.0), toDouble(args[2], 0.0), toDouble(args[3], 0.0)};
+                offsets.add(off);
+                offsetsByType.put(wType.toUpperCase(Locale.ROOT), off);
+            } else if (args.length >= 3) {
+                offsets.add(new double[]{toDouble(args[0], 0.0), toDouble(args[1], 0.0), toDouble(args[2], 0.0)});
+            } else {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) offsets.add(arr);
+            }
+            return this;
+        }
+
+        public JSProperty setColor(Object c) {
+            this.color.set(c);
+            return this;
+        }
+
+        public JSProperty setColor(String key, Object c) {
+            if (key == null) {
+                this.color.set(c);
+                return this;
+            }
+            switch (key.toLowerCase(Locale.ROOT)) {
+                case "generic", "default" -> {
+                    this.colorGeneric.set(c);
+                    this.color.set(c);
+                }
+                case "whip" -> this.colorWhip.set(c);
+                case "shield" -> this.colorShield.set(c);
+                case "atmosphere" -> this.colorAtmosphere.set(c);
+                case "forcefield" -> {
+                    this.colorForcefield.set(c);
+                    this.color.set(c);
+                }
+                case "lightning" -> this.colorLightning.set(c);
+                case "earth_crack", "earthcrack" -> this.colorEarthCrack.set(c);
+                default -> this.color.set(c);
+            }
+            return this;
+        }
+
+        public JSProperty setShape(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                if (args[0] instanceof Number n) {
+                    this.shapeKey = "sphere:" + n.intValue() + (args.length > 1 ? "x" + (int) toDouble(args[1], 18.0) : "");
+                } else {
+                    this.shapeKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSProperty setOffset(Object... args) {
+            if (args != null && args.length >= 3) {
+                this.offsetX = toDouble(args[0], 0.0);
+                this.offsetY = toDouble(args[1], 0.0);
+                this.offsetZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.offsetX = arr[0];
+                    this.offsetY = arr[1];
+                    this.offsetZ = arr[2];
+                }
+            }
+            return this;
+        }
+
+        public JSProperty setRotation(Object... args) {
+            if (args != null && args.length >= 3) {
+                this.rotX = toDouble(args[0], 0.0);
+                this.rotY = toDouble(args[1], 0.0);
+                this.rotZ = toDouble(args[2], 0.0);
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.rotX = arr[0];
+                    this.rotY = arr[1];
+                    this.rotZ = arr[2];
+                }
+            }
+            return this;
+        }
+
+        public JSProperty setScale(Object... args) {
+            if (args != null && args.length >= 1) {
+                this.scale = toDouble(args[0], 1.0);
+            }
+            return this;
+        }
+
+        public JSProperty setFirstPerson(Object... args) {
+            this.firstPerson = args == null || args.length == 0 || Boolean.TRUE.equals(args[0]);
+            return this;
+        }
+
+        public JSProperty setHeadPart(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) this.headPart = String.valueOf(args[0]);
+            return this;
+        }
+
+        public JSProperty setArmPart(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) this.armPart = String.valueOf(args[0]);
+            return this;
+        }
+
+        public JSProperty setHeadModel(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) this.headModelKey = extractKey(args[0]);
+            return this;
+        }
+
+        public JSProperty setSegmentModel(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) this.segmentModelKey = extractKey(args[0]);
+            return this;
+        }
+
+        public JSProperty setArmModel(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) this.armModelKey = extractKey(args[0]);
+            return this;
+        }
+
+        public JSProperty setTentacles(Object... args) {
+            tentacles.clear();
+            if (args != null && args.length > 0) {
+                Object first = args[0];
+                if (first instanceof Number n) {
+                    this.tentaclesCount = Math.max(0, n.intValue());
+                } else if (first instanceof List<?> list) {
+                    for (Object el : list) parseTentacleEntry(el);
+                    this.tentaclesCount = tentacles.size();
+                } else if (first instanceof JSObject js && js.isArray()) {
+                    Object lenObj = js.getMember("length");
+                    int len = lenObj instanceof Number n ? n.intValue() : 0;
+                    for (int i = 0; i < len; i++) parseTentacleEntry(js.getSlot(i));
+                    this.tentaclesCount = tentacles.size();
+                }
+            }
+            return this;
+        }
+
+        private void parseTentacleEntry(Object el) {
+            double[] off = toDoubleArray(getMapOrJSMember(el, "offset"));
+            double[] dir = toDoubleArray(getMapOrJSMember(el, "direction"));
+            double ox = off != null && off.length > 0 ? off[0] : 0.0;
+            double oy = off != null && off.length > 1 ? off[1] : 0.0;
+            double oz = off != null && off.length > 2 ? off[2] : 0.0;
+            double dx = dir != null && dir.length > 0 ? dir[0] : 0.0;
+            double dy = dir != null && dir.length > 1 ? dir[1] : 0.0;
+            double dz = dir != null && dir.length > 2 ? dir[2] : -1.0;
+            tentacles.add(new double[]{ox, oy, oz, dx, dy, dz});
+        }
+
+        public JSProperty headModel(Object... args) { return setHeadModel(args); }
+        public JSProperty segmentModel(Object... args) { return setSegmentModel(args); }
+
+        public JSProperty setGeneric(Object... args) {
+            if (args != null && args.length > 0) this.colorGeneric.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setWhip(Object... args) {
+            if (args != null && args.length > 0) this.colorWhip.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setShield(Object... args) {
+            if (args != null && args.length > 0) this.colorShield.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setAtmosphere(Object... args) {
+            if (args != null && args.length > 0) this.colorAtmosphere.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setForcefield(Object... args) {
+            if (args != null && args.length > 0) this.colorForcefield.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setWeb(Object... args) {
+            if (args != null && args.length > 0) this.color.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setSpell(Object... args) {
+            if (args != null && args.length > 0) this.colorGeneric.set(args[0]);
+            return this;
+        }
+
+        public JSProperty setTexture(Object... args) {
+            if (args != null && args.length > 0 && args[0] != null) {
+                String k = String.valueOf(args[0]);
+                this.liveryKey = k;
+                if (args.length >= 2 && args[1] != null) {
+                    this.texture.set(k, String.valueOf(args[1]));
+                } else {
+                    this.texture.set(k);
+                }
+            }
+            return this;
+        }
     }
 }

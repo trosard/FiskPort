@@ -11,6 +11,10 @@ import com.fiskmods.heroes.pack.accessor.JSVector3;
 import com.fiskmods.heroes.pack.accessor.JSWorld;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.EntityTypeTags;
+import net.minecraft.core.Holder;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -18,6 +22,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
+import java.util.Objects;
 
 public class JSEntity {
     public static final JSEntity NULL = new JSEntity(null);
@@ -87,7 +92,36 @@ public class JSEntity {
     public JSItem getWornBoots() { return getEquipmentInSlot(1); }
     public JSItem getHeldItem() { return getEquipmentInSlot(0); }
 
-    public boolean hasPotionEffect(int id) { return false; }
+    public boolean hasPotionEffect(int id) {
+        if (!(entity instanceof LivingEntity living)) return false;
+        Holder<MobEffect> eff = switch (id) {
+            case 1 -> MobEffects.MOVEMENT_SPEED;
+            case 2 -> MobEffects.MOVEMENT_SLOWDOWN;
+            case 3 -> MobEffects.DIG_SPEED;
+            case 4 -> MobEffects.DIG_SLOWDOWN;
+            case 5 -> MobEffects.DAMAGE_BOOST;
+            case 6 -> MobEffects.HEAL;
+            case 7 -> MobEffects.HARM;
+            case 8 -> MobEffects.JUMP;
+            case 9 -> MobEffects.CONFUSION;
+            case 10 -> MobEffects.REGENERATION;
+            case 11 -> MobEffects.DAMAGE_RESISTANCE;
+            case 12 -> MobEffects.FIRE_RESISTANCE;
+            case 13 -> MobEffects.WATER_BREATHING;
+            case 14 -> MobEffects.INVISIBILITY;
+            case 15 -> MobEffects.BLINDNESS;
+            case 16 -> MobEffects.NIGHT_VISION;
+            case 17 -> MobEffects.HUNGER;
+            case 18 -> MobEffects.WEAKNESS;
+            case 19 -> MobEffects.POISON;
+            case 20 -> MobEffects.WITHER;
+            case 21 -> MobEffects.HEALTH_BOOST;
+            case 22 -> MobEffects.ABSORPTION;
+            case 23 -> MobEffects.SATURATION;
+            default -> null;
+        };
+        return eff != null && living.hasEffect(eff);
+    }
 
     public boolean hasStatusEffect(String key) {
         if (entity == null || key == null) return false;
@@ -120,8 +154,8 @@ public class JSEntity {
     public boolean isBookPlayer() { return false; }
     public boolean isPlayer() { return entity instanceof Player; }
     public JSPlayer asPlayer() { return entity instanceof Player p ? new JSPlayer(p) : JSPlayer.NULL; }
-    public boolean isArthropod() { return false; }
-    public boolean isUndead() { return false; }
+    public boolean isArthropod() { return entity != null && entity.getType().is(EntityTypeTags.ARTHROPOD); }
+    public boolean isUndead() { return entity != null && entity.getType().is(EntityTypeTags.UNDEAD); }
 
     public boolean canSee(JSEntity other) {
         if (entity instanceof LivingEntity l && other != null && other.entity != null) {
@@ -213,5 +247,16 @@ public class JSEntity {
                 entity.hurt(entity.damageSources().generic(), amount);
             }
         }
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        return obj instanceof JSEntity other && Objects.equals(this.entity, other.entity);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(this.entity);
     }
 }

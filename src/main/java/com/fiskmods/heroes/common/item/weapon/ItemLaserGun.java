@@ -1,6 +1,10 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.EntityEnergyBolt;
+import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.network.ModNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
@@ -17,6 +21,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 public class ItemLaserGun extends Item {
+    private static final String KEY_SCOPING = "fiskheroes:scoping";
+
     private final float damage;
     private final int color;
     private final int cooldownTicks;
@@ -32,15 +38,36 @@ public class ItemLaserGun extends Item {
         this.shootSound = shootSound;
     }
 
+    public static boolean isScopingChronos(Player player) {
+        if (player == null) return false;
+        boolean holdingChronos = player.getMainHandItem().is(ModItems.CHRONOS_RIFLE.get())
+                || player.getOffhandItem().is(ModItems.CHRONOS_RIFLE.get());
+        if (!holdingChronos) return false;
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        return data.getBool(KEY_SCOPING);
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
+        if (player.isShiftKeyDown() && stack.is(ModItems.CHRONOS_RIFLE.get())) {
+            if (!level.isClientSide) {
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                boolean next = !data.getBool(KEY_SCOPING);
+                data.setBool(KEY_SCOPING, next);
+                ModNetworking.syncToTracking(player);
+                player.displayClientMessage(Component.literal("Chronos Scope: " + (next ? "ON" : "OFF"))
+                        .withStyle(next ? ChatFormatting.AQUA : ChatFormatting.GRAY), true);
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        }
         if (!level.isClientSide) {
+            boolean scoped = stack.is(ModItems.CHRONOS_RIFLE.get()) && isScopingChronos(player);
             EntityEnergyBolt bolt = new EntityEnergyBolt(level, player, damage, color, explosive);
             bolt.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-            bolt.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.0F, 0.4F);
+            bolt.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, scoped ? 4.8F : 3.0F, scoped ? 0.05F : 0.4F);
             level.addFreshEntity(bolt);
-            level.playSound(null, player.blockPosition(), shootSound.get(), SoundSource.PLAYERS, 0.9F, 1.0F);
+            level.playSound(null, player.blockPosition(), shootSound.get(), SoundSource.PLAYERS, 0.9F, scoped ? 1.15F : 1.0F);
             player.getCooldowns().addCooldown(this, cooldownTicks);
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
@@ -49,5 +76,8 @@ public class ItemLaserGun extends Item {
     @Override
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.literal("Right-Click: Fires temporal energy bolts").withStyle(ChatFormatting.YELLOW));
+        if (stack.is(ModItems.CHRONOS_RIFLE.get())) {
+            tooltip.add(Component.literal("Shift + Right-Click: Toggle precision scope").withStyle(ChatFormatting.GRAY));
+        }
     }
 }

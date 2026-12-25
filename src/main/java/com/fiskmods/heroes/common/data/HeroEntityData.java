@@ -1,8 +1,10 @@
 package com.fiskmods.heroes.common.data;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.pack.accessor.JSDataManager;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.util.Mth;
 import net.neoforged.neoforge.common.util.INBTSerializable;
@@ -256,6 +258,17 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             else if (v instanceof Float f) varsTag.putFloat(k, f);
             else if (v instanceof Double d) varsTag.putDouble(k, d);
             else if (v instanceof String s) varsTag.putString(k, s);
+            else if (v instanceof JSDataManager.JSCompoundTag ct) varsTag.put(k, ct.toCompoundTag());
+            else if (v instanceof JSDataManager.JSTagList tl) varsTag.put(k, tl.toListTag());
+            else if (v instanceof JSDataManager.JSCoords c) {
+                CompoundTag coordTag = new CompoundTag();
+                coordTag.putBoolean("__isCoords", true);
+                coordTag.putInt("x", c.posX);
+                coordTag.putInt("y", c.posY);
+                coordTag.putInt("z", c.posZ);
+                coordTag.putInt("dim", c.dimension);
+                varsTag.put(k, coordTag);
+            }
         }
         root.put("Vars", varsTag);
         root.putInt("Velocity9Ticks", velocity9Ticks);
@@ -263,8 +276,20 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
     }
 
     public void fromTag(CompoundTag root) {
+        // Preserve existing prevValues for numeric keys so client sync packets don't snap/flicker animations
+        for (Map.Entry<String, Object> e : values.entrySet()) {
+            if (e.getValue() instanceof Number) {
+                prevValues.putIfAbsent(e.getKey(), e.getValue());
+            }
+        }
         values.clear();
-        initDefaults();
+        values.put("fiskheroes:speed", (byte) 4);
+        values.put("fiskheroes:speed_experience_level", (byte) 0);
+        values.put("fiskheroes:speed_experience_total", 0);
+        values.put("fiskheroes:speed_experience_bar", 0.0F);
+        values.put("fiskheroes:scale", 1.0F);
+        prevValues.putIfAbsent("fiskheroes:scale", 1.0F);
+
         if (root.contains("Vars", Tag.TAG_COMPOUND)) {
             CompoundTag varsTag = root.getCompound("Vars");
             for (String k : varsTag.getAllKeys()) {
@@ -283,6 +308,22 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
                     case Tag.TAG_FLOAT -> values.put(k, varsTag.getFloat(k));
                     case Tag.TAG_DOUBLE -> values.put(k, varsTag.getDouble(k));
                     case Tag.TAG_STRING -> values.put(k, varsTag.getString(k));
+                    case Tag.TAG_COMPOUND -> {
+                        CompoundTag ct = varsTag.getCompound(k);
+                        if (ct.getBoolean("__isCoords")) {
+                            values.put(k, new JSDataManager.JSCoords(
+                                    ct.getInt("x"), ct.getInt("y"), ct.getInt("z"), ct.getInt("dim")
+                            ));
+                        } else {
+                            values.put(k, new JSDataManager.JSCompoundTag(ct.copy(), null, null));
+                        }
+                    }
+                    case Tag.TAG_LIST -> {
+                        Tag raw = varsTag.get(k);
+                        if (raw instanceof ListTag lt) {
+                            values.put(k, JSDataManager.JSTagList.fromListTag(lt.copy(), null));
+                        }
+                    }
                 }
             }
         }

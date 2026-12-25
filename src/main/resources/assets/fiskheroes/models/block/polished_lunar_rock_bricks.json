@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "fiskheroes:block/lunar_rock_bricks_polished"
+  }
+}

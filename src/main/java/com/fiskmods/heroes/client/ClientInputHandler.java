@@ -11,7 +11,11 @@ import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroSpellEquipment;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
+import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
+import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
+import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
 import com.fiskmods.heroes.common.network.AbilityActionPayload;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -36,6 +40,10 @@ public class ClientInputHandler {
     private final boolean[] prevAbilityState = new boolean[5];
     private boolean prevJumpDown = false;
     private int jumpTapTicks = 0;
+    private boolean prevLeftDown = false;
+    private boolean prevRightDown = false;
+    private int leftTapTicks = 0;
+    private int rightTapTicks = 0;
     private boolean prevRightClickBlocking = false;
     private boolean prevBeltDown = false;
     private boolean beltScrolledDuringHold = false;
@@ -47,15 +55,26 @@ public class ClientInputHandler {
 
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
-        if (player == null) return;
-        Hero hero = HeroTracker.get(player);
-        UtilityBeltWheelHud.tickClient(mc, player, hero);
-
-        if (mc.screen != null) return;
-        if (hero == null) {
+        if (player == null) {
+            for (int i = 0; i < prevAbilityState.length; i++) {
+                prevAbilityState[i] = false;
+            }
             prevRightClickBlocking = false;
             prevBeltDown = false;
             beltScrolledDuringHold = false;
+            resetBarrelRollState();
+            UtilityBeltWheelHud.setHeld(false);
+            return;
+        }
+        Hero hero = HeroTracker.get(player);
+        UtilityBeltWheelHud.tickClient(mc, player, hero);
+
+        if (mc.screen != null) {
+            releaseAllHeldInputs();
+            return;
+        }
+        if (hero == null) {
+            releaseAllHeldInputs();
             return;
         }
 
@@ -71,22 +90,15 @@ public class ClientInputHandler {
                 PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_EQUIP_WEAPON, 0, true));
                 continue;
             }
-            ItemStack held = player.getMainHandItem();
-            if (!held.isEmpty()) {
-                int matchIdx = hero.findMatchingWeaponSlot(held, weapons);
-                if (matchIdx >= 0) {
-                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_EQUIP_WEAPON, matchIdx, true));
-                }
-                continue;
-            }
             List<WeaponWheelScreen.WeaponSlot> slots = new ArrayList<>();
             for (int i = 0; i < entries.size(); i++) {
                 ItemStack stored = (weapons != null && i < weapons.length && weapons[i] != null) ? weapons[i] : ItemStack.EMPTY;
                 boolean available = !stored.isEmpty();
                 ItemStack display = available ? stored : entries.get(i).resolveTemplate();
-                if (!display.isEmpty()) {
-                    slots.add(new WeaponWheelScreen.WeaponSlot(i, display, available));
+                if (display.isEmpty()) {
+                    display = new ItemStack(net.minecraft.world.item.Items.BARRIER);
                 }
+                slots.add(new WeaponWheelScreen.WeaponSlot(i, display, available));
             }
             if (!slots.isEmpty()) {
                 mc.setScreen(new WeaponWheelScreen(slots));
@@ -139,6 +151,39 @@ public class ClientInputHandler {
         }
         prevJumpDown = jumpDown;
 
+        // Double-tap Left / Right triggers Controlled Flight Barrel Roll
+        boolean controlledFlying = data.getBool("fiskheroes:flying")
+                && hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT);
+        boolean leftDown = mc.options.keyLeft.isDown();
+        boolean rightDown = mc.options.keyRight.isDown();
+        if (leftTapTicks > 0) leftTapTicks--;
+        if (rightTapTicks > 0) rightTapTicks--;
+        if (controlledFlying) {
+            if (leftDown && !prevLeftDown) {
+                if (leftTapTicks > 0) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_BARREL_ROLL, -1, true));
+                    leftTapTicks = 0;
+                } else {
+                    leftTapTicks = 7;
+                    rightTapTicks = 0;
+                }
+            }
+            if (rightDown && !prevRightDown) {
+                if (rightTapTicks > 0) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_BARREL_ROLL, 1, true));
+                    rightTapTicks = 0;
+                } else {
+                    rightTapTicks = 7;
+                    leftTapTicks = 0;
+                }
+            }
+        } else {
+            leftTapTicks = 0;
+            rightTapTicks = 0;
+        }
+        prevLeftDown = leftDown;
+        prevRightDown = rightDown;
+
         // Shield right-click blocking state sync
         boolean wantsBlock = hero.hasEnabledModifier(player, Modifier.SHIELD)
                 && data.getBool("fiskheroes:shield")
@@ -188,6 +233,21 @@ public class ClientInputHandler {
             SpellSequenceHud.onKeyInput(event.getKey());
         }
         Hero hero = HeroTracker.get(player);
+        // Edge-triggered Gun Reload on R (unless an active hero ability key is rebound to R)
+        if (event.getAction() == GLFW.GLFW_PRESS
+                && event.getKey() == GLFW.GLFW_KEY_R
+                && isHoldingReloadableWeapon(player)
+                && !hasActiveHeroAbilityOnKey(hero, GLFW.GLFW_KEY_R)) {
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_GUN_RELOAD, 0, true));
+            // Avoid double-triggering SHKeyBinds.MASK (also bound to R by default) while reloading a firearm
+            if (isHoldingRangedGun(player)
+                    && SHKeyBinds.MASK.getKey().getType() == InputConstants.Type.KEYSYM
+                    && SHKeyBinds.MASK.getKey().getValue() == GLFW.GLFW_KEY_R) {
+                while (SHKeyBinds.MASK.consumeClick()) {
+                    // consumed in favor of weapon reload
+                }
+            }
+        }
         if (hero != null) {
             boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                     && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
@@ -233,6 +293,10 @@ public class ClientInputHandler {
                 && isKeyForIdHeld(hero, "SUPER_SPEED");
         boolean adjustSize = hero.hasEnabledModifier(player, Modifier.SIZE_MANIPULATION)
                 && isKeyForIdHeld(hero, "SIZE_MANIPULATION");
+        boolean adjustGravity = hero.hasEnabledModifier(player, Modifier.GRAVITY_MANIPULATION)
+                && isKeyForIdHeld(hero, "GRAVITY_MANIPULATION");
+        boolean adjustTentacleGrab = hero.hasEnabledModifier(player, Modifier.TENTACLES)
+                && data.getInt("fiskheroes:grab_id") >= 0;
         boolean adjustBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                 && !HeroSpellEquipment.getEquipment(player, hero).isEmpty()
                 && isKeyForIdHeld(hero, "UTILITY_BELT");
@@ -253,10 +317,72 @@ public class ClientInputHandler {
             data.setByte("fiskheroes:utility_belt_type", (byte) next);
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SELECT_BELT, next, true));
             event.setCanceled(true);
-        } else if (adjustSpeed || adjustSize) {
+        } else if (adjustSpeed || adjustSize || adjustGravity || adjustTentacleGrab) {
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SCROLL_ABILITY, delta, true));
             event.setCanceled(true);
         }
+    }
+
+    private void releaseAllHeldInputs() {
+        for (int i = 0; i < prevAbilityState.length; i++) {
+            if (prevAbilityState[i]) {
+                prevAbilityState[i] = false;
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, i + 1, false));
+            }
+        }
+        if (prevRightClickBlocking) {
+            prevRightClickBlocking = false;
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SHIELD_BLOCK, 0, false));
+        }
+        prevBeltDown = false;
+        beltScrolledDuringHold = false;
+        resetBarrelRollState();
+        UtilityBeltWheelHud.setHeld(false);
+    }
+
+    private void resetBarrelRollState() {
+        prevLeftDown = false;
+        prevRightDown = false;
+        leftTapTicks = 0;
+        rightTapTicks = 0;
+    }
+
+    private static boolean isHoldingReloadableWeapon(Player player) {
+        ItemStack main = player.getMainHandItem();
+        if (main.getItem() instanceof ItemFirearm || main.getItem() instanceof ItemFiskTagWeapon) {
+            return true;
+        }
+        ItemStack off = player.getOffhandItem();
+        return off.getItem() instanceof ItemFirearm || off.getItem() instanceof ItemFiskTagWeapon;
+    }
+
+    private static boolean isHoldingRangedGun(Player player) {
+        return isRangedGunStack(player.getMainHandItem()) || isRangedGunStack(player.getOffhandItem());
+    }
+
+    private static boolean isRangedGunStack(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        if (stack.getItem() instanceof ItemFirearm) return true;
+        if (stack.getItem() instanceof ItemFiskTagWeapon) {
+            FiskTagWeaponRegistry.WeaponDef def = ItemFiskTagWeapon.getWeaponDef(stack);
+            return def != null && (def.hasProjectiles()
+                    || "DOUBLE".equalsIgnoreCase(def.holdingPose())
+                    || "DUAL".equalsIgnoreCase(def.holdingPose()));
+        }
+        return false;
+    }
+
+    private static boolean hasActiveHeroAbilityOnKey(Hero hero, int glfwKey) {
+        if (hero == null) return false;
+        for (int i = 0; i < 5; i++) {
+            var mapped = SHKeyBinds.ABILITIES[i].getKey();
+            if (mapped.getType() == InputConstants.Type.KEYSYM
+                    && mapped.getValue() == glfwKey
+                    && !hero.getKeyBindsMatching(i + 1).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isKeyForIdHeld(Hero hero, String keyId) {

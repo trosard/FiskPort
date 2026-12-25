@@ -68,7 +68,6 @@ public class HeroFirstPersonHandRenderer {
         int partIdx = isRight ? HeroRendererSpec.PART_RIGHT_ARM : HeroRendererSpec.PART_LEFT_ARM;
 
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
-        float naniteTimer = data.getFloat("fiskheroes:dyn/nanite_timer");
 
         List<ArmEntry> entries = new ArrayList<>(4);
         boolean anyHeroArmor = false;
@@ -86,16 +85,14 @@ public class HeroFirstPersonHandRenderer {
             boolean[] vis = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
             boolean covers = vis[partIdx];
 
-            // Nanite Iron Man suits reveal bare skin while retracted (reactor-only mode)
-            String heroId = iter.hero != null ? iter.hero.getName() : "";
-            boolean isRetractedNanite = (heroId.contains("iron_man_mk85") || heroId.contains("iron_man_mk50"))
-                    && naniteTimer <= 0.05F;
+            boolean isRetracted = spec != null
+                    && (spec.resolveBaseTexture(player, slotIdx) == null || spec.resolveOpacity(player, 1.0F) < 0.05F);
 
-            if (covers && !isRetractedNanite) {
+            if (covers && !isRetracted) {
                 anyCoversArm = true;
                 renderDefaultSkin = false;
             }
-            entries.add(new ArmEntry(iter, spec, stack, slotIdx, covers && !isRetractedNanite));
+            entries.add(new ArmEntry(iter, spec, stack, slotIdx, covers && !isRetracted));
         }
 
         if (!anyHeroArmor) return;
@@ -143,14 +140,19 @@ public class HeroFirstPersonHandRenderer {
 
         float intangTimer = data.getInterpolatedFloat("fiskheroes:intangibility_timer", partialTick);
         float baseAlpha = 1.0F - 0.55F * intangTimer;
-        int baseColor = (Math.round(baseAlpha * 255.0F) << 24) | 0xFFFFFF;
+        float ageInTicks = player.tickCount + partialTick;
 
         for (ArmEntry e : entries) {
             HeroSuitModel armModel = (e.slotIdx == 2) ? innerArmModel : outerArmModel;
             armModel.copyArmFrom(srcArm, isRight);
 
+            float specOpacity = e.spec != null ? e.spec.resolveOpacity(player, 1.0F) : 1.0F;
+            float entryAlpha = Mth.clamp(baseAlpha * specOpacity, 0.0F, 1.0F);
+            int entryColor = (Math.round(entryAlpha * 255.0F) << 24) | 0xFFFFFF;
+            ResourceLocation baseTex = null;
+
             if (e.coversArm) {
-                ResourceLocation baseTex = e.spec != null
+                baseTex = e.spec != null
                         ? e.spec.resolveBaseTexture(player, e.slotIdx)
                         : HeroTextureResolver.resolveArmorTexture(e.iter, EQUIP_SLOTS[e.slotIdx]);
                 if (baseTex == null) {
@@ -161,28 +163,29 @@ public class HeroFirstPersonHandRenderer {
                         : HeroTextureResolver.resolveEmissiveArmorTexture(e.iter, EQUIP_SLOTS[e.slotIdx]);
 
                 // Pass 0: Base 64x64 suit arm + sleeve
-                if (baseTex != null) {
+                if (baseTex != null && entryAlpha > 0.01F) {
                     armModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.entityTranslucent(baseTex)),
-                            packedLight, OverlayTexture.NO_OVERLAY, baseColor);
+                            packedLight, OverlayTexture.NO_OVERLAY, entryColor);
                 }
 
                 // Pass 1: Emissive lights layer (e.g. repulsor palm, glowing trim)
-                if (lightsTex != null) {
+                if (lightsTex != null && entryAlpha > 0.01F) {
                     armModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
-                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, entryColor);
                 }
 
                 // Pass 2: Enchantment glint
-                if (e.stack.isEnchanted()) {
+                if (e.stack.isEnchanted() && entryAlpha > 0.01F) {
                     armModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.armorEntityGlint()),
-                            packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                            packedLight, OverlayTexture.NO_OVERLAY, entryColor);
                 }
             }
 
             // Dynamic per-hero JS effects evaluated with isFirstPersonArm = true
             if (e.spec != null && e.spec.hasRenderFunc()) {
                 e.spec.invokeRender(player, HeroRendererSpec.SLOT_NAMES[e.slotIdx], true);
-                renderArmEffects(poseStack, buffer, packedLight, player, e.spec, srcArm, isRight, e.coversArm, baseAlpha);
+                renderArmEffects(poseStack, buffer, packedLight, player, data, e.spec, baseTex,
+                        srcArm, isRight, e.coversArm, entryAlpha, partialTick, ageInTicks);
             }
         }
 
@@ -190,9 +193,12 @@ public class HeroFirstPersonHandRenderer {
     }
 
     private void renderArmEffects(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
-                                  LivingEntity entity, HeroRendererSpec spec, ModelPart srcArm,
-                                  boolean isRight, boolean coversArm, float baseAlpha) {
+                                  LivingEntity entity, HeroEntityData data, HeroRendererSpec spec,
+                                  ResourceLocation suitBaseTex, ModelPart srcArm,
+                                  boolean isRight, boolean coversArm, float baseAlpha,
+                                  float partialTick, float ageInTicks) {
         String targetPart = isRight ? "rightArm" : "leftArm";
+        String oppositePart = isRight ? "leftArm" : "rightArm";
         for (JSRendererProxies.JSEffect eff : spec.effects) {
             if (!eff.rendered || eff.opacity <= 0.01) continue;
             float alpha = (float) Math.max(0.0, Math.min(1.0, eff.opacity * baseAlpha));
@@ -226,7 +232,7 @@ public class HeroFirstPersonHandRenderer {
                 case "fiskheroes:model" -> {
                     if (eff.modelKey == null) continue;
                     boolean matchesAnchor = targetPart.equals(eff.anchor.part)
-                            || (eff.mirror && (isRight ? "leftArm" : "rightArm").equals(eff.anchor.part));
+                            || (eff.mirror && oppositePart.equals(eff.anchor.part));
                     if (!matchesAnchor) continue;
                     TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(eff.modelKey);
                     if (tbl == null) continue;
@@ -235,10 +241,38 @@ public class HeroFirstPersonHandRenderer {
                 }
                 case "fiskheroes:shield" -> {
                     boolean matchesAnchor = targetPart.equals(eff.anchor.part)
-                            || (eff.mirror && (isRight ? "leftArm" : "rightArm").equals(eff.anchor.part));
+                            || (eff.mirror && oppositePart.equals(eff.anchor.part));
                     if (!matchesAnchor) continue;
                     boolean mirrored = !targetPart.equals(eff.anchor.part);
                     renderShieldEffect(poseStack, buffer, packedLight, entity, spec, eff, srcArm, mirrored, argb);
+                }
+                case "fiskheroes:booster" -> {
+                    boolean matchesAnchor = targetPart.equals(eff.anchor.part)
+                            || (eff.mirror && oppositePart.equals(eff.anchor.part));
+                    if (!matchesAnchor) continue;
+                    boolean mirrored = !targetPart.equals(eff.anchor.part);
+                    HeroSuitLayer.renderBoosterEffect(poseStack, buffer, eff, srcArm, mirrored, alpha, ageInTicks);
+                }
+                case "fiskheroes:metal_heat" -> {
+                    if (!coversArm) continue;
+                    float heat = data.getInterpolatedFloat("fiskheroes:metal_heat", partialTick);
+                    float heatAlpha = Mth.clamp((heat > 0.01F ? heat : (float) eff.opacity) * baseAlpha, 0.0F, 1.0F);
+                    if (heatAlpha > 0.01F) {
+                        ResourceLocation heatTex = spec.resolveTextureKey(eff.texture.baseKey, entity);
+                        if (heatTex == null) heatTex = suitBaseTex;
+                        if (heatTex != null) {
+                            overlayArmModel.copyArmFrom(srcArm, isRight);
+                            int heatArgb = (Math.round(heatAlpha * 215.0F) << 24) | 0xFF5A14;
+                            overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(heatTex)),
+                                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, heatArgb);
+                        }
+                    }
+                }
+                case "fiskheroes:lines" -> {
+                    boolean matchesAnchor = targetPart.equals(eff.anchor.part)
+                            || (eff.mirror && oppositePart.equals(eff.anchor.part));
+                    if (!matchesAnchor) continue;
+                    HeroSuitLayer.renderLinesEffect(poseStack, buffer, eff, srcArm, alpha, ageInTicks);
                 }
                 default -> {}
             }
