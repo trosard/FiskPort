@@ -116,13 +116,22 @@ public class HeroPackResources implements PackResources {
     public void listResources(PackType packType, String namespace, String path, ResourceOutput resourceOutput) {
         if (packType != PackType.CLIENT_RESOURCES) return;
         String ns = namespace.toLowerCase(Locale.ROOT);
-        String prefix = ns + ":" + path.toLowerCase(Locale.ROOT);
+        String normPath = path.toLowerCase(Locale.ROOT);
+        String prefix = ns + ":" + normPath;
         if (!prefix.endsWith("/")) prefix += "/";
+        boolean isVanillaModelsScan = normPath.equals("models") || normPath.startsWith("models/");
 
         Set<String> keys = source.isZip() ? zipEntriesLower.keySet() : dirFilesLower.keySet();
         for (String key : keys) {
             if (!key.startsWith(prefix)) continue;
             String rel = key.substring(ns.length() + 1);
+            if (isVanillaModelsScan && (rel.startsWith("models/animations/")
+                    || rel.startsWith("models/trails/")
+                    || rel.startsWith("models/beams/")
+                    || rel.startsWith("models/shapes/")
+                    || rel.startsWith("models/tabula/"))) {
+                continue;
+            }
             ResourceLocation loc = ResourceLocation.tryBuild(ns, rel);
             if (loc == null) continue;
             IoSupplier<InputStream> sup = getResource(packType, loc);

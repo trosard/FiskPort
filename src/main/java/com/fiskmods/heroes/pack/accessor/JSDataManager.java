@@ -17,6 +17,7 @@ import net.minecraft.nbt.TagParser;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.Unbreakable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -72,6 +73,9 @@ public enum JSDataManager {
             if (storedHero != null && !storedHero.isEmpty() && !copy.contains("Suit")) {
                 copy.putString("Suit", storedHero);
             }
+            if (stack.has(DataComponents.UNBREAKABLE) && !copy.contains("Unbreakable")) {
+                copy.putByte("Unbreakable", (byte) 1);
+            }
             return new JSCompoundTag(copy, stack, null);
         }
 
@@ -80,6 +84,15 @@ public enum JSDataManager {
                 parentRoot.flush();
             } else if (backingStack != null && !backingStack.isEmpty() && backingTag != null) {
                 backingStack.set(DataComponents.CUSTOM_DATA, CustomData.of(backingTag.copy()));
+                if (backingTag.contains("Unbreakable", Tag.TAG_ANY_NUMERIC)) {
+                    if (backingTag.getBoolean("Unbreakable")) {
+                        if (!backingStack.has(DataComponents.UNBREAKABLE)) {
+                            backingStack.set(DataComponents.UNBREAKABLE, new Unbreakable(true));
+                        }
+                    } else {
+                        backingStack.remove(DataComponents.UNBREAKABLE);
+                    }
+                }
                 if (backingStack.getItem() instanceof ItemHeroArmor && backingTag.contains("HeroType", Tag.TAG_STRING)) {
                     String newHeroType = backingTag.getString("HeroType");
                     ModDataComponents.HeroSuitComponent cur = backingStack.get(ModDataComponents.HERO_SUIT.get());

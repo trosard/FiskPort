@@ -59,7 +59,14 @@ public class ModifierEntry {
 
     public int getInt(String key, int def) {
         JsonElement el = properties.get(key);
-        return el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber() ? el.getAsInt() : def;
+        if (el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+            double d = el.getAsDouble();
+            if (Double.isNaN(d)) return def;
+            if (d >= Integer.MAX_VALUE) return Integer.MAX_VALUE;
+            if (d <= Integer.MIN_VALUE) return Integer.MIN_VALUE;
+            return (int) d;
+        }
+        return def;
     }
 
     public boolean getBoolean(String key, boolean def) {

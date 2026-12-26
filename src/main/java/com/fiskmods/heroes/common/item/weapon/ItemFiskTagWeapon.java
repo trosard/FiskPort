@@ -212,6 +212,12 @@ public class ItemFiskTagWeapon extends Item {
                 }
                 SoundEvent shootSnd = isEnergy ? ModSounds.ITEM_CHRONOSRIFLE_SHOOT.get() : ModSounds.ITEM_GUN_DEAGLE_SHOOT.get();
                 level.playSound(null, player.blockPosition(), shootSnd, SoundSource.PLAYERS, 0.75F, 1.0F);
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                data.set("fiskheroes:ticks_since_gunshot", (short) 0);
+                data.setInterpolated("fiskheroes:gun_shooting_timer", 1.0F);
+                data.setInterpolated("fiskheroes:recoil", 1.0F);
+                data.markDirty();
+                ModNetworking.syncToTracking(player);
             }
             player.getCooldowns().addCooldown(this, Math.max(3, def.cooldown()));
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);

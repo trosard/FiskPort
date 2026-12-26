@@ -1,7 +1,9 @@
 package com.fiskmods.heroes.client.render.tile;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.client.render.HeroSuitLayer;
 import com.fiskmods.heroes.client.render.HeroSuitModel;
+import com.fiskmods.heroes.client.render.SuitPreviewRenderer;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.common.block.BlockDisplayStand;
@@ -48,8 +50,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.phys.AABB;
 
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -265,6 +269,8 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
         mannequinModel.render(poseStack, mvc, mannequinLight, OverlayTexture.NO_OVERLAY, mannequinColor);
 
         // 2. Render armor in slots 0..3 (HeroSuitModel for ItemHeroArmor, vanilla HumanoidModel for ArmorItem)
+        LivingEntity previewEntity = SuitPreviewRenderer.getNeutralPreviewEntity();
+        Set<String> renderedFrameEffects = new HashSet<>();
         JSEntity.setDisplayType("DISPLAY_STAND");
         try {
             for (int slotIdx : RENDER_SLOT_ORDER) {
@@ -280,18 +286,19 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
                     ResourceLocation lightsTex = null;
                     if (spec != null) {
                         try {
-                            baseTex = spec.resolveBaseTexture(null, slotIdx);
+                            baseTex = spec.resolveBaseTexture(previewEntity, slotIdx);
                         } catch (Throwable ignored) {}
-                        if (baseTex == null) {
+                        if (baseTex == null && !spec.hasTextureFunc()) {
                             try {
-                                baseTex = spec.resolveTextureKey(slotIdx == 2 ? "layer2" : "layer1", null);
+                                baseTex = spec.resolveTextureKey(slotIdx == 2 ? "layer2" : "layer1", previewEntity);
                             } catch (Throwable ignored) {}
                         }
                         try {
-                            lightsTex = spec.resolveLightsTexture(null, slotIdx);
+                            lightsTex = spec.resolveLightsTexture(previewEntity, slotIdx);
                         } catch (Throwable ignored) {}
                     }
-                    if (baseTex == null) {
+                    // Honor explicit null returned by JS setTexture (do NOT fall back to the_flash_layer1.png!)
+                    if (baseTex == null && (spec == null || !spec.hasTextureFunc())) {
                         baseTex = HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
                     }
                     if (lightsTex == null && spec == null) {
@@ -303,6 +310,7 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
                     resetStandingPose(model);
                     model.applyVisibility(visibility);
 
+                    float effectiveAlpha = isHolographic ? 0.80F : 1.0F;
                     if (baseTex != null) {
                         int armorColor = isHolographic ? 0xCCFFFFFF : 0xFFFFFFFF;
                         VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
@@ -311,6 +319,11 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
                     if (lightsTex != null) {
                         VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
                         model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                    }
+                    if (spec != null && spec.hasRenderFunc() && previewEntity != null) {
+                        spec.invokeRender(previewEntity, HeroRendererSpec.SLOT_NAMES[slotIdx], false);
+                        HeroSuitLayer.renderPreviewDynamicEffects(poseStack, buffer, packedLight, previewEntity, spec,
+                                model, baseTex, lightsTex, visibility, effectiveAlpha, 0.0F, renderedFrameEffects);
                     }
                 } else if (stack.getItem() instanceof ArmorItem armorItem) {
                     boolean isLeggings = slotIdx == 2;

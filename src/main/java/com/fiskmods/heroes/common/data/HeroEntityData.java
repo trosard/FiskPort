@@ -139,15 +139,23 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
         float cur = getFloat(k);
         prevValues.put(k, cur);
         float next = cur;
-        if (incr && ticksIncr > 0) {
-            next = Math.min(1.0F, cur + 1.0F / ticksIncr);
-            if (next >= 1.0F - 1e-4F) {
+        if (incr) {
+            if (ticksIncr <= 0.0F) {
                 next = 1.0F;
+            } else {
+                next = Math.min(1.0F, cur + 1.0F / ticksIncr);
+                if (next >= 1.0F - 1e-4F) {
+                    next = 1.0F;
+                }
             }
-        } else if (decr && ticksDecr > 0) {
-            next = Math.max(0.0F, cur - 1.0F / ticksDecr);
-            if (next <= 1e-4F) {
+        } else if (decr) {
+            if (ticksDecr <= 0.0F) {
                 next = 0.0F;
+            } else {
+                next = Math.max(0.0F, cur - 1.0F / ticksDecr);
+                if (next <= 1e-4F) {
+                    next = 0.0F;
+                }
             }
         }
         if (next != cur) {

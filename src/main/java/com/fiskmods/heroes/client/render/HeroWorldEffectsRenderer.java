@@ -4,6 +4,8 @@ import com.fiskmods.heroes.client.animation.FskModelRunner;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
+import com.fiskmods.heroes.client.render.model.TabulaModel;
+import com.fiskmods.heroes.client.render.model.TabulaModelRegistry;
 import com.fiskmods.heroes.client.render.trail.SpeedsterTrailRenderer;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
@@ -14,19 +16,31 @@ import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.IntangibilityHelper;
 import com.fiskmods.heroes.common.hero.Modifier;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
+import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
+import com.fiskmods.heroes.pack.HeroPackResourceIndex;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -38,15 +52,27 @@ import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Renders glowing world-space 3D superpower beams (1st & 3rd person), geodesic forcefields,
- * articulated tentacles, Spider-Man web ropes, camera shake, scope zoom, and client-side
- * ambient particles / night vision during world & viewport events.
+ * Renders glowing world-space 3D superpower beams (1st & 3rd person), jagged lightning arcs,
+ * energy manipulation discharges, cold gun cryo beams, geodesic forcefields, articulated
+ * tentacles (Tabula models when present), Spider-Man web ropes, camera shake, scope zoom,
+ * and client-side ambient particles / night vision during world & viewport events.
  */
 public class HeroWorldEffectsRenderer {
+    public enum BeamAspect {
+        LASER, LINE, LIGHTNING, RING
+    }
+
+    private static final Map<String, BeamAspect> BEAM_ASPECT_CACHE = new ConcurrentHashMap<>();
+
     // Fallback 6 shoulder-pod offsets from iron_man_mk85.js converted to blocks (1px = 1/16 block)
     private static final float[][] MK85_POD_OFFSETS = {
             { 6.75F / 16.0F, 10.0F / 16.0F, 3.0F / 16.0F},
@@ -65,6 +91,10 @@ public class HeroWorldEffectsRenderer {
     };
 
     private boolean appliedNightVision = false;
+
+    public static void clearBeamAspectCache() {
+        BEAM_ASPECT_CACHE.clear();
+    }
 
     @SubscribeEvent
     public void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
@@ -89,7 +119,6 @@ public class HeroWorldEffectsRenderer {
             event.setRoll(event.getRoll() + Mth.sin(t * 2.2F) * clamped * 0.8F);
         }
 
-        // Smooth 360-degree controlled flight barrel roll camera tilt
         float rollTimer = data.getInterpolatedFloat("fiskheroes:flight_roll_timer", pt);
         int rollDir = data.getByte("fiskheroes:flight_roll_dir");
         if (rollTimer > 0.001F) {
@@ -126,11 +155,9 @@ public class HeroWorldEffectsRenderer {
         HeroIteration iter = HeroTracker.iter(mc.player);
         HeroRendererSpec spec = iter != null ? HeroRendererRegistry.INSTANCE.get(iter) : null;
 
-        // Client-side night vision handling with clean cleanup
         boolean wantNightVision = spec != null && spec.hasNightVision(mc.player);
         if (wantNightVision) {
             MobEffectInstance current = mc.player.getEffect(MobEffects.NIGHT_VISION);
-            // Keep duration >= 240 ticks (above vanilla's 200-tick flicker threshold)
             if (current == null || (appliedNightVision && current.getDuration() < 240)) {
                 mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false, false));
                 appliedNightVision = true;
@@ -143,7 +170,6 @@ public class HeroWorldEffectsRenderer {
         if (mc.isPaused() || spec == null) return;
         HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
 
-        // Ambient particles for heroes with PARTICLE_EMITTER / fiskheroes:particles / particle_cloud
         List<JSRendererProxies.JSProperty> particleProps = spec.getPropertiesByType("fiskheroes:particles");
         for (JSRendererProxies.JSProperty prop : particleProps) {
             if (prop.particlesKey == null) continue;
@@ -188,10 +214,10 @@ public class HeroWorldEffectsRenderer {
     @SubscribeEvent
     public void onRenderHand(RenderHandEvent event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return;
+        if (mc.player == null) return;
         if (HeroTracker.get(mc.player) == null) return;
-        // Only apply FSK first-person arm poses when holding an empty hand (never bend held blocks/items/weapons)
-        if (!mc.player.getMainHandItem().isEmpty()) return;
+        // Support both MAIN_HAND and OFF_HAND FSK transforms (fixes left-hand infinity_gauntlet!)
+        if (!mc.player.getItemInHand(event.getHand()).isEmpty()) return;
         FskModelRunner.applyFirstPersonTransforms(mc.player, event.getPoseStack(), event.getPartialTick());
     }
 
@@ -209,7 +235,7 @@ public class HeroWorldEffectsRenderer {
         poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
         Matrix4f mat = poseStack.last().pose();
 
-        // --- Pass 1: Additive glowing beams, cones, and sonic rings ---
+        // --- Pass 1: Additive glowing beams, lightning arcs, cones, and sonic rings ---
         RenderSystem.enableBlend();
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
         RenderSystem.disableCull();
@@ -223,12 +249,7 @@ public class HeroWorldEffectsRenderer {
 
         for (Player player : mc.level.players()) {
             if (!player.isAlive()) continue;
-            HeroIteration iter = HeroTracker.iter(player);
-            if (iter == null) continue;
-            Hero hero = iter.hero;
             HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
-            HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-
             boolean isFirstPerson = player == mc.player && mc.options.getCameraType().isFirstPerson();
             float ageInTicks = player.tickCount + partialTick;
             Vec3 eyePos = player.getEyePosition(partialTick);
@@ -237,6 +258,39 @@ public class HeroWorldEffectsRenderer {
             if (right.lengthSqr() < 1e-4) right = new Vec3(1, 0, 0);
             else right = right.normalize();
             Vec3 up = right.cross(look).normalize();
+
+            HeroIteration iter = HeroTracker.iter(player);
+            HeroRendererSpec spec = iter != null ? HeroRendererRegistry.INSTANCE.get(iter) : null;
+
+            // 0. Cold Gun Cryo Beam (works with or without a hero suit!)
+            ItemStack mainHand = player.getMainHandItem();
+            ItemStack offHand = player.getOffhandItem();
+            boolean holdingMainColdGun = mainHand.is(ModItems.COLD_GUN.get());
+            boolean holdingOffColdGun = offHand.is(ModItems.COLD_GUN.get());
+            if (holdingMainColdGun || holdingOffColdGun) {
+                ItemStack cgStack = holdingMainColdGun ? mainHand : offHand;
+                boolean cryoMode = ItemColdGun.getFireMode(cgStack) == ItemColdGun.MODE_CRYO_BEAM;
+                boolean firingColdGun = cryoMode && (player.getCooldowns().isOnCooldown(ModItems.COLD_GUN.get())
+                        || player.isUsingItem()
+                        || data.getBool("fiskheroes:aiming"));
+                if (firingColdGun) {
+                    double range = 20.0;
+                    Vec3 target = raycastEnd(mc, player, eyePos, look, range);
+                    int rgb = spec != null ? spec.getBeamColor("fiskheroes:cold_gun", 0x66EEFF) : 0x66EEFF;
+                    float sideSign = holdingMainColdGun ? 1.0F : -1.0F;
+                    Vec3 origin = isFirstPerson
+                            ? eyePos.add(right.scale(sideSign * 0.26)).add(up.scale(-0.18)).add(look.scale(0.55))
+                            : eyePos.add(right.scale(sideSign * 0.34)).add(up.scale(-0.28)).add(look.scale(0.50));
+                    BeamAspect aspect = resolveBeamAspect(spec, "fiskheroes:cold_gun", BeamAspect.LASER);
+                    float pulse = 1.0F + 0.14F * Mth.sin(ageInTicks * 1.4F);
+                    drawBeamByAspect(beamBuf, mat, camPos, origin, target, 0.065F * pulse, rgb, 195, aspect, ageInTicks, player.getId() * 17);
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.24F * pulse, rgb, 210);
+                    hasBeamVerts = true;
+                }
+            }
+
+            if (iter == null) continue;
+            Hero hero = iter.hero;
 
             // 1. Charged Beam (with 6 converging golden shoulder-pod beams for MK85!)
             float chargedTimer = data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", partialTick);
@@ -247,6 +301,7 @@ public class HeroWorldEffectsRenderer {
                 double range = cb != null ? cb.getFloat("range", 28.0F) : 28.0F;
                 Vec3 target = raycastEnd(mc, player, eyePos, look, range);
                 int rgb = spec != null ? spec.getBeamColor("fiskheroes:charged_beam", 0xFFC462) : 0xFFC462;
+                BeamAspect cbAspect = resolveBeamAspect(spec, "fiskheroes:charged_beam", BeamAspect.LASER);
                 float pulse = 1.0F + 0.16F * Mth.sin(ageInTicks * 0.95F);
 
                 String heroName = hero.getName();
@@ -272,7 +327,6 @@ public class HeroWorldEffectsRenderer {
                 );
 
                 if (useMk85Fallback || (isBodyAnchor && constellationEx.size() > 1)) {
-                    // Data-driven converging body beam constellation -> central focus -> main beam (e.g. MK85 back pods)
                     Vec3 focus = eyePos.add(look.scale(isFirstPerson ? 0.95 : 1.05)).add(up.scale(isFirstPerson ? -0.14 : -0.22));
                     if (!constellationEx.isEmpty()) {
                         for (HeroRendererSpec.BeamOriginSpecEx pod : constellationEx) {
@@ -283,11 +337,9 @@ public class HeroWorldEffectsRenderer {
                                 double fz = pod.hasFirstPerson() ? -pod.fpZ() : 0.05;
                                 podPos = eyePos.add(right.scale(fx)).add(up.scale(fy)).add(look.scale(fz));
                             } else {
-                                // Model-space +Y is down, so negate Y for world-space up
                                 podPos = bodyBaseCb.add(bodyRightCb.scale(pod.x())).add(0, -pod.y() * 0.65, 0).add(bodyBackCb.scale(pod.z()));
                             }
-                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * pulse * strength, pod.color(), 190);
-                            drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * 0.4F * strength, 0xFFFFFF, 255);
+                            drawBeamByAspect(beamBuf, mat, camPos, podPos, focus, pod.radius() * pulse * strength, pod.color(), 190, cbAspect, ageInTicks, player.getId());
                         }
                     } else {
                         for (float[] off : MK85_POD_OFFSETS) {
@@ -300,29 +352,24 @@ public class HeroWorldEffectsRenderer {
                     }
                     origin = focus;
                 } else if (!constellationEx.isEmpty()) {
-                    // Head-anchored (e.g. Black Manta eye beams) or single/multi non-converging beams
                     for (HeroRendererSpec.BeamOriginSpecEx b : constellationEx) {
                         String anc = b.anchor() != null ? b.anchor() : cbAnchor;
                         Vec3 bOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bodyBaseCb, bodyRightCb, bodyBackCb);
-                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.06F, b.radius() * 1.4F) * pulse * strength, b.color(), 175);
-                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.025F, b.radius() * 0.6F) * pulse * strength, 0xFFF7E0, 255);
+                        drawBeamByAspect(beamBuf, mat, camPos, bOrigin, target, Math.max(0.06F, b.radius() * 1.4F) * pulse * strength, b.color(), 175, cbAspect, ageInTicks, player.getId());
                     }
                     drawImpactFlare(beamBuf, mat, target, camPos, 0.42F * pulse * strength, rgb, 210);
                     hasBeamVerts = true;
-                    // Skip duplicate single center beam below
                     origin = null;
                 }
 
                 if (origin != null) {
-                    // Main outer glow + inner bright core + impact flare
-                    drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.18F * pulse * strength, rgb, 165);
-                    drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.075F * pulse * strength, 0xFFF7E0, 255);
+                    drawBeamByAspect(beamBuf, mat, camPos, origin, target, 0.18F * pulse * strength, rgb, 165, cbAspect, ageInTicks, player.getId());
                     drawImpactFlare(beamBuf, mat, target, camPos, 0.42F * pulse * strength, rgb, 210);
                     hasBeamVerts = true;
                 }
             }
 
-            // 2. Heat Vision (data-driven constellation or dual eye lasers converging on target)
+            // 2. Heat Vision
             float hv = data.getBool("fiskheroes:heat_vision")
                     ? Math.max(0.25F, data.getInterpolatedFloat("fiskheroes:heat_vision_timer", partialTick))
                     : data.getInterpolatedFloat("fiskheroes:heat_vision_timer", partialTick);
@@ -331,6 +378,7 @@ public class HeroWorldEffectsRenderer {
                 double range = hvMod != null ? hvMod.getFloat("range", 28.0F) : 28.0F;
                 Vec3 target = raycastEnd(mc, player, eyePos, look, range);
                 int rgb = spec != null ? spec.getBeamColor("fiskheroes:heat_vision", 0xFF3311) : 0xFF3311;
+                BeamAspect hvAspect = resolveBeamAspect(spec, "fiskheroes:heat_vision", BeamAspect.LASER);
                 float pulse = 1.0F + 0.12F * Mth.sin(ageInTicks * 1.4F);
                 List<HeroRendererSpec.BeamOriginSpecEx> hvConst = spec != null
                         ? spec.getBeamConstellationEx("fiskheroes:heat_vision")
@@ -348,22 +396,20 @@ public class HeroWorldEffectsRenderer {
                     for (HeroRendererSpec.BeamOriginSpecEx b : hvConst) {
                         String anc = b.anchor() != null ? b.anchor() : hvAnchor;
                         Vec3 eyeOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bBase, bRight, bBack);
-                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, Math.max(0.032F, b.radius() * 0.9F) * pulse * hv, b.color(), 210);
-                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, Math.max(0.015F, b.radius() * 0.4F) * hv, 0xFFF0DD, 255);
+                        drawBeamByAspect(beamBuf, mat, camPos, eyeOrigin, target, Math.max(0.032F, b.radius() * 0.9F) * pulse * hv, b.color(), 210, hvAspect, ageInTicks, player.getId());
                     }
                 } else {
                     float eyeYOff = isFirstPerson ? -0.08F : -0.02F;
                     for (float side : new float[]{-0.11F, 0.11F}) {
                         Vec3 eyeOrigin = eyePos.add(right.scale(side)).add(up.scale(eyeYOff)).add(look.scale(0.18));
-                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.042F * pulse * hv, rgb, 210);
-                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.018F * hv, 0xFFF0DD, 255);
+                        drawBeamByAspect(beamBuf, mat, camPos, eyeOrigin, target, 0.042F * pulse * hv, rgb, 210, hvAspect, ageInTicks, player.getId() + (side > 0 ? 1 : 0));
                     }
                 }
                 drawImpactFlare(beamBuf, mat, target, camPos, 0.25F * hv, rgb, 220);
                 hasBeamVerts = true;
             }
 
-            // 3. Energy Projection (data-driven constellation: e.g. Anti-Monitor chest beam, Mysterio per-beam left/right arm)
+            // 3. Energy Projection
             float ep = data.getBool("fiskheroes:energy_projection")
                     ? Math.max(0.25F, data.getInterpolatedFloat("fiskheroes:energy_projection_timer", partialTick))
                     : data.getInterpolatedFloat("fiskheroes:energy_projection_timer", partialTick);
@@ -372,6 +418,7 @@ public class HeroWorldEffectsRenderer {
                 double range = epMod != null ? epMod.getFloat("range", 24.0F) : 24.0F;
                 Vec3 target = raycastEnd(mc, player, eyePos, look, range);
                 int rgb = spec != null ? spec.getBeamColor("fiskheroes:energy_projection", 0x33D2FF) : 0x33D2FF;
+                BeamAspect epAspect = resolveBeamAspect(spec, "fiskheroes:energy_projection", BeamAspect.LASER);
                 float pulse = 1.0F + 0.15F * Mth.sin(ageInTicks * 1.2F);
                 List<HeroRendererSpec.BeamOriginSpecEx> epConst = spec != null
                         ? spec.getBeamConstellationEx("fiskheroes:energy_projection")
@@ -389,18 +436,96 @@ public class HeroWorldEffectsRenderer {
                     for (HeroRendererSpec.BeamOriginSpecEx b : epConst) {
                         String anc = b.anchor() != null ? b.anchor() : epAnchor;
                         Vec3 bOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bBase, bRight, bBack);
-                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.065F, b.radius() * 1.5F) * pulse * ep, b.color(), 185);
-                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.028F, b.radius() * 0.65F) * ep, 0xFFFFFF, 255);
+                        drawBeamByAspect(beamBuf, mat, camPos, bOrigin, target, Math.max(0.065F, b.radius() * 1.5F) * pulse * ep, b.color(), 185, epAspect, ageInTicks, player.getId());
                     }
                 } else {
                     for (float side : new float[]{-0.32F, 0.32F}) {
                         Vec3 hand = eyePos.add(right.scale(side)).add(up.scale(isFirstPerson ? -0.22 : -0.32)).add(look.scale(0.45));
-                        drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.085F * pulse * ep, rgb, 185);
-                        drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.036F * ep, 0xFFFFFF, 255);
+                        drawBeamByAspect(beamBuf, mat, camPos, hand, target, 0.085F * pulse * ep, rgb, 185, epAspect, ageInTicks, player.getId() + (side > 0 ? 3 : 7));
                     }
                 }
                 drawImpactFlare(beamBuf, mat, target, camPos, 0.30F * ep, rgb, 210);
                 hasBeamVerts = true;
+            }
+
+            // 3b. Lightning Cast (jagged lightning arc!)
+            ModifierEntry lcMod = hero.getEnabledModifier(player, Modifier.LIGHTNING_CAST);
+            if (lcMod != null) {
+                int maxCd = Math.max(10, lcMod.getInt("cooldownTime", 20));
+                int lcCd = data.getCooldown("lightning_cast");
+                boolean castActive = lcCd > Math.max(0, maxCd - 8)
+                        || data.getBool("fiskheroes:aiming")
+                        || data.getBool("fiskheroes:beam_charging");
+                if (castActive) {
+                    double range = lcMod.getFloat("range", 48.0F);
+                    Vec3 target = raycastEnd(mc, player, eyePos, look, range);
+                    int rgb = spec != null ? spec.getBeamColor("fiskheroes:lightning_cast", 0x66CCFF) : 0x66CCFF;
+                    float arcStrength = lcCd > Math.max(0, maxCd - 8) ? 1.0F : 0.65F;
+                    Vec3 origin = eyePos.add(right.scale(isFirstPerson ? 0.25 : 0.32))
+                            .add(up.scale(isFirstPerson ? -0.20 : -0.28))
+                            .add(look.scale(0.42));
+                    drawJaggedLightningBeam(beamBuf, mat, camPos, origin, target, 0.085F * arcStrength, rgb, Math.round(220 * arcStrength), ageInTicks, player.getId() * 31);
+                    drawJaggedLightningBeam(beamBuf, mat, camPos, origin, target, 0.045F * arcStrength, rgb, Math.round(140 * arcStrength), ageInTicks, player.getId() * 31 + 13);
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.38F * arcStrength, rgb, Math.round(220 * arcStrength));
+                    hasBeamVerts = true;
+                }
+            }
+
+            // 3c. Energy Manipulation (charging arcs + discharge beam!)
+            ModifierEntry emMod = hero.getEnabledModifier(player, Modifier.ENERGY_MANIPULATION);
+            if (emMod != null) {
+                float eCharge = data.getInterpolatedFloat("fiskheroes:energy_charge", partialTick);
+                boolean charging = data.getBool("fiskheroes:energy_charging");
+                int rgb = spec != null ? spec.getBeamColor("fiskheroes:energy_manipulation", 0x55DDFF) : 0x55DDFF;
+                BeamAspect emAspect = resolveBeamAspect(spec, "fiskheroes:energy_manipulation", BeamAspect.LIGHTNING);
+                if (charging || eCharge > 0.05F) {
+                    Vec3 leftHand = eyePos.add(right.scale(-0.32)).add(up.scale(isFirstPerson ? -0.22 : -0.32)).add(look.scale(0.45));
+                    Vec3 rightHand = eyePos.add(right.scale(0.32)).add(up.scale(isFirstPerson ? -0.22 : -0.32)).add(look.scale(0.45));
+                    float intensity = Mth.clamp(eCharge, 0.2F, 1.0F);
+                    drawImpactFlare(beamBuf, mat, leftHand, camPos, 0.14F * intensity, rgb, Math.round(190 * intensity));
+                    drawImpactFlare(beamBuf, mat, rightHand, camPos, 0.14F * intensity, rgb, Math.round(190 * intensity));
+                    if (eCharge > 0.25F) {
+                        drawJaggedLightningBeam(beamBuf, mat, camPos, leftHand, rightHand, 0.032F * intensity, rgb, Math.round(180 * intensity), ageInTicks, player.getId() * 7 + 5);
+                    }
+                    hasBeamVerts = true;
+                }
+                int rangedCd = data.getCooldown("ranged_attack");
+                boolean discharging = (eCharge >= 1.0F && data.getBool("fiskheroes:aiming"))
+                        || (rangedCd > 0 && eCharge > 0.1F)
+                        || data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", partialTick) > 0.02F;
+                if (discharging) {
+                    double range = emMod.getFloat("range", 24.0F);
+                    Vec3 target = raycastEnd(mc, player, eyePos, look, range);
+                    Vec3 origin = eyePos.add(look.scale(0.45)).add(up.scale(isFirstPerson ? -0.18 : -0.28));
+                    float pulse = 1.0F + 0.18F * Mth.sin(ageInTicks * 1.5F);
+                    drawBeamByAspect(beamBuf, mat, camPos, origin, target, 0.12F * pulse, rgb, 210, emAspect, ageInTicks, player.getId() * 19);
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.36F * pulse, rgb, 225);
+                    hasBeamVerts = true;
+                }
+            }
+
+            // 3d. Energy Blast beam
+            ModifierEntry ebMod = hero.getEnabledModifier(player, Modifier.ENERGY_BLAST);
+            if (ebMod != null) {
+                int ebMaxCd = Math.max(5, ebMod.getInt("cooldownTime", 18));
+                int rangedCd = data.getCooldown("ranged_attack");
+                boolean ebActive = data.getBool("fiskheroes:aiming")
+                        || data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", partialTick) > 0.02F
+                        || data.getInterpolatedFloat("fiskheroes:gun_shooting_timer", partialTick) > 0.02F
+                        || rangedCd > Math.max(0, ebMaxCd - 6);
+                if (ebActive) {
+                    double range = ebMod.getFloat("range", 26.0F);
+                    Vec3 target = raycastEnd(mc, player, eyePos, look, range);
+                    int rgb = spec != null ? spec.getBeamColor("fiskheroes:energy_blast", 0x55DDFF) : 0x55DDFF;
+                    BeamAspect ebAspect = resolveBeamAspect(spec, "fiskheroes:energy_blast", BeamAspect.LASER);
+                    float pulse = 1.0F + 0.15F * Mth.sin(ageInTicks * 1.3F);
+                    Vec3 origin = eyePos.add(right.scale(isFirstPerson ? 0.28 : 0.34))
+                            .add(up.scale(isFirstPerson ? -0.20 : -0.28))
+                            .add(look.scale(0.45));
+                    drawBeamByAspect(beamBuf, mat, camPos, origin, target, 0.095F * pulse, rgb, 200, ebAspect, ageInTicks, player.getId() * 23);
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.28F * pulse, rgb, 220);
+                    hasBeamVerts = true;
+                }
             }
 
             // 4. Flame Blast (tapered orange-gold cone)
@@ -428,7 +553,7 @@ public class HeroWorldEffectsRenderer {
                 hasBeamVerts = true;
             }
 
-            // 6. Geodesic additive forcefield sphere (smooth opacity fade + offset/scale/shape parity)
+            // 6. Geodesic additive forcefield sphere
             if (spec != null && spec.hasForcefield(player)) {
                 float ffOpRaw = spec.resolveForcefieldOpacity(player);
                 if (ffOpRaw > 0.004F) {
@@ -439,7 +564,7 @@ public class HeroWorldEffectsRenderer {
                     float offX = ffProp != null ? (float) (ffProp.offsetX / 16.0) : 0.0F;
                     float offY = ffProp != null ? (float) (ffProp.offsetY / 16.0) : 0.0F;
                     float offZ = ffProp != null ? (float) (ffProp.offsetZ / 16.0) : 0.0F;
-                    float ffScale = (ffProp != null && ffProp.scale > 0.01) ? (float) ffProp.scale : 1.0F;
+                    float ffScale = (ffProp != null && Math.abs(ffProp.scale) > 0.01) ? (float) Math.abs(ffProp.scale) : 1.0F;
                     int slices = 14;
                     int stacks = 8;
                     if (ffProp != null && ffProp.shapeKey != null && ffProp.shapeKey.startsWith("sphere:")) {
@@ -471,7 +596,6 @@ public class HeroWorldEffectsRenderer {
                 BufferUploader.drawWithShader(mesh);
             }
         } else {
-            // Discard empty buffer cleanly
             MeshData mesh = beamBuf.build();
             if (mesh != null) mesh.close();
         }
@@ -541,9 +665,12 @@ public class HeroWorldEffectsRenderer {
             }
         }
 
-        // Articulated 3D Tentacles for Doc Ock / TENTACLES heroes
+        // Articulated 3D Tentacles (uses Tabula headModel/segmentModel if available, ribbon fallback otherwise)
         BufferBuilder tentBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
         boolean hasTentVerts = false;
+        MultiBufferSource.BufferSource tblBufSrc = null;
+        boolean usedTblBuf = false;
+
         for (Player player : mc.level.players()) {
             if (!player.isAlive()) continue;
             HeroIteration iter = HeroTracker.iter(player);
@@ -568,13 +695,32 @@ public class HeroWorldEffectsRenderer {
             Vec3 look = player.getViewVector(partialTick).normalize();
             int count = DEFAULT_TENTACLE_OFFSETS.length;
             List<JSRendererProxies.JSProperty> tProps = spec != null ? spec.getPropertiesByType("fiskheroes:tentacles") : List.of();
-            if (!tProps.isEmpty() && !tProps.get(0).tentacles.isEmpty()) {
-                count = Math.min(6, tProps.get(0).tentacles.size());
+            JSRendererProxies.JSProperty tProp = tProps.isEmpty() ? null : tProps.get(0);
+            if (tProp != null && !tProp.tentacles.isEmpty()) {
+                count = Math.min(6, tProp.tentacles.size());
             }
+
+            TabulaModel headModel = (tProp != null && tProp.headModelKey != null)
+                    ? TabulaModelRegistry.INSTANCE.get(tProp.headModelKey) : null;
+            TabulaModel segModel = (tProp != null && tProp.segmentModelKey != null)
+                    ? TabulaModelRegistry.INSTANCE.get(tProp.segmentModelKey) : null;
+            ResourceLocation tentTex = null;
+            if (spec != null && (headModel != null || segModel != null)) {
+                if (tProp.texture.baseKey != null) {
+                    tentTex = spec.resolveTextureKey(tProp.texture.baseKey, player);
+                }
+                if (tentTex == null) tentTex = spec.resolveTextureKey("tentacles", player);
+                if (tentTex == null) tentTex = spec.resolveTextureKey("tentacle", player);
+            }
+            boolean useTabula = tentTex != null && (headModel != null || segModel != null);
+            if (useTabula && tblBufSrc == null) {
+                tblBufSrc = mc.renderBuffers().bufferSource();
+            }
+
             for (int ti = 0; ti < count; ti++) {
                 float ox, oy, oz, dx, dy;
-                if (!tProps.isEmpty() && ti < tProps.get(0).tentacles.size()) {
-                    double[] td = tProps.get(0).tentacles.get(ti);
+                if (tProp != null && ti < tProp.tentacles.size()) {
+                    double[] td = tProp.tentacles.get(ti);
                     ox = (float) (td[0] / 16.0);
                     oy = (float) (-td[1] / 16.0);
                     oz = (float) (-td[2] / 16.0);
@@ -598,12 +744,36 @@ public class HeroWorldEffectsRenderer {
                     float t = (float) s / segs;
                     float inv = 1.0F - t;
                     Vec3 cur = start.scale(inv * inv).add(ctrl.scale(2.0F * inv * t)).add(end.scale(t * t));
-                    float width = Mth.lerp(t, 0.068F, 0.036F);
-                    drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
+                    if (useTabula) {
+                        TabulaModel modelToDraw = (s == segs && headModel != null) ? headModel : segModel;
+                        if (modelToDraw != null) {
+                            Vec3 dir = cur.subtract(prev);
+                            if (dir.lengthSqr() > 1e-6) {
+                                Vector3f dirN = new Vector3f((float) dir.x, (float) dir.y, (float) dir.z).normalize();
+                                Quaternionf orient = new Quaternionf().rotationTo(new Vector3f(0.0F, 0.0F, -1.0F), dirN);
+                                Vec3 mid = prev.add(cur).scale(0.5);
+                                poseStack.pushPose();
+                                poseStack.translate(mid.x, mid.y, mid.z);
+                                poseStack.mulPose(orient);
+                                VertexConsumer tvc = tblBufSrc.getBuffer(RenderType.entityCutoutNoCull(tentTex));
+                                int light = mc.getEntityRenderDispatcher().getPackedLightCoords(player, partialTick);
+                                modelToDraw.render(poseStack, tvc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                                poseStack.popPose();
+                                usedTblBuf = true;
+                            }
+                        } else {
+                            float width = Mth.lerp(t, 0.068F, 0.036F);
+                            drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
+                            hasTentVerts = true;
+                        }
+                    } else {
+                        float width = Mth.lerp(t, 0.068F, 0.036F);
+                        drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
+                        hasTentVerts = true;
+                    }
                     prev = cur;
                 }
             }
-            hasTentVerts = true;
         }
         if (hasTentVerts) {
             MeshData tentMesh = tentBuf.build();
@@ -614,8 +784,10 @@ public class HeroWorldEffectsRenderer {
             MeshData tentMesh = tentBuf.build();
             if (tentMesh != null) tentMesh.close();
         }
+        if (usedTblBuf && tblBufSrc != null) {
+            tblBufSrc.endBatch();
+        }
 
-        // Restore GL / RenderSystem state
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
         RenderSystem.defaultBlendFunc();
@@ -625,6 +797,120 @@ public class HeroWorldEffectsRenderer {
         SpeedsterTrailRenderer.renderAll(poseStack, camPos, partialTick);
 
         poseStack.popPose();
+    }
+
+    private static BeamAspect resolveBeamAspect(HeroRendererSpec spec, String propName, BeamAspect fallback) {
+        if (spec == null || propName == null) return fallback;
+        List<JSRendererProxies.JSProperty> props = spec.getPropertiesByType(propName);
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            if (prop.rendererKey != null && !prop.rendererKey.isEmpty()) {
+                BeamAspect a = loadBeamAspect(prop.rendererKey);
+                if (a != null) return a;
+            }
+            if (prop.constellationKey != null && !prop.constellationKey.isEmpty()) {
+                BeamAspect a = loadBeamAspect(prop.constellationKey);
+                if (a != null) return a;
+            }
+        }
+        return fallback;
+    }
+
+    private static BeamAspect loadBeamAspect(String rawKey) {
+        if (rawKey == null || rawKey.isEmpty()) return null;
+        return BEAM_ASPECT_CACHE.computeIfAbsent(rawKey.toLowerCase(Locale.ROOT), key -> {
+            try {
+                int colon = key.indexOf(':');
+                String domain = colon > 0 ? key.substring(0, colon) : "fiskheroes";
+                String p = colon > 0 ? key.substring(colon + 1) : key;
+                if (p.endsWith(".json")) p = p.substring(0, p.length() - 5);
+                String json = HeroPackResourceIndex.INSTANCE.readString(domain, "models/beams/" + p + ".json");
+                if (json == null) json = HeroPackResourceIndex.INSTANCE.readString("fiskheroes", "models/beams/" + p + ".json");
+                if (json == null) json = HeroPackResourceIndex.INSTANCE.readString(domain, "renderers/beams/" + p + ".json");
+                if (json == null) {
+                    if (p.contains("lightning") || p.contains("electro") || p.contains("storm")) {
+                        return BeamAspect.LIGHTNING;
+                    }
+                    return BeamAspect.LASER;
+                }
+                JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+                if (obj.has("aspects") && obj.get("aspects").isJsonArray()) {
+                    JsonArray arr = obj.getAsJsonArray("aspects");
+                    for (JsonElement el : arr) {
+                        if (!el.isJsonObject()) continue;
+                        JsonObject ao = el.getAsJsonObject();
+                        if (ao.has("type") && ao.get("type").isJsonPrimitive()) {
+                            String t = ao.get("type").getAsString().toUpperCase(Locale.ROOT);
+                            if (t.contains("LIGHTNING")) return BeamAspect.LIGHTNING;
+                            if (t.contains("LINE")) return BeamAspect.LINE;
+                            if (t.contains("RING")) return BeamAspect.RING;
+                        }
+                    }
+                }
+                for (String field : new String[]{"aspect", "type", "renderer"}) {
+                    if (obj.has(field) && obj.get(field).isJsonPrimitive()) {
+                        String t = obj.get(field).getAsString().toUpperCase(Locale.ROOT);
+                        if (t.contains("LIGHTNING")) return BeamAspect.LIGHTNING;
+                        if (t.contains("LINE")) return BeamAspect.LINE;
+                        if (t.contains("RING")) return BeamAspect.RING;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return BeamAspect.LASER;
+        });
+    }
+
+    private static void drawBeamByAspect(BufferBuilder buf, Matrix4f mat, Vec3 camPos,
+                                         Vec3 start, Vec3 end, float halfWidth, int rgb, int alpha,
+                                         BeamAspect aspect, float ageInTicks, int seed) {
+        if (aspect == BeamAspect.LIGHTNING) {
+            drawJaggedLightningBeam(buf, mat, camPos, start, end, halfWidth, rgb, alpha, ageInTicks, seed);
+        } else if (aspect == BeamAspect.LINE) {
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.55F, rgb, alpha);
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.22F, 0xFFFFFF, 255);
+        } else {
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth, rgb, alpha);
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.42F, 0xFFF7E0, 255);
+        }
+    }
+
+    private static void drawJaggedLightningBeam(BufferBuilder buf, Matrix4f mat, Vec3 camPos,
+                                                Vec3 start, Vec3 end, float halfWidth, int rgb, int alpha,
+                                                float ageInTicks, int seed) {
+        Vec3 dir = end.subtract(start);
+        double dist = dir.length();
+        if (dist < 0.05) return;
+        Vec3 dirN = dir.scale(1.0 / dist);
+        Vec3 perp1 = dirN.cross(new Vec3(0, 1, 0));
+        if (perp1.lengthSqr() < 1e-4) perp1 = dirN.cross(new Vec3(1, 0, 0));
+        perp1 = perp1.normalize();
+        Vec3 perp2 = dirN.cross(perp1).normalize();
+
+        int segments = Mth.clamp((int) Math.ceil(dist * 1.4), 6, 22);
+        int tickBucket = (int) (ageInTicks * 0.75F);
+        Vec3 prev = start;
+        for (int i = 1; i <= segments; i++) {
+            float t = (float) i / segments;
+            Vec3 cur = start.lerp(end, t);
+            if (i < segments) {
+                float env = Mth.sin(t * (float) Math.PI);
+                float j1 = hashSigned(seed + i * 73 + tickBucket * 197) * 0.45F * env;
+                float j2 = hashSigned(seed + i * 131 + tickBucket * 251) * 0.45F * env;
+                cur = cur.add(perp1.scale(j1)).add(perp2.scale(j2));
+            }
+            drawRibbonBeam(buf, mat, camPos, prev, cur, halfWidth, rgb, alpha);
+            drawRibbonBeam(buf, mat, camPos, prev, cur, halfWidth * 0.42F, 0xFFFFFF, Math.min(255, alpha + 35));
+            prev = cur;
+        }
+    }
+
+    private static float hashSigned(int x) {
+        x = (x ^ 61) ^ (x >>> 16);
+        x += (x << 3);
+        x ^= (x >>> 4);
+        x *= 0x27d4eb2d;
+        x ^= (x >>> 15);
+        return ((x & 0xFFFF) / 32767.5F) - 1.0F;
     }
 
     private static Vec3 raycastEnd(Minecraft mc, Player player, Vec3 start, Vec3 look, double range) {
@@ -654,7 +940,6 @@ public class HeroWorldEffectsRenderer {
 
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
 
-        // Crossed billboard ribbons so beam stays volumetric from every angle
         emitBeamQuad(buf, mat, start, end, side1.scale(startR), side1.scale(endR), r, g, b, alpha);
         emitBeamQuad(buf, mat, start, end, side2.scale(startR), side2.scale(endR), r, g, b, alpha);
     }
@@ -682,7 +967,6 @@ public class HeroWorldEffectsRenderer {
         buf.addVertex(mat, (float) (pos.x + rx.x + ry.x), (float) (pos.y + rx.y + ry.y), (float) (pos.z + rx.z + ry.z)).setColor(r, g, b, alpha);
         buf.addVertex(mat, (float) (pos.x - rx.x + ry.x), (float) (pos.y - rx.y + ry.y), (float) (pos.z - rx.z + ry.z)).setColor(r, g, b, alpha);
 
-        // White hot center core
         Vec3 crx = right.scale(radius * 0.45F), cry = up.scale(radius * 0.45F);
         buf.addVertex(mat, (float) (pos.x - crx.x - cry.x), (float) (pos.y - crx.y - cry.y), (float) (pos.z - crx.z - cry.z)).setColor(255, 255, 255, 255);
         buf.addVertex(mat, (float) (pos.x + crx.x - cry.x), (float) (pos.y + crx.y - cry.y), (float) (pos.z + crx.z - cry.z)).setColor(255, 255, 255, 255);

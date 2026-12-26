@@ -4,6 +4,8 @@ import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.data.DataVarRegistry;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.event.HeroPowerEngine;
+import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import com.fiskmods.heroes.pack.accessor.JSItem;
@@ -28,6 +30,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -39,6 +42,33 @@ public class JSEntity {
             "fiskheroes:swing_progress",
             "fiskheroes:tachyon_charge",
             "fiskheroes:vel9_convert"
+    );
+    private static final Map<String, String> LEGACY_ENTITY_NAMES = Map.ofEntries(
+            Map.entry("minecraft:zombie", "Zombie"),
+            Map.entry("minecraft:skeleton", "Skeleton"),
+            Map.entry("minecraft:creeper", "Creeper"),
+            Map.entry("minecraft:spider", "Spider"),
+            Map.entry("minecraft:cave_spider", "CaveSpider"),
+            Map.entry("minecraft:wither", "WitherBoss"),
+            Map.entry("minecraft:ender_dragon", "EnderDragon"),
+            Map.entry("minecraft:magma_cube", "LavaSlime"),
+            Map.entry("minecraft:tnt", "PrimedTnt"),
+            Map.entry("minecraft:arrow", "Arrow"),
+            Map.entry("minecraft:zombified_piglin", "PigZombie"),
+            Map.entry("minecraft:iron_golem", "VillagerGolem"),
+            Map.entry("minecraft:snow_golem", "SnowMan"),
+            Map.entry("minecraft:enderman", "Enderman"),
+            Map.entry("minecraft:blaze", "Blaze"),
+            Map.entry("minecraft:ghast", "Ghast"),
+            Map.entry("minecraft:slime", "Slime"),
+            Map.entry("minecraft:witch", "Witch"),
+            Map.entry("minecraft:silverfish", "Silverfish"),
+            Map.entry("minecraft:player", "Player"),
+            Map.entry("fiskheroes:iron_man_sentry", "fiskheroes.IronMan"),
+            Map.entry("fiskheroes:creetle", "fiskheroes.Creetle"),
+            Map.entry("fiskheroes:cactus", "fiskheroes.Cactus"),
+            Map.entry("fiskheroes:cactus_minion", "fiskheroes.Cactus"),
+            Map.entry("fiskheroes:trick_arrow", "fiskheroes.fiskheroes:arrow")
     );
     protected final Entity entity;
 
@@ -263,7 +293,32 @@ public class JSEntity {
     public String getName() { return entity != null ? entity.getName().getString() : "null"; }
     public String getUUID() { return entity != null ? entity.getStringUUID() : "null"; }
     public String getEntityName() {
-        return entity != null ? BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString() : "null";
+        if (entity == null) return "null";
+        String key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+        String legacy = LEGACY_ENTITY_NAMES.get(key);
+        if (legacy != null) return legacy;
+        if (key.startsWith("minecraft:")) {
+            return toPascalCase(key.substring("minecraft:".length()));
+        }
+        return key;
+    }
+
+    private static String toPascalCase(String snake) {
+        if (snake == null || snake.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(snake.length());
+        boolean capNext = true;
+        for (int i = 0; i < snake.length(); i++) {
+            char c = snake.charAt(i);
+            if (c == '_' || c == '-') {
+                capNext = true;
+            } else if (capNext) {
+                sb.append(String.valueOf(c).toUpperCase(Locale.ROOT));
+                capNext = false;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
     public JSTeam team() {
         return entity != null ? JSTeam.wrap(entity.getTeam()) : JSTeam.NULL;
@@ -277,10 +332,10 @@ public class JSEntity {
     public JSVector3 pos() { return entity != null ? JSVector3.wrap(entity.position()) : JSVector3.ZERO; }
     public JSVector3 eyePos() { return entity != null ? JSVector3.wrap(entity.getEyePosition()) : JSVector3.ZERO; }
 
-    public double motionX() { return entity != null ? entity.getDeltaMovement().x : 0.0; }
-    public double motionY() { return entity != null ? entity.getDeltaMovement().y : 0.0; }
-    public double motionZ() { return entity != null ? entity.getDeltaMovement().z : 0.0; }
-    public JSVector3 motion() { return entity != null ? JSVector3.wrap(entity.getDeltaMovement()) : JSVector3.ZERO; }
+    public double motionX() { return entity != null ? HeroPowerEngine.getActualVelocity(entity).x : 0.0; }
+    public double motionY() { return entity != null ? HeroPowerEngine.getActualVelocity(entity).y : 0.0; }
+    public double motionZ() { return entity != null ? HeroPowerEngine.getActualVelocity(entity).z : 0.0; }
+    public JSVector3 motion() { return entity != null ? JSVector3.wrap(HeroPowerEngine.getActualVelocity(entity)) : JSVector3.ZERO; }
     public JSVector3 motionInterpolated() {
         if (entity == null) return JSVector3.ZERO;
         float pt = PARTIAL_TICK.get();
@@ -403,19 +458,66 @@ public class JSEntity {
     private void applyHurt(Object hero, String damageProfile, String deathMessage, float amount, JSEntity attacker) {
         if (entity == null || entity.level().isClientSide || amount <= 0.0F) return;
         Entity attackerEntity = attacker != null ? attacker.entity : null;
-        DamageSource baseSource = resolveDamageSource(entity.damageSources(), damageProfile, attackerEntity);
+        LivingEntity livingAttacker = attackerEntity instanceof LivingEntity l ? l : null;
+
+        DamageProfile base = (hero instanceof Hero h && damageProfile != null)
+                ? h.getDamageProfileByName(damageProfile)
+                : null;
+
+        DamageProfile profile;
+        if (base != null) {
+            profile = new DamageProfile(amount);
+            for (Map.Entry<String, Float> e : base.getTypes().entrySet()) {
+                profile.putType(e.getKey(), e.getValue());
+            }
+            for (Map.Entry<String, Object> e : base.getProperties().entrySet()) {
+                profile.putProperty(e.getKey(), e.getValue());
+            }
+            for (DamageProfile.EffectEntry eff : base.getEffects()) {
+                profile.addEffect(eff.id(), eff.duration(), eff.amplifier());
+            }
+            if (!profile.getProperties().containsKey("HERO")) {
+                profile.putProperty("HERO", String.valueOf(hero));
+            }
+        } else {
+            profile = new DamageProfile(amount);
+            if (damageProfile != null && !damageProfile.isBlank()) {
+                profile.putType(damageProfile, 1.0F);
+            }
+            if (hero != null) {
+                profile.putProperty("HERO", String.valueOf(hero));
+            }
+        }
+
+        String sourceHint = damageProfile;
+        if (base != null && !base.getTypes().isEmpty()) {
+            String hint = resolveSourceHintFromTypes(base.getTypes());
+            if (hint != null) {
+                sourceHint = (damageProfile != null ? damageProfile + " " : "") + hint;
+            }
+        }
+        DamageSource baseSource = resolveDamageSource(entity.damageSources(), sourceHint, attackerEntity);
         DamageSource finalSource = (deathMessage != null && !deathMessage.isBlank())
                 ? wrapWithDeathMessage(baseSource, attackerEntity, deathMessage)
                 : baseSource;
 
-        DamageProfile profile = new DamageProfile(amount);
-        if (damageProfile != null && !damageProfile.isBlank()) {
-            profile.putType(damageProfile, 1.0F);
+        if (base != null) {
+            profile.apply(entity, livingAttacker, finalSource, 1.0F);
+        } else {
+            DamageProfile.runWithTypes(profile, () -> entity.hurt(finalSource, amount));
         }
-        if (hero != null) {
-            profile.putProperty("HERO", String.valueOf(hero));
+    }
+
+    private static String resolveSourceHintFromTypes(Map<String, Float> types) {
+        String bestKey = null;
+        float bestVal = -1.0F;
+        for (Map.Entry<String, Float> e : types.entrySet()) {
+            if (e.getValue() != null && e.getValue() > bestVal) {
+                bestVal = e.getValue();
+                bestKey = e.getKey();
+            }
         }
-        DamageProfile.runWithTypes(profile, () -> entity.hurt(finalSource, amount));
+        return bestKey;
     }
 
     private static DamageSource resolveDamageSource(DamageSources sources, String damageProfile, Entity attacker) {

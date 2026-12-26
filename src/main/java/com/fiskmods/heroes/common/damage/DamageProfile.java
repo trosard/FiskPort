@@ -1,11 +1,17 @@
 package com.fiskmods.heroes.common.damage;
 
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroTracker;
+import com.fiskmods.heroes.common.hero.Modifier;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
@@ -27,7 +33,11 @@ import java.util.Map;
 import java.util.Set;
 
 public class DamageProfile {
-    public record EffectEntry(String id, int duration, int amplifier) {}
+    public record EffectEntry(String id, int duration, int amplifier, float chance) {
+        public EffectEntry(String id, int duration, int amplifier) {
+            this(id, duration, amplifier, 1.0F);
+        }
+    }
 
     private static final ThreadLocal<Map<String, Float>> ACTIVE_TYPES = new ThreadLocal<>();
 
@@ -85,8 +95,12 @@ public class DamageProfile {
     }
 
     public DamageProfile addEffect(String id, int duration, int amplifier) {
+        return addEffect(id, duration, amplifier, 1.0F);
+    }
+
+    public DamageProfile addEffect(String id, int duration, int amplifier, float chance) {
         if (id != null && !id.isEmpty()) {
-            effects.add(new EffectEntry(id, Math.max(1, duration), Math.max(0, amplifier)));
+            effects.add(new EffectEntry(id, Math.max(1, duration), Math.max(0, amplifier), Math.max(0.0F, Math.min(1.0F, chance))));
         }
         return this;
     }
@@ -125,11 +139,68 @@ public class DamageProfile {
     public void applyEffects(LivingEntity target) {
         if (target == null || effects.isEmpty()) return;
         for (EffectEntry eff : effects) {
+            if (eff.chance() <= 0.0F) continue;
+            if (eff.chance() < 1.0F && target.getRandom().nextFloat() >= eff.chance()) continue;
+            String normId = eff.id() != null ? eff.id().trim().toLowerCase(Locale.ROOT) : "";
+            if (applyCustomEffect(target, normId, eff.duration(), eff.amplifier())) {
+                continue;
+            }
             Holder<MobEffect> holder = resolveMobEffect(eff.id());
             if (holder != null) {
                 target.addEffect(new MobEffectInstance(holder, eff.duration(), eff.amplifier()));
             }
         }
+    }
+
+    private static boolean applyCustomEffect(LivingEntity target, String normId, int duration, int amplifier) {
+        String key = normId.contains(":") ? normId : "fiskheroes:" + normId;
+        return switch (key) {
+            case "fiskheroes:flashbang" -> {
+                target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, duration, amplifier));
+                target.addEffect(new MobEffectInstance(MobEffects.CONFUSION, duration, amplifier));
+                yield true;
+            }
+            case "fiskheroes:disable_speed" -> {
+                CompoundTag tag = target.getPersistentData();
+                tag.putInt("fiskheroes_effect_speed_dampener", Math.max(tag.getInt("fiskheroes_effect_speed_dampener"), duration));
+                HeroEntityData data = target.getData(ModAttachments.HERO_DATA);
+                if (data.getBool("fiskheroes:speeding")) {
+                    data.setBool("fiskheroes:speeding", false);
+                }
+                yield true;
+            }
+            case "fiskheroes:disable_phasing" -> {
+                CompoundTag tag = target.getPersistentData();
+                tag.putInt("fiskheroes_effect_phase_suppressant", Math.max(tag.getInt("fiskheroes_effect_phase_suppressant"), duration));
+                HeroEntityData data = target.getData(ModAttachments.HERO_DATA);
+                if (data.getBool("fiskheroes:intangible")) {
+                    data.setBool("fiskheroes:intangible", false);
+                }
+                yield true;
+            }
+            case "fiskheroes:eternium" -> {
+                CompoundTag tag = target.getPersistentData();
+                tag.putInt("fiskheroes_effect_eternium", Math.max(tag.getInt("fiskheroes_effect_eternium"), duration));
+                target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, duration, Math.max(1, amplifier)));
+                target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, amplifier));
+                yield true;
+            }
+            case "fiskheroes:speed_sickness" -> {
+                CompoundTag tag = target.getPersistentData();
+                tag.putInt("fiskheroes_effect_speed_sickness", Math.max(tag.getInt("fiskheroes_effect_speed_sickness"), duration));
+                target.addEffect(new MobEffectInstance(MobEffects.CONFUSION, duration, amplifier));
+                target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, amplifier));
+                yield true;
+            }
+            case "fiskheroes:tutridium" -> {
+                CompoundTag tag = target.getPersistentData();
+                tag.putInt("fiskheroes_effect_tutridium", Math.max(tag.getInt("fiskheroes_effect_tutridium"), duration));
+                target.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, duration, amplifier));
+                target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, duration, amplifier));
+                yield true;
+            }
+            default -> false;
+        };
     }
 
     public static Holder<MobEffect> resolveMobEffect(String raw) {
@@ -218,6 +289,15 @@ public class DamageProfile {
                 }
             }
             if (target instanceof LivingEntity living) {
+                int heatTransfer = getIntProperty("HEAT_TRANSFER", 0);
+                if (heatTransfer > 0) {
+                    Hero targetHero = HeroTracker.get(living);
+                    if (targetHero != null && targetHero.hasEnabledModifier(living, Modifier.METAL_SKIN)) {
+                        HeroEntityData tData = living.getData(ModAttachments.HERO_DATA);
+                        float curHeat = tData.getFloat("fiskheroes:metal_heat");
+                        tData.setFloat("fiskheroes:metal_heat", Math.min(1.0F, curHeat + 1.0F / heatTransfer));
+                    }
+                }
                 applyEffects(living);
             }
         }
@@ -286,6 +366,7 @@ public class DamageProfile {
         if (id == null || id.isEmpty()) return;
         int dur = o.has("duration") && o.get("duration").isJsonPrimitive() ? o.get("duration").getAsInt() : 60;
         int amp = o.has("amplifier") && o.get("amplifier").isJsonPrimitive() ? o.get("amplifier").getAsInt() : 0;
-        profile.addEffect(id, dur, amp);
+        float chance = o.has("chance") && o.get("chance").isJsonPrimitive() ? o.get("chance").getAsFloat() : 1.0F;
+        profile.addEffect(id, dur, amp, chance);
     }
 }

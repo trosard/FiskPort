@@ -11,6 +11,7 @@ import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroSpellEquipment;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
+import com.fiskmods.heroes.common.hero.ModifierEntry;
 import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
@@ -134,7 +135,8 @@ public class ClientInputHandler {
         boolean hasFlight = hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
-        boolean hasGlide = hero.hasEnabledModifier(player, Modifier.GLIDING);
+        ModifierEntry glideMod = hero.getEnabledModifier(player, Modifier.GLIDING);
+        boolean hasGlide = glideMod != null && glideMod.getBoolean("canJumpActivate", true);
         boolean jumpDown = mc.options.keyJump.isDown();
         if (jumpTapTicks > 0) jumpTapTicks--;
         if (jumpDown && !prevJumpDown) {
@@ -298,8 +300,18 @@ public class ClientInputHandler {
         boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT) && data.getByte("fiskheroes:utility_belt_type") >= 0;
         boolean groundSmash = (hero.hasEnabledModifier(player, Modifier.GROUND_SMASH) && isKeyForIdHeld(hero, "GROUND_SMASH"))
                 || (hero.hasEnabledModifier(player, Modifier.EARTHQUAKE) && isKeyForIdHeld(hero, "EARTHQUAKE"));
+        boolean nonAimRanged = !player.isShiftKeyDown() && !aiming && (
+                hero.hasEnabledModifier(player, Modifier.LIGHTNING_CAST)
+                        || hero.hasEnabledModifier(player, Modifier.FIREBALL)
+                        || hero.hasEnabledModifier(player, Modifier.CRYOBALL)
+                        || hero.hasEnabledModifier(player, Modifier.SPIKE_BURST)
+                        || (hero.hasEnabledModifier(player, Modifier.ICICLES) && !data.getBool("fiskheroes:cryo_charging"))
+                        || (hero.hasEnabledModifier(player, Modifier.ENERGY_MANIPULATION)
+                        && data.getFloat("fiskheroes:energy_charge") >= 1.0F
+                        && hero.getFuncBoolean(player, "canDischargeEnergy", true))
+        );
 
-        if (aiming || speedVortex || webSwinging || hasBelt || groundSmash) {
+        if (aiming || speedVortex || webSwinging || hasBelt || groundSmash || nonAimRanged) {
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_RIGHT_CLICK, 0, true));
             event.setSwingHand(false);
             event.setCanceled(true);

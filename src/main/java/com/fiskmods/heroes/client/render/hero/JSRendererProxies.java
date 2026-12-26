@@ -47,12 +47,24 @@ public final class JSRendererProxies {
         public double[] offset = new double[]{0.0, 0.0, 0.0};
         public boolean hasOffset = false;
         public boolean ignoreAnchor = false;
+        JSEffect owner;
+
+        private void syncOwner() {
+            if (owner != null) {
+                owner.anchorHasOffset = this.hasOffset;
+                owner.anchorOffsetX = this.offset[0];
+                owner.anchorOffsetY = this.offset[1];
+                owner.anchorOffsetZ = this.offset[2];
+            }
+        }
+
         public AnchorHolder set(String part) {
             if (part != null) this.part = part;
             this.offset[0] = 0.0;
             this.offset[1] = 0.0;
             this.offset[2] = 0.0;
             this.hasOffset = false;
+            syncOwner();
             return this;
         }
         public AnchorHolder set(String part, Object offset) {
@@ -64,6 +76,7 @@ public final class JSRendererProxies {
                 this.offset[2] = arr[2];
                 this.hasOffset = true;
             }
+            syncOwner();
             return this;
         }
         public AnchorHolder ignoreAnchor(boolean ignore) {
@@ -82,6 +95,7 @@ public final class JSRendererProxies {
         public final String lightsTexKey;
         public final String anchorPart;
         public final double anchorOffX, anchorOffY, anchorOffZ;
+        public final double anchorOffsetX, anchorOffsetY, anchorOffsetZ;
         public final boolean anchorHasOffset;
         public final boolean ignoreAnchor;
         public final int colorRgb;
@@ -93,6 +107,9 @@ public final class JSRendererProxies {
         public final double width;
         public final double rigid;
         public final double scale;
+        public final double scaleX, scaleY, scaleZ;
+        public final String rotationOrder;
+        public final boolean generateMirror;
         public final double extrude;
         public final double rotation;
         public final double progress;
@@ -140,10 +157,13 @@ public final class JSRendererProxies {
             this.baseTexKey = bk;
             this.lightsTexKey = lk;
             this.anchorPart = eff.anchor.part;
-            this.anchorOffX = eff.anchor.offset[0];
-            this.anchorOffY = eff.anchor.offset[1];
-            this.anchorOffZ = eff.anchor.offset[2];
-            this.anchorHasOffset = eff.anchor.hasOffset;
+            this.anchorOffX = eff.anchor.hasOffset ? eff.anchor.offset[0] : eff.anchorOffsetX;
+            this.anchorOffY = eff.anchor.hasOffset ? eff.anchor.offset[1] : eff.anchorOffsetY;
+            this.anchorOffZ = eff.anchor.hasOffset ? eff.anchor.offset[2] : eff.anchorOffsetZ;
+            this.anchorOffsetX = this.anchorOffX;
+            this.anchorOffsetY = this.anchorOffY;
+            this.anchorOffsetZ = this.anchorOffZ;
+            this.anchorHasOffset = eff.anchor.hasOffset || eff.anchorHasOffset;
             this.ignoreAnchor = eff.ignoreAnchor || eff.anchor.ignoreAnchor;
             this.colorRgb = eff.color.value;
             this.colorSet = eff.color.set;
@@ -154,6 +174,11 @@ public final class JSRendererProxies {
             this.width = eff.width;
             this.rigid = eff.rigid;
             this.scale = eff.scale;
+            this.scaleX = eff.scaleX;
+            this.scaleY = eff.scaleY;
+            this.scaleZ = eff.scaleZ;
+            this.rotationOrder = eff.rotationOrder != null ? eff.rotationOrder : "XYZ";
+            this.generateMirror = eff.modelResource != null && eff.modelResource.generateMirror;
             this.extrude = eff.extrude;
             this.rotation = eff.rotation;
             this.progress = eff.progress;
@@ -208,10 +233,19 @@ public final class JSRendererProxies {
     }
 
     public static class AnimationData {
-        public final double[] slots = new double[8];
-        public final boolean[] slotsLoaded = new boolean[8];
+        public double[] slots = new double[24];
+        public boolean[] slotsLoaded = new boolean[24];
         public double singleValue = 0.0;
         public boolean hasSingle = false;
+
+        private void ensureCapacity(int index) {
+            if (index >= slots.length && index < 256) {
+                int newCap = Math.max(index + 1, slots.length * 2);
+                newCap = Math.min(newCap, 256);
+                slots = Arrays.copyOf(slots, newCap);
+                slotsLoaded = Arrays.copyOf(slotsLoaded, newCap);
+            }
+        }
 
         public void load(double v) {
             this.singleValue = v;
@@ -221,7 +255,9 @@ public final class JSRendererProxies {
         }
 
         public void load(int index, double v) {
-            if (index >= 0 && index < slots.length) {
+            if (index < 0) return;
+            ensureCapacity(index);
+            if (index < slots.length) {
                 slots[index] = v;
                 slotsLoaded[index] = true;
                 if (index == 0) singleValue = v;
@@ -279,7 +315,11 @@ public final class JSRendererProxies {
 
     private static String extractKey(Object arg) {
         if (arg == null) return null;
-        if (arg instanceof JSResource r) return r.key != null ? r.key : r.textureKey;
+        if (arg instanceof JSResource r) {
+            if (r.key != null) return r.key;
+            if (r.textureKey != null) return r.textureKey;
+            return r.texture.baseKey;
+        }
         if (arg instanceof String s) return s;
         return String.valueOf(arg);
     }
@@ -307,6 +347,8 @@ public final class JSRendererProxies {
         public double flareFactor = 1.2;
         public double flareElasticity = 5.0;
         public double flutter = 0.0;
+        public double weight = 0.0, flutterSpeed = 1.0, headingAngle = 0.0, idleFlutter = 0.0, restAngle = 0.0, restFlare = 0.0;
+        public boolean generateMirror = false;
         public boolean hasMapData = false;
         public double lastFlutter = 0.0;
         public double lastFlare = 0.0;
@@ -318,7 +360,9 @@ public final class JSRendererProxies {
         public final List<BeamEntry> beamEntries = new ArrayList<>();
         public final List<double[]> lineEntries = new ArrayList<>();
         public final List<JSResource> boundShapes = new ArrayList<>();
+        public final List<JSResource> boundAnimations = new ArrayList<>();
         public JSResource boundAnimation;
+        private List<List<JSResource>> boundOwnerLists;
 
         public JSResource(String type, String key) {
             this.type = type;
@@ -351,6 +395,11 @@ public final class JSRendererProxies {
 
         public JSResource setPriority(double p) {
             this.priority = p;
+            if (this.boundOwnerLists != null) {
+                for (List<JSResource> list : this.boundOwnerLists) {
+                    list.sort(Comparator.comparingDouble(a -> a.priority));
+                }
+            }
             return this;
         }
 
@@ -371,6 +420,14 @@ public final class JSRendererProxies {
                 animRes = new JSResource("ANIMATION", s);
             }
             if (animRes != null) {
+                this.boundAnimations.add(animRes);
+                this.boundAnimations.sort(Comparator.comparingDouble(a -> a.priority));
+                if (animRes.boundOwnerLists == null) {
+                    animRes.boundOwnerLists = new ArrayList<>(1);
+                }
+                if (!animRes.boundOwnerLists.contains(this.boundAnimations)) {
+                    animRes.boundOwnerLists.add(this.boundAnimations);
+                }
                 this.boundAnimation = animRes;
                 return animRes;
             }
@@ -485,7 +542,10 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public JSResource generateMirror(Object... args) { return this; }
+        public JSResource generateMirror(Object... args) {
+            this.generateMirror = true;
+            return this;
+        }
 
         public JSResource setTexture(Object... args) {
             if (args != null && args.length >= 1 && args[0] != null) {
@@ -569,6 +629,10 @@ public final class JSRendererProxies {
         public double width = 12.0;
         public double rigid = 0.0;
         public double scale = 1.0;
+        public double scaleX = 1.0, scaleY = 1.0, scaleZ = 1.0;
+        public String rotationOrder = "XYZ";
+        public boolean anchorHasOffset;
+        public double anchorOffsetX, anchorOffsetY, anchorOffsetZ;
         public double extrude = 0.0;
         public double rotation = 0.0;
         public double progress = 0.0;
@@ -618,8 +682,48 @@ public final class JSRendererProxies {
 
         public JSEffect(String type) {
             this.type = type;
-            if ("fiskheroes:opening_mask".equals(type)) {
-                this.progress = 1.0;
+            this.anchor.owner = this;
+            if (type != null) {
+                switch (type) {
+                    case "fiskheroes:lines" -> {
+                        this.progress = 1.0;
+                        this.anchor.set("rightArm");
+                    }
+                    case "fiskheroes:booster" -> {
+                        this.progress = 1.0;
+                        this.sizeX = 2.0;
+                        this.sizeY = 4.0;
+                        this.size = 4.0;
+                        this.flutter = 1.0;
+                    }
+                    case "fiskheroes:arm_overlay" -> {
+                        this.progress = 1.0;
+                    }
+                    case "fiskheroes:shield" -> {
+                        this.unfold = 1.0;
+                        this.anchor.set("rightArm");
+                    }
+                    case "fiskheroes:wings", "fiskheroes:wingsuit" -> {
+                        this.unfold = 1.0;
+                    }
+                    case "fiskheroes:opening_mask" -> {
+                        this.progress = 1.0;
+                        this.anchor.set("head");
+                    }
+                    case "fiskheroes:ears", "fiskheroes:antennae" -> {
+                        this.anchor.set("head");
+                        this.angle = 0.0;
+                    }
+                    case "fiskheroes:cape" -> {
+                        this.width = 14.0;
+                    }
+                    case "fiskheroes:metal_heat" -> {
+                        this.color.value = 0xFFBFFF;
+                        this.color.set = true;
+                        this.opacity = 1.0;
+                    }
+                    default -> {}
+                }
             }
         }
 
@@ -856,10 +960,45 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public JSEffect setScale(double s) { this.scale = s; return this; }
+        public JSEffect setScale(double s) {
+            this.scale = s;
+            this.scaleX = s;
+            this.scaleY = s;
+            this.scaleZ = s;
+            return this;
+        }
         public JSEffect setScale(Object... args) {
-            if (args != null && args.length >= 1) {
-                this.scale = toDouble(args[0], 1.0);
+            if (args != null && args.length >= 3) {
+                this.scaleX = toDouble(args[0], 1.0);
+                this.scaleY = toDouble(args[1], 1.0);
+                this.scaleZ = toDouble(args[2], 1.0);
+                this.scale = this.scaleX;
+            } else if (args != null && args.length == 2) {
+                this.scaleX = toDouble(args[0], 1.0);
+                this.scaleY = toDouble(args[1], 1.0);
+                this.scaleZ = 1.0;
+                this.scale = this.scaleX;
+            } else if (args != null && args.length == 1) {
+                double[] arr = toDoubleArray(args[0]);
+                if (arr != null && arr.length >= 3) {
+                    this.scaleX = arr[0];
+                    this.scaleY = arr[1];
+                    this.scaleZ = arr[2];
+                    this.scale = this.scaleX;
+                } else {
+                    double s = toDouble(args[0], 1.0);
+                    this.scale = s;
+                    this.scaleX = s;
+                    this.scaleY = s;
+                    this.scaleZ = s;
+                }
+            }
+            return this;
+        }
+
+        public JSEffect setRotationOrder(String order) {
+            if (order != null && !order.isEmpty()) {
+                this.rotationOrder = order.toUpperCase(Locale.ROOT);
             }
             return this;
         }
@@ -871,6 +1010,7 @@ public final class JSRendererProxies {
             return this;
         }
         public JSEffect setAnchor(String a) { this.anchor.set(a); return this; }
+        public JSEffect setAnchor(String a, Object offset) { this.anchor.set(a, offset); return this; }
         public JSEffect setPhysics(Object physics) {
             if (physics instanceof JSResource r) this.capePhysics = r;
             return this;
@@ -1002,6 +1142,10 @@ public final class JSRendererProxies {
         public int segments = 16;
         public int tentaclesCount = 0;
         public boolean firstPerson = false;
+        public int slotIndex = 0;
+        public boolean firstPersonOnly = false;
+        public double fogStrength = 0.0;
+        public boolean underwaterOnly = false;
         public String weaponType;
         public String liveryKey;
         public String trailKey;

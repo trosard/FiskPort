@@ -52,6 +52,8 @@ public abstract class PlayerRendererMixin {
         boolean coverLeftArm = false;
         boolean coverRightLeg = false;
         boolean coverLeftLeg = false;
+        boolean hideInnerLimbs = data.getBool("fiskheroes:invisible")
+                || data.getFloat("fiskheroes:shadowform_timer") >= 1.0F;
 
         for (int slotIdx = 0; slotIdx < EQUIP_SLOTS.length; slotIdx++) {
             ItemStack stack = player.getItemBySlot(EQUIP_SLOTS[slotIdx]);
@@ -61,8 +63,11 @@ public abstract class PlayerRendererMixin {
 
             HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
             if (spec != null) {
-                ResourceLocation baseTex = spec.resolveBaseTexture(player, slotIdx);
                 float op = spec.resolveOpacity(player, HeroRendererSpec.SLOT_NAMES[slotIdx], 1.0F);
+                if (op < 1.0F) {
+                    hideInnerLimbs = true;
+                }
+                ResourceLocation baseTex = spec.resolveBaseTexture(player, slotIdx);
                 if (baseTex == null || op < 0.05F
                         || baseTex.getPath().toLowerCase(Locale.ROOT).contains("reactor")) {
                     continue;
@@ -87,6 +92,22 @@ public abstract class PlayerRendererMixin {
             if (vis[HeroRendererSpec.PART_LEFT_LEG]) {
                 coverLeftLeg = true;
             }
+        }
+
+        if (hideInnerLimbs) {
+            model.head.visible = false;
+            model.body.visible = false;
+            model.rightArm.visible = false;
+            model.leftArm.visible = false;
+            model.rightLeg.visible = false;
+            model.leftLeg.visible = false;
+            model.hat.visible = false;
+            model.jacket.visible = false;
+            model.rightSleeve.visible = false;
+            model.leftSleeve.visible = false;
+            model.rightPants.visible = false;
+            model.leftPants.visible = false;
+            return;
         }
 
         if (coverHead && !maskOpen) {

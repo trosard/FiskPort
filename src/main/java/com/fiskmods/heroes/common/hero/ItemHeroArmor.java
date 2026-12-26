@@ -4,6 +4,7 @@ import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.blockentity.SuitAugmentorBlockEntity;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.item.ModArmorMaterials;
+import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.pack.accessor.PackLoader;
 import net.minecraft.ChatFormatting;
@@ -151,6 +152,9 @@ public class ItemHeroArmor extends ArmorItem {
                     if (entryTag.contains("FullItem", Tag.TAG_COMPOUND)) {
                         try {
                             reconstructed = ItemStack.parseOptional(provider, entryTag.getCompound("FullItem"));
+                            if (!reconstructed.isEmpty() && entryTag.contains("Item", Tag.TAG_COMPOUND)) {
+                                syncMutatedDamage(reconstructed, entryTag.getCompound("Item"));
+                            }
                         } catch (Throwable ignored) {
                             reconstructed = ItemStack.EMPTY;
                         }
@@ -310,11 +314,21 @@ public class ItemHeroArmor extends ArmorItem {
         return itemTag;
     }
 
+    private static void syncMutatedDamage(ItemStack stack, CompoundTag itemTag) {
+        if (stack == null || stack.isEmpty() || itemTag == null || !stack.isDamageableItem()) return;
+        if (!itemTag.contains("Damage", Tag.TAG_ANY_NUMERIC)) return;
+        int dmg = Math.max(0, Math.min(stack.getMaxDamage(), itemTag.getShort("Damage") & 0xFFFF));
+        if (stack.getDamageValue() != dmg) {
+            stack.setDamageValue(dmg);
+        }
+    }
+
     private static ItemStack deserializeWeaponTag(CompoundTag itemTag, HolderLookup.Provider provider) {
         if (itemTag.contains("FullItem", Tag.TAG_COMPOUND)) {
             try {
                 ItemStack full = ItemStack.parseOptional(provider, itemTag.getCompound("FullItem"));
                 if (!full.isEmpty()) {
+                    syncMutatedDamage(full, itemTag);
                     return full;
                 }
             } catch (Throwable ignored) {}
@@ -354,6 +368,39 @@ public class ItemHeroArmor extends ArmorItem {
             ResourceLocation rl = ResourceLocation.tryParse(itemName);
             if (rl != null) {
                 Item item = BuiltInRegistries.ITEM.getOptional(rl).orElse(Items.AIR);
+                if (item != null && item != Items.AIR) {
+                    ItemStack st = new ItemStack(item, count);
+                    if (!subTag.isEmpty()) {
+                        st.set(DataComponents.CUSTOM_DATA, CustomData.of(subTag));
+                    }
+                    applyRestoredMeta(st, subTag, damage, provider);
+                    return st;
+                }
+            }
+        } else {
+            if (subTag.contains("Suit", Tag.TAG_STRING)) {
+                ItemStack st = new ItemStack(ModItems.MINI_SUIT.get(), count);
+                st.set(DataComponents.CUSTOM_DATA, CustomData.of(subTag));
+                applyRestoredMeta(st, subTag, damage, provider);
+                return st;
+            }
+            if (itemTag.contains("id", Tag.TAG_ANY_NUMERIC)) {
+                short numId = itemTag.getShort("id");
+                Item item = Items.AIR;
+                String resolvedName = PackLoader.getItemIdFromNumerical(numId);
+                if (resolvedName != null && !resolvedName.isEmpty()) {
+                    ResourceLocation rl = ResourceLocation.tryParse(resolvedName);
+                    if (rl != null) {
+                        item = BuiltInRegistries.ITEM.getOptional(rl).orElse(Items.AIR);
+                    }
+                }
+                if ((item == null || item == Items.AIR) && numId > 0) {
+                    try {
+                        item = Item.byId(numId & 0xFFFF);
+                    } catch (Throwable ignored) {
+                        item = Items.AIR;
+                    }
+                }
                 if (item != null && item != Items.AIR) {
                     ItemStack st = new ItemStack(item, count);
                     if (!subTag.isEmpty()) {

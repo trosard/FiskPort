@@ -76,7 +76,7 @@ public class Power implements Iterable<ModifierEntry>, Comparable<Power> {
                     mod = Modifier.register(modName);
                 }
                 JsonObject props = e.getValue().isJsonObject() ? e.getValue().getAsJsonObject() : new JsonObject();
-                map.put(entryId, new ModifierEntry(mod, entryId, props));
+                map.put(rawKey, new ModifierEntry(mod, entryId, props));
             }
         }
         return new Power(id, name, map);

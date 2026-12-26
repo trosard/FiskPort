@@ -2,11 +2,14 @@ package com.fiskmods.heroes.common.item.weapon;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.config.Rule;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.EntityBullet;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.BulletRegistry;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
@@ -144,6 +147,14 @@ public class ItemFirearm extends Item {
                 fired++;
             }
 
+            if (fired > 0) {
+                HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+                data.set("fiskheroes:ticks_since_gunshot", (short) 0);
+                data.setInterpolated("fiskheroes:gun_shooting_timer", 1.0F);
+                data.setInterpolated("fiskheroes:recoil", 1.0F);
+                data.markDirty();
+                ModNetworking.syncToTracking(player);
+            }
             if (maxRecoil > 1.05F) {
                 net.minecraft.world.phys.Vec3 back = player.getLookAngle().scale(-0.08 * (maxRecoil - 1.0F));
                 player.push(back.x, 0.0, back.z);

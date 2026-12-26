@@ -518,6 +518,10 @@ public abstract class Hero implements Comparable<Hero> {
         return null;
     }
 
+    public DamageProfile getDamageProfileByName(String name) {
+        return null;
+    }
+
     @Override
     public int compareTo(Hero o) {
         return this.getName().compareTo(o.getName());

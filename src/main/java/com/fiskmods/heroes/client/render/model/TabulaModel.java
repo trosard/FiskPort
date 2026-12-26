@@ -2,7 +2,10 @@ package com.fiskmods.heroes.client.render.model;
 
 import com.fiskmods.fsk.Script;
 import com.fiskmods.fsk.Var;
+import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
 import com.fiskmods.heroes.common.animation.FskAnimationRegistry;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -16,6 +19,11 @@ import net.minecraft.client.model.geom.builders.CubeListBuilder;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -23,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,9 +59,36 @@ public class TabulaModel {
     private final List<ModelPart> allBakedParts = new ArrayList<>();
     private final Map<String, List<ModelPart>> partsByName = new LinkedHashMap<>();
     private final Map<String, float[]> partBaseOffsets = new LinkedHashMap<>();
-    private final Map<String, Script> animScriptPool = new ConcurrentHashMap<>();
+    private final Map<ModelPart, float[]> partBaseScales = new IdentityHashMap<>();
+    private final Map<String, ScriptWithListener> animScriptPool = new ConcurrentHashMap<>();
 
-    private record PartNode(String uniqueName, String baseName, float rotPX, float rotPY, float rotPZ, List<PartNode> children) {}
+    private record PartNode(String uniqueName, String baseName, float rotPX, float rotPY, float rotPZ,
+                            float scaleX, float scaleY, float scaleZ, List<PartNode> children) {}
+
+    private record OutCmd(String channel, double[] args) {}
+
+    private static final class ScriptWithListener {
+        final Script script;
+        final List<OutCmd> captured = new ArrayList<>();
+        boolean firstPerson = false;
+
+        ScriptWithListener(Script script) {
+            this.script = script;
+            this.script.addListener((channel, args) -> {
+                if ("firstPerson".equals(channel)) {
+                    this.firstPerson = args.length > 0 && args[0] != 0.0;
+                } else if (!this.firstPerson
+                        && ("pivot".equals(channel) || "rotate".equals(channel) || "translate".equals(channel))) {
+                    this.captured.add(new OutCmd(channel, args.clone()));
+                }
+            });
+        }
+
+        void resetCapture() {
+            captured.clear();
+            firstPerson = false;
+        }
+    }
 
     public TabulaModel(String id, JsonObject modelJson) {
         this.id = id;
@@ -151,6 +187,7 @@ public class TabulaModel {
         this.allBakedParts.clear();
         this.partsByName.clear();
         this.partBaseOffsets.clear();
+        this.partBaseScales.clear();
         indexBakedTree(baked, tree);
         return baked;
     }
@@ -159,6 +196,12 @@ public class TabulaModel {
         for (PartNode node : nodes) {
             if (!parent.hasChild(node.uniqueName())) continue;
             ModelPart part = parent.getChild(node.uniqueName());
+            part.xScale = node.scaleX();
+            part.yScale = node.scaleY();
+            part.zScale = node.scaleZ();
+            if (node.scaleX() != 1.0F || node.scaleY() != 1.0F || node.scaleZ() != 1.0F) {
+                partBaseScales.put(part, new float[]{node.scaleX(), node.scaleY(), node.scaleZ()});
+            }
             allBakedParts.add(part);
             if (node.baseName() != null && !node.baseName().isEmpty()) {
                 partsByName.computeIfAbsent(node.baseName(), k -> new ArrayList<>()).add(part);
@@ -224,7 +267,7 @@ public class TabulaModel {
             if (showModel && p.has("children") && p.get("children").isJsonArray()) {
                 addV5Parts(child, p.getAsJsonArray("children"), counters, childNodes);
             }
-            outNodes.add(new PartNode(uniqueName, baseName, rotPX, rotPY, rotPZ, childNodes));
+            outNodes.add(new PartNode(uniqueName, baseName, rotPX, rotPY, rotPZ, 1.0F, 1.0F, 1.0F, childNodes));
         }
     }
 
@@ -254,6 +297,7 @@ public class TabulaModel {
             float[] pos = getFloatArr(c, "position", new float[]{0, 0, 0});
             float[] off = getFloatArr(c, "offset", new float[]{0, 0, 0});
             float[] rot = getFloatArr(c, "rotation", new float[]{0, 0, 0});
+            float[] sc = getFloatArr(c, "scale", new float[]{1.0F, 1.0F, 1.0F});
             int[] txOff = getIntArr(c, "txOffset", new int[]{0, 0});
             boolean txMirror = getBoolean(c, "txMirror", false);
             float mcScale = getFloat(c, "mcScale", 0.0F);
@@ -275,7 +319,7 @@ public class TabulaModel {
             if (c.has("children") && c.get("children").isJsonArray()) {
                 addV2Cubes(child, c.getAsJsonArray("children"), counters, childNodes);
             }
-            outNodes.add(new PartNode(uniqueName, baseName, pos[0], pos[1], pos[2], childNodes));
+            outNodes.add(new PartNode(uniqueName, baseName, pos[0], pos[1], pos[2], sc[0], sc[1], sc[2], childNodes));
         }
     }
 
@@ -285,11 +329,24 @@ public class TabulaModel {
         getRoot();
         for (ModelPart part : allBakedParts) {
             part.resetPose();
+            float[] sc = partBaseScales.get(part);
+            if (sc != null) {
+                part.xScale = sc[0];
+                part.yScale = sc[1];
+                part.zScale = sc[2];
+            }
         }
     }
 
     public void clearAnimationCache() {
         animScriptPool.clear();
+    }
+
+    private ScriptWithListener getPooledScript(String animKey) {
+        return animScriptPool.computeIfAbsent(animKey, k -> {
+            Script s = FskAnimationRegistry.INSTANCE.createFresh(k);
+            return s != null ? new ScriptWithListener(s) : null;
+        });
     }
 
     /**
@@ -301,10 +358,12 @@ public class TabulaModel {
         getRoot();
         if (partsByName.isEmpty()) return;
 
-        Script script = animScriptPool.computeIfAbsent(animKey, FskAnimationRegistry.INSTANCE::createFresh);
-        if (script == null) return;
+        ScriptWithListener entry = getPooledScript(animKey);
+        if (entry == null) return;
 
-        synchronized (script) {
+        synchronized (entry) {
+            entry.resetCapture();
+            Script script = entry.script;
             Map<String, Var> vars = new HashMap<>();
             script.assign("ticks", ticks);
             script.assign("data", singleValue);
@@ -314,48 +373,173 @@ public class TabulaModel {
                 }
             }
 
-            // Seed part position/rotation variables from current pose and record originals for delta application
-            Map<String, float[]> originals = new HashMap<>();
-            for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
-                String name = e.getKey();
-                ModelPart p = e.getValue().get(0);
-                originals.put(name, new float[]{p.x, p.y, p.z, p.xRot, p.yRot, p.zRot});
-                vars.put(name + "_posX", script.assign(name + "_posX", p.x));
-                vars.put(name + "_posY", script.assign(name + "_posY", p.y));
-                vars.put(name + "_posZ", script.assign(name + "_posZ", p.z));
-                vars.put(name + "_rotX", script.assign(name + "_rotX", p.xRot));
-                vars.put(name + "_rotY", script.assign(name + "_rotY", p.yRot));
-                vars.put(name + "_rotZ", script.assign(name + "_rotZ", p.zRot));
+            runPartScript(script, vars);
+        }
+    }
+
+    /**
+     * Kinematics-aware FSK animation overload matching {@code FskModelRunner} bindings
+     * ({@code limbSwing}, {@code limbSwingAmount}, {@code yaw}, {@code pitch}, {@code bodyYaw},
+     * {@code motX/Y/Z}, {@code vel}, {@code lookX/Y/Z}, {@code ticks}, {@code data}, {@code data_0..N})
+     * and applying captured {@code out "pivot"}, {@code out "rotate"}, and {@code out "translate"}
+     * commands onto {@code poseStack}.
+     */
+    public void applyFskAnimation(String animKey, JSRendererProxies.AnimationData data, LivingEntity entity,
+                                  float partialTick, float limbSwing, float limbSwingAmount, PoseStack poseStack) {
+        if (animKey == null || animKey.isEmpty()) return;
+        getRoot();
+
+        ScriptWithListener entry = getPooledScript(animKey);
+        if (entry == null) return;
+
+        synchronized (entry) {
+            entry.resetCapture();
+            Script script = entry.script;
+
+            float entityScale = 1.0F;
+            double mx = 0.0, my = 0.0, mz = 0.0;
+            float pitch = 0.0F, yaw = 0.0F, bodyYaw = 0.0F;
+            double lookX = 0.0, lookY = 0.0, lookZ = 0.0;
+            float ticks = partialTick;
+
+            if (entity != null) {
+                mx = entity.getX() - entity.xo;
+                my = entity.getY() - entity.yo;
+                mz = entity.getZ() - entity.zo;
+                Vec3 dm = entity.getDeltaMovement();
+                if (mx * mx + my * my + mz * mz < 1e-6 && dm.lengthSqr() > 1e-6) {
+                    mx = dm.x;
+                    my = dm.y;
+                    mz = dm.z;
+                }
+                Vec3 look = entity.getViewVector(partialTick);
+                lookX = look.x;
+                lookY = look.y;
+                lookZ = look.z;
+                pitch = Mth.lerp(partialTick, entity.xRotO, entity.getXRot());
+                yaw = Mth.lerp(partialTick, entity.yRotO, entity.getYRot());
+                bodyYaw = Mth.lerp(partialTick, entity.yBodyRotO, entity.yBodyRot);
+                ticks = entity.tickCount + partialTick;
+                try {
+                    HeroEntityData hData = entity.getData(ModAttachments.HERO_DATA);
+                    if (hData != null) {
+                        entityScale = Math.max(0.0625F, hData.getInterpolatedFloat("fiskheroes:scale", partialTick));
+                    }
+                } catch (Throwable ignored) {}
             }
 
-            try {
-                script.run();
-            } catch (Throwable ignored) {
-                return;
+            script.assign("data", data != null ? data.singleValue : 0.0);
+            if (data != null && data.slots != null) {
+                for (int i = 0; i < data.slots.length; i++) {
+                    script.assign("data_" + i, data.slots[i]);
+                }
             }
+            if (entity != null && (data == null || !data.isSlotLoaded(2))) {
+                script.assign("data_2", entityScale);
+            }
+            script.assign("limbSwing", limbSwing);
+            script.assign("limbSwingAmount", limbSwingAmount);
+            script.assign("ticks", ticks);
+            script.assign("pitch", pitch);
+            script.assign("yaw", yaw);
+            script.assign("bodyYaw", bodyYaw);
+            script.assign("motX", mx);
+            script.assign("motY", my);
+            script.assign("motZ", mz);
+            script.assign("vel", Math.sqrt(mx * mx + my * my + mz * mz));
+            script.assign("lookX", lookX);
+            script.assign("lookY", lookY);
+            script.assign("lookZ", lookZ);
 
-            // Apply only non-zero deltas for variables actually referenced by the script
-            for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
-                String name = e.getKey();
-                float[] orig = originals.get(name);
-                float dx = readDelta(vars, name + "_posX", orig[0]);
-                float dy = readDelta(vars, name + "_posY", orig[1]);
-                float dz = readDelta(vars, name + "_posZ", orig[2]);
-                float drx = readDelta(vars, name + "_rotX", orig[3]);
-                float dry = readDelta(vars, name + "_rotY", orig[4]);
-                float drz = readDelta(vars, name + "_rotZ", orig[5]);
-                if (Math.abs(dx) <= 1e-6F && Math.abs(dy) <= 1e-6F && Math.abs(dz) <= 1e-6F
-                        && Math.abs(drx) <= 1e-6F && Math.abs(dry) <= 1e-6F && Math.abs(drz) <= 1e-6F) {
-                    continue;
+            Map<String, Var> vars = new HashMap<>();
+            runPartScript(script, vars);
+
+            if (poseStack != null && !entry.captured.isEmpty()) {
+                applyOps(poseStack, entry.captured, entityScale);
+            }
+        }
+    }
+
+    private void runPartScript(Script script, Map<String, Var> vars) {
+        // Seed part position/rotation variables from current pose and record originals for delta application
+        Map<String, float[]> originals = new HashMap<>();
+        for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
+            String name = e.getKey();
+            ModelPart p = e.getValue().get(0);
+            originals.put(name, new float[]{p.x, p.y, p.z, p.xRot, p.yRot, p.zRot});
+            vars.put(name + "_posX", script.assign(name + "_posX", p.x));
+            vars.put(name + "_posY", script.assign(name + "_posY", p.y));
+            vars.put(name + "_posZ", script.assign(name + "_posZ", p.z));
+            vars.put(name + "_rotX", script.assign(name + "_rotX", p.xRot));
+            vars.put(name + "_rotY", script.assign(name + "_rotY", p.yRot));
+            vars.put(name + "_rotZ", script.assign(name + "_rotZ", p.zRot));
+        }
+
+        try {
+            script.run();
+        } catch (Throwable ignored) {
+            return;
+        }
+
+        // Apply only non-zero deltas for variables actually referenced by the script
+        for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
+            String name = e.getKey();
+            float[] orig = originals.get(name);
+            float dx = readDelta(vars, name + "_posX", orig[0]);
+            float dy = readDelta(vars, name + "_posY", orig[1]);
+            float dz = readDelta(vars, name + "_posZ", orig[2]);
+            float drx = readDelta(vars, name + "_rotX", orig[3]);
+            float dry = readDelta(vars, name + "_rotY", orig[4]);
+            float drz = readDelta(vars, name + "_rotZ", orig[5]);
+            if (Math.abs(dx) <= 1e-6F && Math.abs(dy) <= 1e-6F && Math.abs(dz) <= 1e-6F
+                    && Math.abs(drx) <= 1e-6F && Math.abs(dry) <= 1e-6F && Math.abs(drz) <= 1e-6F) {
+                continue;
+            }
+            for (ModelPart p : e.getValue()) {
+                p.x += dx;
+                p.y += dy;
+                p.z += dz;
+                p.xRot += drx;
+                p.yRot += dry;
+                p.zRot += drz;
+            }
+        }
+    }
+
+    private static void applyOps(PoseStack poseStack, List<OutCmd> ops, float scale) {
+        if (ops.isEmpty()) return;
+        float pivotX = 0.0F, pivotY = 0.0F, pivotZ = 0.0F;
+        boolean hasPivot = false;
+        for (OutCmd op : ops) {
+            switch (op.channel) {
+                case "pivot" -> {
+                    if (op.args.length >= 3) {
+                        pivotX = (float) op.args[0] * 0.6F * scale;
+                        pivotY = (float) op.args[1] * 1.8F * scale;
+                        pivotZ = (float) op.args[2] * 0.6F * scale;
+                        hasPivot = true;
+                    }
                 }
-                for (ModelPart p : e.getValue()) {
-                    p.x += dx;
-                    p.y += dy;
-                    p.z += dz;
-                    p.xRot += drx;
-                    p.yRot += dry;
-                    p.zRot += drz;
+                case "rotate" -> {
+                    if (op.args.length >= 4) {
+                        float deg = (float) op.args[0];
+                        float ax = (float) op.args[1];
+                        float ay = (float) op.args[2];
+                        float az = (float) op.args[3];
+                        float len = Mth.sqrt(ax * ax + ay * ay + az * az);
+                        if (Math.abs(deg) > 0.01F && len > 1e-4F) {
+                            if (hasPivot) poseStack.translate(pivotX, pivotY, pivotZ);
+                            poseStack.mulPose(new Quaternionf().fromAxisAngleDeg(new Vector3f(ax / len, ay / len, az / len), deg));
+                            if (hasPivot) poseStack.translate(-pivotX, -pivotY, -pivotZ);
+                        }
+                    }
                 }
+                case "translate" -> {
+                    if (op.args.length >= 3) {
+                        poseStack.translate((float) op.args[0] * scale, (float) op.args[1] * scale, (float) op.args[2] * scale);
+                    }
+                }
+                default -> {}
             }
         }
     }

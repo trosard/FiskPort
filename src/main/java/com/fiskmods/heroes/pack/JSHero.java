@@ -305,6 +305,7 @@ public class JSHero {
                         Object res = fn.call(null, JSPlayer.wrapPlayer(player), JSDataManager.INSTANCE);
                         return toBool(res, false);
                     } catch (Throwable ex) {
+                        reportError("keyBindFunc(" + getName() + ", " + e.getKey() + ")", ex);
                         FiskHeroes.LOGGER.debug("KeyBindFunc '{}' error on {}: {}", e.getKey(), getName(), ex.getMessage());
                         return false;
                     }
@@ -532,6 +533,12 @@ public class JSHero {
         }
 
         @Override
+        public boolean getFuncBoolean(LivingEntity entity, String name, boolean fallback) {
+            Object val = getFuncObject(entity, name);
+            return val != null ? toBool(val, fallback) : fallback;
+        }
+
+        @Override
         public DamageProfile getMeleeDamageProfile(LivingEntity entity) {
             if (damageProfiles.isEmpty()) return null;
             if (entity != null && damageProfileFn != null) {
@@ -543,6 +550,12 @@ public class JSHero {
                 } catch (Throwable ignored) {}
             }
             return damageProfiles.values().iterator().next();
+        }
+
+        @Override
+        public DamageProfile getDamageProfileByName(String name) {
+            if (name == null || damageProfiles.isEmpty()) return null;
+            return damageProfiles.get(name);
         }
     }
 }

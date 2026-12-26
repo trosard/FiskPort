@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * Loads and evaluates ALL FiskHeroes client `renderers/heroes/**` scripts across ALL domains
@@ -24,6 +25,9 @@ import java.util.function.Function;
  */
 public enum HeroRendererRegistry {
     INSTANCE;
+
+    private static final Pattern DIRECT_TEXTURE_ASSIGN =
+            Pattern.compile("\\b([A-Za-z_]\\w*)\\.texture\\s*=\\s*(\"[^\"]*\"|'[^']*')\\s*;");
 
     private final Map<String, HeroRendererSpec> specs = new ConcurrentHashMap<>();
     private final Map<String, String> rawScripts = new LinkedHashMap<>();
@@ -52,7 +56,7 @@ public enum HeroRendererRegistry {
                         externalRawScripts.put(extId, content);
                         rawScripts.put(res.domain() + ":" + after, content);
                         try {
-                            externalScripts.put(extId, JSScript.compile(content));
+                            externalScripts.put(extId, JSScript.compile(preprocessRendererJs(content)));
                         } catch (Exception ex) {
                             errors.add("external/" + extId + ": " + ex.getMessage());
                         }
@@ -148,7 +152,7 @@ public enum HeroRendererRegistry {
 
         JSScript compiled = compiledScripts.get(resolvedKey);
         if (compiled == null) {
-            compiled = JSScript.compile(src);
+            compiled = JSScript.compile(preprocessRendererJs(src));
             compiledScripts.put(resolvedKey, compiled);
         }
         Bindings bindings = JSExecutor.createBindings();
@@ -223,6 +227,11 @@ public enum HeroRendererRegistry {
             }
         }
         return bindings;
+    }
+
+    private static String preprocessRendererJs(String src) {
+        if (src == null || src.isEmpty()) return src;
+        return DIRECT_TEXTURE_ASSIGN.matcher(src).replaceAll("$1.texture.set($2);");
     }
 
     private static String normalizeScriptKey(String raw) {

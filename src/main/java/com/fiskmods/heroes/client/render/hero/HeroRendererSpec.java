@@ -11,6 +11,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -22,6 +23,7 @@ import org.openjdk.nashorn.api.scripting.JSObject;
 
 import javax.script.CompiledScript;
 import java.io.ByteArrayInputStream;
+import java.io.StringReader;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -130,8 +132,10 @@ public class HeroRendererSpec {
             Map<String, String> getterVals = evaluateGetters(entity);
             String inPath = substitute(textureTemplate, getterVals);
             if (inPath == null || inPath.isEmpty()) return null;
+            String inLower = inPath.toLowerCase(Locale.ROOT);
+            if ("null".equals(inLower) || inLower.endsWith(":null")) return null;
             if (transforms.isEmpty()) {
-                return resolveStaticPng(inPath.toLowerCase(Locale.ROOT));
+                return resolveStaticPng(inLower);
             }
             String outKey = substitute(outTemplate, getterVals);
             if (outKey == null || outKey.isEmpty()) {
@@ -424,7 +428,7 @@ public class HeroRendererSpec {
     public ResourceLocation resolveTextureKey(String key, LivingEntity entity) {
         if (key == null || key.isEmpty() || "null".equals(key)) return null;
         String raw = textures.getOrDefault(key, key);
-        if (raw == null || raw.isEmpty() || "null".equals(raw)) return null;
+        if (raw == null || raw.isEmpty() || "null".equals(raw) || raw.toLowerCase(Locale.ROOT).endsWith(":null")) return null;
         return resolveTexturePath(raw, entity);
     }
 
@@ -874,6 +878,7 @@ public class HeroRendererSpec {
     public static ResourceLocation resolveTexturePath(String rawPath, LivingEntity entity) {
         if (rawPath == null || rawPath.isEmpty()) return null;
         String lower = rawPath.toLowerCase(Locale.ROOT);
+        if ("null".equals(lower) || lower.endsWith(":null")) return null;
         if (lower.endsWith(".tx.json")) {
             TxJsonSpec txSpec = getTxJsonSpec(lower);
             if (txSpec != null) {
@@ -883,6 +888,10 @@ public class HeroRendererSpec {
                 }
                 String evaluated = txSpec.evaluate(entity);
                 if (evaluated != null && !evaluated.isEmpty() && !evaluated.equalsIgnoreCase(rawPath)) {
+                    String evalLower = evaluated.toLowerCase(Locale.ROOT);
+                    if ("null".equals(evalLower) || evalLower.endsWith(":null")) {
+                        return null;
+                    }
                     ResourceLocation res = resolveTexturePath(evaluated, entity);
                     if (res != null) return res;
                 }
@@ -911,7 +920,9 @@ public class HeroRendererSpec {
             if (jsonText == null) return Optional.empty();
 
             try {
-                JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(jsonText)).getAsJsonObject();
+                JsonReader jr = new JsonReader(new StringReader(HeroPackResourceIndex.stripBom(jsonText)));
+                jr.setLenient(true);
+                JsonObject obj = JsonParser.parseReader(jr).getAsJsonObject();
                 String template = null;
                 String outTemplate = null;
                 List<TxTransform> transforms = new ArrayList<>();
@@ -966,7 +977,25 @@ public class HeroRendererSpec {
                                 }
                                 if (!valueList.isEmpty()) fallback = valueList.get(0);
                             } else if (vEl.isJsonObject() && vEl.getAsJsonObject().has("min")) {
-                                fallback = vEl.getAsJsonObject().get("min").getAsString();
+                                JsonElement minEl = vEl.getAsJsonObject().get("min");
+                                if (minEl.isJsonPrimitive()) {
+                                    if (minEl.getAsJsonPrimitive().isNumber()) {
+                                        double d = minEl.getAsDouble();
+                                        fallback = (Double.isFinite(d) && d == Math.rint(d))
+                                                ? String.valueOf((long) d)
+                                                : String.valueOf(d);
+                                    } else {
+                                        String s = minEl.getAsString();
+                                        try {
+                                            double d = Double.parseDouble(s);
+                                            fallback = (Double.isFinite(d) && d == Math.rint(d))
+                                                    ? String.valueOf((long) d)
+                                                    : s;
+                                        } catch (NumberFormatException ex) {
+                                            fallback = s;
+                                        }
+                                    }
+                                }
                             }
                         }
                         JSObject fn = null;
@@ -1023,8 +1052,7 @@ public class HeroRendererSpec {
                             applyHueShift(base, deg / 360.0F);
                         }
                     } else if ("STITCH".equals(op)) {
-                        // Safe no-op if stitcher JSON isn't present in pack
-                        applyStitchIfPresent(base, supply);
+                        base = applyStitchIfPresent(base, supply);
                     } else {
                         NativeImage other = readImage(supply);
                         if (other != null) {
@@ -1138,9 +1166,17 @@ public class HeroRendererSpec {
             }
         }
 
-        private static void applyStitchIfPresent(NativeImage img, String rawKey) {
-            if (rawKey == null || rawKey.isEmpty()) return;
+        private record StitchEntry(int sw, int sh, int fx, int fy, int tx, int ty, List<String> transforms) {}
+
+        private static final class StitchSpec {
+            int[] dimensions;
+            final List<StitchEntry> entries = new ArrayList<>();
+        }
+
+        private static StitchSpec loadStitchSpec(String rawKey, Set<String> visited) {
+            if (rawKey == null || rawKey.isEmpty()) return null;
             String nsPath = FiskHeroes.namespace(rawKey.toLowerCase(Locale.ROOT));
+            if (!visited.add(nsPath)) return null;
             int colon = nsPath.indexOf(':');
             String domain = nsPath.substring(0, colon);
             String p = nsPath.substring(colon + 1);
@@ -1150,37 +1186,137 @@ public class HeroRendererSpec {
                 raw = HeroPackResourceIndex.INSTANCE.readString(domain, cand);
                 if (raw != null) break;
             }
-            if (raw == null) return;
-            try {
-                JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(raw)).getAsJsonObject();
-                if (!obj.has("entries") || !obj.get("entries").isJsonArray()) return;
-                // Minimal stitch copy pass when stitcher JSON is present
-                NativeImage copy = new NativeImage(img.getWidth(), img.getHeight(), false);
-                copy.copyFrom(img);
-                try {
-                    for (JsonElement el : obj.getAsJsonArray("entries")) {
-                        if (!el.isJsonObject()) continue;
-                        JsonObject e = el.getAsJsonObject();
-                        if (!e.has("src") || !e.has("dst")) continue;
-                        JsonArray srcA = e.getAsJsonArray("src");
-                        JsonArray dstA = e.getAsJsonArray("dst");
-                        if (srcA.size() < 4 || dstA.size() < 2) continue;
-                        int sx = srcA.get(0).getAsInt(), sy = srcA.get(1).getAsInt();
-                        int sw = srcA.get(2).getAsInt(), sh = srcA.get(3).getAsInt();
-                        int dx = dstA.get(0).getAsInt(), dy = dstA.get(1).getAsInt();
-                        for (int iy = 0; iy < sh; iy++) {
-                            for (int ix = 0; ix < sw; ix++) {
-                                if (sx + ix < copy.getWidth() && sy + iy < copy.getHeight()
-                                        && dx + ix < img.getWidth() && dy + iy < img.getHeight()) {
-                                    img.setPixelRGBA(dx + ix, dy + iy, copy.getPixelRGBA(sx + ix, sy + iy));
+            if (raw == null) return null;
+
+            JsonReader jr = new JsonReader(new StringReader(HeroPackResourceIndex.stripBom(raw)));
+            jr.setLenient(true);
+            JsonObject obj = JsonParser.parseReader(jr).getAsJsonObject();
+
+            StitchSpec spec = new StitchSpec();
+            if (obj.has("parent") && obj.get("parent").isJsonPrimitive()) {
+                StitchSpec parentSpec = loadStitchSpec(obj.get("parent").getAsString(), visited);
+                if (parentSpec != null) {
+                    spec.dimensions = parentSpec.dimensions;
+                    spec.entries.addAll(parentSpec.entries);
+                }
+            }
+            if (obj.has("dimensions") && obj.get("dimensions").isJsonArray()) {
+                JsonArray d = obj.getAsJsonArray("dimensions");
+                if (d.size() >= 2) {
+                    int w = d.get(0).getAsInt();
+                    int h = d.get(1).getAsInt();
+                    if (w > 0 && h > 0) {
+                        spec.dimensions = new int[]{w, h};
+                    }
+                }
+            }
+            if (obj.has("stitch") && obj.get("stitch").isJsonArray()) {
+                for (JsonElement el : obj.getAsJsonArray("stitch")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject e = el.getAsJsonObject();
+                    if (!e.has("size") || !e.has("from") || !e.has("to")) continue;
+                    if (!e.get("size").isJsonArray() || !e.get("from").isJsonArray() || !e.get("to").isJsonArray()) continue;
+                    JsonArray sizeA = e.getAsJsonArray("size");
+                    JsonArray fromA = e.getAsJsonArray("from");
+                    JsonArray toA = e.getAsJsonArray("to");
+                    if (sizeA.size() < 2 || fromA.size() < 2 || toA.size() < 2) continue;
+                    int sw = sizeA.get(0).getAsInt(), sh = sizeA.get(1).getAsInt();
+                    int fx = fromA.get(0).getAsInt(), fy = fromA.get(1).getAsInt();
+                    int tx = toA.get(0).getAsInt(), ty = toA.get(1).getAsInt();
+                    List<String> trList = Collections.emptyList();
+                    if (e.has("transforms") && e.get("transforms").isJsonArray()) {
+                        JsonArray tArr = e.getAsJsonArray("transforms");
+                        if (tArr.size() > 0) {
+                            trList = new ArrayList<>(tArr.size());
+                            for (JsonElement te : tArr) {
+                                if (te.isJsonPrimitive()) {
+                                    trList.add(te.getAsString().toUpperCase(Locale.ROOT));
                                 }
                             }
                         }
                     }
-                } finally {
-                    copy.close();
+                    spec.entries.add(new StitchEntry(sw, sh, fx, fy, tx, ty, trList));
                 }
-            } catch (Throwable ignored) {}
+            }
+            return spec;
+        }
+
+        private static void applyStitchTransform(String transform, int[] pos, int[] size) {
+            switch (transform) {
+                case "MIRROR_X", "FLIP_HORIZONTAL" -> pos[0] = size[0] - pos[0] - 1;
+                case "MIRROR_Y", "FLIP_VERTICAL" -> pos[1] = size[1] - pos[1] - 1;
+                case "ROTATE_180" -> {
+                    pos[0] = size[0] - pos[0] - 1;
+                    pos[1] = size[1] - pos[1] - 1;
+                }
+                case "ROTATE_RIGHT", "ROTATE_90" -> {
+                    int x = pos[0];
+                    int w = size[0];
+                    pos[0] = pos[1];
+                    pos[1] = x;
+                    size[0] = size[1];
+                    size[1] = w;
+                    pos[0] = size[0] - pos[0] - 1;
+                }
+                case "ROTATE_LEFT", "ROTATE_270" -> {
+                    int x = pos[0];
+                    int w = size[0];
+                    pos[0] = pos[1];
+                    pos[1] = x;
+                    size[0] = size[1];
+                    size[1] = w;
+                    pos[1] = size[1] - pos[1] - 1;
+                }
+                default -> {}
+            }
+        }
+
+        private static NativeImage applyStitchIfPresent(NativeImage base, String rawKey) {
+            if (rawKey == null || rawKey.isEmpty()) return base;
+            NativeImage out = null;
+            try {
+                StitchSpec spec = loadStitchSpec(rawKey, new HashSet<>());
+                if (spec == null || spec.entries.isEmpty()) return base;
+                int dimW = (spec.dimensions != null && spec.dimensions[0] > 0) ? spec.dimensions[0] : 64;
+                int dimH = (spec.dimensions != null && spec.dimensions[1] > 0) ? spec.dimensions[1] : 64;
+                int inW = base.getWidth();
+                int inH = base.getHeight();
+                out = new NativeImage(dimW, dimH, true);
+                int[] pos = new int[2];
+                int[] curSize = new int[2];
+                for (StitchEntry e : spec.entries) {
+                    if (e.sw <= 0 || e.sh <= 0) continue;
+                    for (int ly = 0; ly < e.sh; ly++) {
+                        int sy = e.fy + ly;
+                        if (sy < 0 || sy >= inH) continue;
+                        for (int lx = 0; lx < e.sw; lx++) {
+                            int sx = e.fx + lx;
+                            if (sx < 0 || sx >= inW) continue;
+                            pos[0] = lx;
+                            pos[1] = ly;
+                            if (!e.transforms.isEmpty()) {
+                                curSize[0] = e.sw;
+                                curSize[1] = e.sh;
+                                for (String tr : e.transforms) {
+                                    applyStitchTransform(tr, pos, curSize);
+                                }
+                            }
+                            int dx = e.tx + pos[0];
+                            int dy = e.ty + pos[1];
+                            if (dx >= 0 && dx < dimW && dy >= 0 && dy < dimH) {
+                                out.setPixelRGBA(dx, dy, base.getPixelRGBA(sx, sy));
+                            }
+                        }
+                    }
+                }
+                base.close();
+                return out;
+            } catch (Throwable ignored) {
+                if (out != null) {
+                    try { out.close(); } catch (Throwable ignored2) {}
+                }
+                return base;
+            }
         }
 
         static void clearAll() {
@@ -1192,6 +1328,9 @@ public class HeroRendererSpec {
     }
 
     private static ResourceLocation resolveStaticPng(String rawLower) {
+        if (rawLower == null || rawLower.isEmpty() || "null".equals(rawLower) || rawLower.endsWith(":null")) {
+            return null;
+        }
         return TX_RESOLVE_CACHE.computeIfAbsent(rawLower, path -> {
             String nsPath = FiskHeroes.namespace(path);
             int colon = nsPath.indexOf(':');

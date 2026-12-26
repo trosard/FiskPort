@@ -36,6 +36,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingEvent;
 import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
@@ -75,6 +76,13 @@ public class HeroEventHandler {
             data.setBool("fiskheroes:scoping", false);
             HeroPowerEngine.onPlayerLeave(sp.getUUID());
             SlowMotionHandler.updateTickRate(sp.server);
+        }
+    }
+
+    @SubscribeEvent
+    public void onLivingDeath(LivingDeathEvent event) {
+        if (!event.getEntity().level().isClientSide) {
+            HeroPowerEngine.onPlayerLeave(event.getEntity().getUUID());
         }
     }
 

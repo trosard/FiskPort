@@ -263,12 +263,12 @@ public enum HeroPackEngine {
             for (Map.Entry<String, JsonElement> e : root.getAsJsonObject("dataVars").entrySet()) {
                 String varName = e.getKey();
                 if (e.getValue().isJsonPrimitive()) {
-                    DataVarRegistry.registerDynamic(domain, varName, e.getValue().getAsString(), false);
+                    DataVarRegistry.registerDynamic(domain, varName, e.getValue().getAsString(), false, true, null);
                 } else if (e.getValue().isJsonObject()) {
                     JsonObject o = e.getValue().getAsJsonObject();
                     String type = o.has("type") ? o.get("type").getAsString() : "FLOAT";
                     boolean reset = o.has("resetWithoutSuit") && o.get("resetWithoutSuit").getAsBoolean();
-                    boolean resetOnDeath = o.has("resetOnDeath") && o.get("resetOnDeath").getAsBoolean();
+                    boolean resetOnDeath = !o.has("resetOnDeath") || !o.get("resetOnDeath").isJsonPrimitive() || o.get("resetOnDeath").getAsBoolean();
                     Object customDefault = null;
                     if (o.has("default") && o.get("default").isJsonPrimitive()) {
                         var prim = o.get("default").getAsJsonPrimitive();
