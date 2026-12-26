@@ -337,7 +337,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 if (wingsTex == null) wingsTex = spec.resolveWingsTexture(entity);
                 if (wingsTex != null) {
                     float unfold = (float) Math.max(eff.unfold, eff.progress);
-                    if (unfold < 0.05F) unfold = 1.0F;
+                    if (unfold <= 0.005F) continue;
                     renderGliderWings(poseStack, buffer, packedLight, wingsTex, unfold,
                             alpha, (float) (eff.scale > 0.01 ? eff.scale : 1.0),
                             (float) (eff.offsetX / 16.0), (float) (eff.offsetY / 16.0), (float) (eff.offsetZ / 16.0));
@@ -349,19 +349,19 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     public static void renderBoosterEffect(PoseStack poseStack, MultiBufferSource buffer,
                                            JSRendererProxies.JSEffect eff, ModelPart anchorPart,
                                            boolean mirrored, float alpha, float ageInTicks) {
-        float thrust = (float) ((eff.progress > 0.01 ? eff.progress : 1.0)
-                * (eff.speedScale > 0.01 ? eff.speedScale : 1.0));
-        float baseScale = (float) Math.max(0.25, eff.size * (eff.scale > 0.01 ? eff.scale : 1.0) * thrust);
-        if (baseScale <= 0.02F || alpha <= 0.01F) return;
+        if (eff.progress <= 0.005 || alpha <= 0.01F || eff.scale <= 0.005) return;
+        float progress = (float) Mth.clamp(eff.progress, 0.0, 1.5);
+        float effScale = (float) eff.scale;
+        float boostStretch = 1.0F + Math.max(0.0F, (float) eff.speedScale);
 
         int rgb = eff.color.set ? eff.color.value : 0xFFAA44;
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int outerA = Math.round(Mth.clamp(alpha * 0.72F, 0.05F, 1.0F) * 255.0F);
-        int coreA = Math.round(Mth.clamp(alpha * 0.95F, 0.1F, 1.0F) * 255.0F);
+        int outerA = Math.round(Mth.clamp(alpha * 0.72F * Math.min(1.0F, progress), 0.05F, 1.0F) * 255.0F);
+        int coreA = Math.round(Mth.clamp(alpha * 0.95F * Math.min(1.0F, progress), 0.1F, 1.0F) * 255.0F);
 
         float flicker = 0.88F + 0.18F * Mth.sin(ageInTicks * (1.8F + (float) eff.flutter * 0.8F));
-        float radius = 0.055F * (float) Math.max(0.6, eff.sizeX) * baseScale;
-        float length = 0.24F * (float) Math.max(0.8, eff.sizeY) * baseScale * flicker;
+        float radius = (float) Math.max(0.015, eff.sizeX / 32.0) * effScale * progress;
+        float length = (float) Math.max(0.03, eff.sizeY / 16.0) * effScale * progress * boostStretch * flicker;
 
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
@@ -398,11 +398,12 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     public static void renderLinesEffect(PoseStack poseStack, MultiBufferSource buffer,
                                          JSRendererProxies.JSEffect eff, ModelPart anchorPart,
                                          float alpha, float ageInTicks) {
-        if (alpha <= 0.01F) return;
+        if (eff.progress <= 0.005 || alpha <= 0.01F) return;
+        float prog = (float) Mth.clamp(eff.progress, 0.0, 1.0);
         int rgb = eff.color.set ? eff.color.value : 0xFF9933;
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int a = Math.round(Mth.clamp(alpha * (float) eff.alpha, 0.05F, 1.0F) * 255.0F);
-        float thick = (float) Math.max(0.012, eff.thickness * 0.018);
+        int a = Math.round(Mth.clamp(alpha * prog * (float) eff.alpha, 0.05F, 1.0F) * 255.0F);
+        float thick = (float) Math.max(0.012, eff.thickness * 0.018) * prog;
 
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);

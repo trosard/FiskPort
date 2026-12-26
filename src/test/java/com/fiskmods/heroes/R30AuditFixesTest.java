@@ -214,4 +214,19 @@ public class R30AuditFixesTest {
         JsonObject tagObj = JsonParser.parseString(Files.readString(tagFile, StandardCharsets.UTF_8)).getAsJsonObject();
         assertTrue(tagObj.has("values") && tagObj.get("values").isJsonArray(), "Invalid biome tag json");
     }
+
+    @Test
+    void testInactiveBoosterAndLinesEffectsSkipRendering() {
+        var booster = new com.fiskmods.heroes.client.render.hero.JSRendererProxies.JSEffect("fiskheroes:booster");
+        booster.progress = 0.0;
+        assertDoesNotThrow(() -> com.fiskmods.heroes.client.render.HeroSuitLayer.renderBoosterEffect(
+                null, null, booster, null, false, 1.0F, 10.0F),
+                "renderBoosterEffect must return immediately when progress == 0");
+
+        var lines = new com.fiskmods.heroes.client.render.hero.JSRendererProxies.JSEffect("fiskheroes:lines");
+        lines.progress = 0.0;
+        assertDoesNotThrow(() -> com.fiskmods.heroes.client.render.HeroSuitLayer.renderLinesEffect(
+                null, null, lines, null, 1.0F, 10.0F),
+                "renderLinesEffect must return immediately when progress == 0");
+    }
 }
