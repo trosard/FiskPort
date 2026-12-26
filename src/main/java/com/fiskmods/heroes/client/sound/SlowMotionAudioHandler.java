@@ -32,8 +32,9 @@ public class SlowMotionAudioHandler {
         if (rate >= 19.9F) return;
 
         SoundInstance orig = event.getSound();
+        boolean isHeroMoving = orig instanceof HeroMovingSound;
         if (orig == null
-                || orig instanceof TickableSoundInstance
+                || (orig instanceof TickableSoundInstance && !isHeroMoving)
                 || orig instanceof SlowMoSoundWrapper
                 || orig.getSource() == SoundSource.MUSIC
                 || orig.getSource() == SoundSource.RECORDS
@@ -42,12 +43,16 @@ public class SlowMotionAudioHandler {
         }
 
         float pitchScale = Mth.clamp(rate / 20.0F, 0.5F, 1.0F);
-        event.setSound(new SlowMoSoundWrapper(orig, pitchScale));
+        if (orig instanceof TickableSoundInstance tickable) {
+            event.setSound(new SlowMoTickableSoundWrapper(tickable, pitchScale));
+        } else {
+            event.setSound(new SlowMoSoundWrapper(orig, pitchScale));
+        }
     }
 
-    private static final class SlowMoSoundWrapper implements SoundInstance {
-        private final SoundInstance delegate;
-        private final float pitchScale;
+    private static class SlowMoSoundWrapper implements SoundInstance {
+        protected final SoundInstance delegate;
+        protected final float pitchScale;
 
         SlowMoSoundWrapper(SoundInstance delegate, float pitchScale) {
             this.delegate = delegate;
@@ -103,6 +108,38 @@ public class SlowMotionAudioHandler {
         @Override
         public CompletableFuture<AudioStream> getStream(SoundBufferLibrary soundBuffers, Sound sound, boolean looping) {
             return delegate.getStream(soundBuffers, sound, looping);
+        }
+    }
+
+    private static final class SlowMoTickableSoundWrapper extends SlowMoSoundWrapper implements TickableSoundInstance {
+        private final TickableSoundInstance tickable;
+
+        SlowMoTickableSoundWrapper(TickableSoundInstance delegate, float pitchScale) {
+            super(delegate, pitchScale);
+            this.tickable = delegate;
+        }
+
+        @Override
+        public boolean isStopped() {
+            return tickable.isStopped();
+        }
+
+        @Override
+        public void tick() {
+            tickable.tick();
+        }
+
+        @Override
+        public float getPitch() {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null) {
+                float rate = mc.level.tickRateManager().tickrate();
+                if (rate < 19.9F) {
+                    return delegate.getPitch() * Mth.clamp(rate / 20.0F, 0.5F, 1.0F);
+                }
+                return delegate.getPitch();
+            }
+            return delegate.getPitch() * pitchScale;
         }
     }
 }

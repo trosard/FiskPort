@@ -5,6 +5,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public class JSBlock {
     public static final JSBlock EMPTY = new JSBlock(null, null, null);
@@ -35,6 +36,46 @@ public class JSBlock {
     }
 
     public int metadata() {
+        if (isEmpty() || state == state.getBlock().defaultBlockState()) {
+            return 0;
+        }
+        try {
+            if (state.hasProperty(BlockStateProperties.AGE_7)) {
+                return state.getValue(BlockStateProperties.AGE_7);
+            }
+            if (state.hasProperty(BlockStateProperties.AGE_15)) {
+                return state.getValue(BlockStateProperties.AGE_15);
+            }
+            if (state.hasProperty(BlockStateProperties.AGE_4)) {
+                return state.getValue(BlockStateProperties.AGE_4);
+            }
+            if (state.hasProperty(BlockStateProperties.AGE_3)) {
+                return state.getValue(BlockStateProperties.AGE_3);
+            }
+            if (state.hasProperty(BlockStateProperties.AGE_2)) {
+                return state.getValue(BlockStateProperties.AGE_2);
+            }
+            if (state.hasProperty(BlockStateProperties.AGE_1)) {
+                return state.getValue(BlockStateProperties.AGE_1);
+            }
+            if (state.hasProperty(BlockStateProperties.POWER)) {
+                return state.getValue(BlockStateProperties.POWER);
+            }
+            if (state.hasProperty(BlockStateProperties.LEVEL)) {
+                return state.getValue(BlockStateProperties.LEVEL);
+            }
+            if (state.hasProperty(BlockStateProperties.LAYERS)) {
+                return Math.max(0, state.getValue(BlockStateProperties.LAYERS) - 1);
+            }
+            if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+                return state.getValue(BlockStateProperties.HORIZONTAL_FACING).get2DDataValue();
+            }
+            if (state.hasProperty(BlockStateProperties.FACING)) {
+                return state.getValue(BlockStateProperties.FACING).get3DDataValue();
+            }
+        } catch (Throwable ignored) {
+            return 0;
+        }
         return 0;
     }
 

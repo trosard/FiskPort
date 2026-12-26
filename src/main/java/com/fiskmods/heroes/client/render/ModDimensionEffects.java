@@ -309,11 +309,6 @@ public final class ModDimensionEffects {
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             drawEarthQuad(earthMat, -w, w, 0.0F, res, 0.75F, 1.00F);
 
-            // Crisp soft shadow edge from earth_shadow.png
-            RenderSystem.setShaderTexture(0, EARTH_SHADOW_TEXTURE);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 0.55F);
-            drawEarthQuad(earthMat, -w, w, 0.0F, 1.0F, 0.0F, 1.0F);
-
             poseStack.popPose();
 
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
@@ -321,6 +316,7 @@ public final class ModDimensionEffects {
             RenderSystem.disableBlend();
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);
+            setupFog.run();
             return true;
         }
 

@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "fiskheroes:moonshroom_cap",
+    "fiskheroes:moonshroom_stem",
+    "fiskheroes:moonshroom_bricks",
+    "fiskheroes:moonshroom_brick_stairs",
+    "fiskheroes:moonshroom_brick_slab",
+    "fiskheroes:wood_display_stand",
+    "fiskheroes:boxed_pizza"
+  ]
+}

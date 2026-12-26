@@ -16,7 +16,6 @@ import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -116,8 +115,7 @@ public class MasonryOvenBlockEntity extends BlockEntity {
             if (be.bakeProgress >= BAKE_TIME) {
                 be.bakeProgress = 0;
                 be.input = ItemStack.EMPTY;
-                ItemStack baked = new ItemStack(ModBlocks.PIZZA.get());
-                Block.popResourceFromFace(level, pos, facing, baked);
+                be.output = new ItemStack(ModBlocks.PIZZA.get());
                 level.playSound(null, pos, SoundEvents.FURNACE_FIRE_CRACKLE, SoundSource.BLOCKS, 1.0F, 1.05F);
                 if (level instanceof ServerLevel sl) {
                     sl.sendParticles(ParticleTypes.FLAME,

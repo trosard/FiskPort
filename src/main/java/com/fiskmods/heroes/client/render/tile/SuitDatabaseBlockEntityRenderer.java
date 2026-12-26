@@ -7,7 +7,9 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 
 /**
@@ -16,6 +18,12 @@ import org.joml.Matrix4f;
  */
 public class SuitDatabaseBlockEntityRenderer implements BlockEntityRenderer<SuitDatabaseBlockEntity> {
     public SuitDatabaseBlockEntityRenderer(BlockEntityRendererProvider.Context context) {
+    }
+
+    @Override
+    public AABB getRenderBoundingBox(SuitDatabaseBlockEntity be) {
+        BlockPos p = be.getBlockPos();
+        return new AABB(p.getX() - 0.5, p.getY(), p.getZ() - 0.5, p.getX() + 1.5, p.getY() + 2.0, p.getZ() + 1.5);
     }
 
     @Override

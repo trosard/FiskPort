@@ -11,6 +11,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -45,6 +46,32 @@ public class ItemLaserGun extends Item {
         if (!holdingChronos) return false;
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
         return data.getBool(KEY_SCOPING);
+    }
+
+    private static boolean isHoldingAnyScopingWeapon(Player player) {
+        return isScopingCapable(player.getMainHandItem()) || isScopingCapable(player.getOffhandItem());
+    }
+
+    private static boolean isScopingCapable(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        if (stack.is(ModItems.CHRONOS_RIFLE.get())) return true;
+        if (stack.getItem() instanceof ItemFiskTagWeapon) {
+            FiskTagWeaponRegistry.WeaponDef def = ItemFiskTagWeapon.getWeaponDef(stack);
+            return def != null && def.canScope();
+        }
+        return false;
+    }
+
+    @Override
+    public void inventoryTick(ItemStack stack, Level level, Entity entity, int slotId, boolean isSelected) {
+        super.inventoryTick(stack, level, entity, slotId, isSelected);
+        if (!level.isClientSide && entity instanceof Player player) {
+            HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+            if (data.getBool(KEY_SCOPING) && !isHoldingAnyScopingWeapon(player)) {
+                data.setBool(KEY_SCOPING, false);
+                ModNetworking.syncToTracking(player);
+            }
+        }
     }
 
     @Override

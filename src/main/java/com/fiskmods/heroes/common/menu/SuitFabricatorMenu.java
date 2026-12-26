@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.menu;
 
+import com.fiskmods.heroes.common.block.BlockSuitFabricator;
 import com.fiskmods.heroes.common.blockentity.SuitFabricatorBlockEntity;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.item.ItemSuitDrive;
@@ -11,10 +12,12 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 
 public class SuitFabricatorMenu extends AbstractContainerMenu {
     public static final int BTN_PRINT = 0;
@@ -24,6 +27,7 @@ public class SuitFabricatorMenu extends AbstractContainerMenu {
     private final SuitFabricatorBlockEntity blockEntity;
     private final Container container;
     private final ContainerData data;
+    private final ContainerLevelAccess access;
 
     public SuitFabricatorMenu(int id, Inventory playerInv, FriendlyByteBuf extraData) {
         this(id, playerInv, getBe(playerInv, extraData), new SimpleContainerData(6));
@@ -39,6 +43,9 @@ public class SuitFabricatorMenu extends AbstractContainerMenu {
         this.blockEntity = be;
         this.container = be != null ? be.getInventory() : new SimpleContainer(SuitFabricatorBlockEntity.TOTAL_SLOTS);
         this.data = data;
+        this.access = be != null && be.getLevel() != null
+                ? ContainerLevelAccess.create(be.getLevel(), be.getBlockPos())
+                : ContainerLevelAccess.NULL;
 
         // Match exact original ContainerSuitFabricator.java coordinates on 176x182 suit_fabricator.png:
         // 0..9: 2x5 ingredient grid
@@ -124,7 +131,13 @@ public class SuitFabricatorMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return container.stillValid(player);
+        if (blockEntity == null || blockEntity.isRemoved()) {
+            return false;
+        }
+        return access.evaluate((level, pos) ->
+                level.getBlockEntity(pos) == blockEntity
+                        && level.getBlockState(pos).getBlock() instanceof BlockSuitFabricator
+                        && player.distanceToSqr(Vec3.atCenterOf(pos)) <= 64.0, false);
     }
 
     @Override
@@ -148,6 +161,7 @@ public class SuitFabricatorMenu extends AbstractContainerMenu {
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == copy.getCount()) return ItemStack.EMPTY;
         }
         return copy;
     }

@@ -95,10 +95,15 @@ public class ModCreativeTabs {
                                 for (Hero h : ItemMiniSuit.getEligibleHeroes()) {
                                     output.accept(ItemMiniSuit.createForHero(h.getDefault()));
                                 }
+                            } else if (item == ModItems.TACHYON_PROTOTYPE.get() || item == ModItems.TACHYON_DEVICE.get()) {
+                                output.accept(new ItemStack(item));
+                                ItemStack charged = new ItemStack(item);
+                                ItemTachyonDevice.setCharge(charged, SHConstants.MAX_CHARGE_DEVICE);
+                                output.accept(charged);
                             } else if (item == ModItems.SUBATOMIC_BATTERY.get()) {
                                 output.accept(new ItemStack(item));
                                 ItemStack charged = new ItemStack(item);
-                                ItemTachyonDevice.setCharge(charged, SHConstants.MAX_SUBATOMIC_CHARGE);
+                                ItemSubatomicBattery.setCharge(charged, ItemSubatomicBattery.MAX_CHARGE);
                                 output.accept(charged);
                             } else if (item == ModItems.CAPTAIN_AMERICAS_SHIELD.get()) {
                                 output.accept(new ItemStack(item));

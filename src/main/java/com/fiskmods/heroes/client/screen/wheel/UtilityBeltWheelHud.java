@@ -219,15 +219,14 @@ public final class UtilityBeltWheelHud {
                 int barAlpha = Math.max(0, Math.min(255, Math.round(hl * timer * 255.0F)));
                 if (barAlpha > 4) {
                     gui.fill(-18, 8, 18, 10, (barAlpha << 24));
-                    float ready = (i == slot && data.getCooldown("gadget") > 0)
-                            ? Math.max(0.0F, 1.0F - data.getCooldown("gadget") / 12.0F)
-                            : 1.0F;
+                    float ready = getCooldownReadyFraction(data, eq, i == slot);
                     if (ready > 0.0F) {
                         gui.fill(-18, 8, -18 + Math.round(ready * 36.0F), 10, (barAlpha << 24) | 0xFFFFFF);
                     }
                 }
                 if (op > 3) {
-                    String uses = String.valueOf(eq.maxUses());
+                    int remaining = getRemainingUses(data, eq, i);
+                    String uses = (remaining <= 0 ? ChatFormatting.RED.toString() : "") + remaining;
                     gui.drawString(font, uses, 18 - font.width(uses), -2, (op << 24) | 0xFFFFFF, true);
                 }
 
@@ -251,7 +250,8 @@ public final class UtilityBeltWheelHud {
                 gui.blit(ICONS, -9, -9, eq.type().ordinalIdx * 18, 65, 18, 18, 256, 256);
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
                 if (op > 3) {
-                    String uses = String.valueOf(eq.maxUses());
+                    int remaining = getRemainingUses(data, eq, slot);
+                    String uses = (remaining <= 0 ? ChatFormatting.RED.toString() : "") + remaining;
                     gui.drawString(font, uses, 10 - font.width(uses), 1, (op << 24) | 0xFFFFFF, true);
                 }
                 gui.pose().popPose();
@@ -260,15 +260,37 @@ public final class UtilityBeltWheelHud {
                 int by = height / 2 + 14;
                 gui.fill(bx, by, bx + 18, by + 2, (op << 24));
                 gui.fill(bx, by, bx + 17, by + 1, (op << 24) | 0x3F3F3F);
-                float ready = data.getCooldown("gadget") > 0
-                        ? Math.max(0.0F, 1.0F - data.getCooldown("gadget") / 12.0F)
-                        : 1.0F;
+                float ready = getCooldownReadyFraction(data, eq, true);
                 if (ready > 0.0F) {
                     gui.fill(bx, by, bx + Math.round(ready * 17.0F), by + 1, (op << 24) | 0xFFFFFF);
                 }
                 RenderSystem.disableBlend();
             }
         }
+    }
+
+    private static float getCooldownReadyFraction(HeroEntityData data, HeroSpellEquipment.EquipmentEntry eq, boolean isSelected) {
+        int maxCd = Math.max(1, eq.maxCooldown());
+        String shortId = eq.type().id.contains(":") ? eq.type().id.substring(eq.type().id.indexOf(':') + 1) : eq.type().id;
+        int cd = data.getCooldown("gadget_" + shortId);
+        if (cd <= 0 && isSelected) {
+            cd = data.getCooldown("gadget");
+        }
+        if (cd <= 0) return 1.0F;
+        return Mth.clamp(1.0F - (float) cd / maxCd, 0.0F, 1.0F);
+    }
+
+    private static int getRemainingUses(HeroEntityData data, HeroSpellEquipment.EquipmentEntry eq, int slotIdx) {
+        String shortId = eq.type().id.contains(":") ? eq.type().id.substring(eq.type().id.indexOf(':') + 1) : eq.type().id;
+        Object rawById = data.getRaw("fiskheroes:equipment_uses_" + shortId);
+        if (rawById instanceof Number n) {
+            return Math.max(0, n.intValue());
+        }
+        Object rawBySlot = data.getRaw("fiskheroes:equipment_uses_" + slotIdx);
+        if (rawBySlot instanceof Number n) {
+            return Math.max(0, n.intValue());
+        }
+        return eq.maxUses();
     }
 
     private static String localizedGadgetName(HeroSpellEquipment.EquipmentType type) {

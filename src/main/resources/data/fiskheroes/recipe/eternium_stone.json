@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SES",
+    "EDE",
+    "SES"
+  ],
+  "key": {
+    "S": { "item": "minecraft:deepslate" },
+    "E": { "item": "fiskheroes:eternium_shard" },
+    "D": { "item": "minecraft:obsidian" }
+  },
+  "result": {
+    "id": "fiskheroes:eternium_stone",
+    "count": 4
+  }
+}

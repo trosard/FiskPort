@@ -1,1 +1,6 @@
-{ "variants": { "": { "model": "fiskheroes:block/lunar_redstone_ore" } } }
+{
+  "variants": {
+    "lit=false": { "model": "fiskheroes:block/lunar_redstone_ore" },
+    "lit=true": { "model": "fiskheroes:block/lunar_redstone_ore" }
+  }
+}

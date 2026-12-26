@@ -57,11 +57,9 @@ public final class SpeedsterTrailRenderer {
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
 
-        BufferBuilder glowBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        BufferBuilder coreBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        boolean hasGlow = false;
-        boolean hasCore = false;
-
+        // Collect all lightning segments first so glow and white-core run in TWO sequential Tesselator passes.
+        // MC 1.21.1 Tesselator shares a single ByteBufferBuilder; two concurrent begin() calls corrupt both passes!
+        List<LineCmd> lineCmds = new ArrayList<>();
         Matrix4f mat = poseStack.last().pose();
 
         for (Map.Entry<Integer, SpeedsterTrailManager.PlayerTrailState> entry : states.entrySet()) {
@@ -101,10 +99,8 @@ public final class SpeedsterTrailRenderer {
                             Vec3 e = playerPos.add(0.0, yOff + latest.getLightningOffsetY(i) * differ, 0.0);
                             float aStart = Math.max(0.0F, 1.0F - (latest.progress + partialTick) / latest.trail.fade);
                             float aEnd = Math.max(0.0F, 1.0F - ((latest.progress - 1) + partialTick) / latest.trail.fade);
-                            drawVolumetricLightningLine(glowBuf, coreBuf, mat, s, e, 5.0F, 1.0F, rgb, scale,
-                                    aStart * baseOpacity, aEnd * baseOpacity);
-                            hasGlow = true;
-                            hasCore = true;
+                            lineCmds.add(new LineCmd(s, e, 5.0F, 1.0F, rgb, scale,
+                                    aStart * baseOpacity, aEnd * baseOpacity));
                         }
 
                         // Connect consecutive trail nodes (oldest -> newest)
@@ -118,10 +114,8 @@ public final class SpeedsterTrailRenderer {
                             float aEnd = Math.max(0.0F, 1.0F - (next.progress + partialTick) / next.trail.fade);
                             if (aStart <= 0.005F && aEnd <= 0.005F) continue;
                             int segRgb = ls.isRgb ? TrailSpec.resolveColor(ls.color, true, age + j * 1.4F) : rgb;
-                            drawVolumetricLightningLine(glowBuf, coreBuf, mat, s, e, 5.0F, 1.0F, segRgb, scale,
-                                    aStart * baseOpacity, aEnd * baseOpacity);
-                            hasGlow = true;
-                            hasCore = true;
+                            lineCmds.add(new LineCmd(s, e, 5.0F, 1.0F, segRgb, scale,
+                                    aStart * baseOpacity, aEnd * baseOpacity));
                         }
                     }
                 }
@@ -138,28 +132,41 @@ public final class SpeedsterTrailRenderer {
                     float alpha = Math.max(0.0F, (1.0F - (arc.progress + partialTick) / 4.0F) * arc.opacity);
                     if (alpha <= 0.01F) continue;
                     Vec3 origin = bodyBase.add(arc.offX, arc.offY, arc.offZ);
-                    renderBranchRecursive(glowBuf, coreBuf, mat, origin, new Quaternionf(), arc.root, alpha, age);
-                    hasGlow = true;
-                    hasCore = true;
+                    collectBranchRecursive(lineCmds, origin, new Quaternionf(), arc.root, alpha, age);
                 }
             }
         }
 
-        if (hasGlow) {
-            MeshData mesh = glowBuf.build();
-            if (mesh != null) BufferUploader.drawWithShader(mesh);
-        } else {
-            MeshData mesh = glowBuf.build();
-            if (mesh != null) mesh.close();
-        }
+        if (!lineCmds.isEmpty()) {
+            Tesselator tesselator = Tesselator.getInstance();
 
-        RenderSystem.depthMask(true);
-        if (hasCore) {
-            MeshData mesh = coreBuf.build();
-            if (mesh != null) BufferUploader.drawWithShader(mesh);
-        } else {
-            MeshData mesh = coreBuf.build();
-            if (mesh != null) mesh.close();
+            // Sequential Pass 1A: 6-layer additive outer glow (depthMask false)
+            RenderSystem.depthMask(false);
+            BufferBuilder glowBuf = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+            boolean hasGlow = false;
+            for (LineCmd cmd : lineCmds) {
+                hasGlow |= drawGlowLayers(glowBuf, mat, cmd);
+            }
+            if (hasGlow) {
+                BufferUploader.drawWithShader(glowBuf.buildOrThrow());
+            } else {
+                MeshData mesh = glowBuf.build();
+                if (mesh != null) mesh.close();
+            }
+
+            // Sequential Pass 1B: Crisp white inner core (depthMask true)
+            RenderSystem.depthMask(true);
+            BufferBuilder coreBuf = tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+            boolean hasCore = false;
+            for (LineCmd cmd : lineCmds) {
+                hasCore |= drawCoreLayer(coreBuf, mat, cmd);
+            }
+            if (hasCore) {
+                BufferUploader.drawWithShader(coreBuf.buildOrThrow());
+            } else {
+                MeshData mesh = coreBuf.build();
+                if (mesh != null) mesh.close();
+            }
         }
 
         // --- Pass 2: Billboarded Trail Particles (e.g. Zoom Pink hearts) ---
@@ -178,10 +185,13 @@ public final class SpeedsterTrailRenderer {
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
-    private static void renderBranchRecursive(BufferBuilder glowBuf, BufferBuilder coreBuf, Matrix4f mat,
-                                              Vec3 origin, Quaternionf parentRot,
-                                              SpeedsterTrailManager.LightningBranch branch,
-                                              float opacity, float age) {
+    private record LineCmd(Vec3 start, Vec3 end, float lineWidth, float innerLineWidth,
+                           int rgb, float scale, float alphaStart, float alphaEnd) {}
+
+    private static void collectBranchRecursive(List<LineCmd> out,
+                                               Vec3 origin, Quaternionf parentRot,
+                                               SpeedsterTrailManager.LightningBranch branch,
+                                               float opacity, float age) {
         Quaternionf rot = new Quaternionf(parentRot);
         if (branch.rotZ != 0.0F) rot.rotateZ((float) Math.toRadians(branch.rotZ));
         if (branch.rotY != 0.0F) rot.rotateY((float) Math.toRadians(branch.rotY));
@@ -190,49 +200,60 @@ public final class SpeedsterTrailRenderer {
         Vector3f dir = new Vector3f(0.0F, branch.length, 0.0F).rotate(rot);
         Vec3 end = origin.add(dir.x, dir.y, dir.z);
         int rgb = TrailSpec.resolveColor(branch.color, branch.isRgb, age);
-        drawVolumetricLightningLine(glowBuf, coreBuf, mat, origin, end, 5.0F, 1.0F, rgb, branch.scale, opacity, opacity);
+        out.add(new LineCmd(origin, end, 5.0F, 1.0F, rgb, branch.scale, opacity, opacity));
 
         for (SpeedsterTrailManager.LightningBranch child : branch.children) {
-            renderBranchRecursive(glowBuf, coreBuf, mat, end, rot, child, opacity, age);
+            collectBranchRecursive(out, end, rot, child, opacity, age);
         }
     }
 
     /**
-     * Exact 1:1 geometric port of 1.7.10 {@code SHRenderHooks.drawLightningLine} using 6 expanding
-     * glowing box prisms + 1 crisp white core prism.
+     * Exact 1:1 geometric port of 1.7.10 {@code SHRenderHooks.drawLightningLine} glow layers (6 expanding box prisms).
      */
-    private static void drawVolumetricLightningLine(BufferBuilder glowBuf, BufferBuilder coreBuf, Matrix4f mat,
-                                                    Vec3 start, Vec3 end, float lineWidth, float innerLineWidth,
-                                                    int rgb, float scale, float alphaStart, float alphaEnd) {
-        Vec3 diff = end.subtract(start);
+    private static boolean drawGlowLayers(BufferBuilder glowBuf, Matrix4f mat, LineCmd cmd) {
+        Vec3 diff = cmd.end.subtract(cmd.start);
         float length = (float) diff.length();
-        if (length < 1e-4F) return;
+        if (length < 1e-4F) return false;
 
         Vec3 dir = diff.scale(1.0 / length);
         Vec3 ref = Math.abs(dir.y) < 0.99 ? new Vec3(0.0, 1.0, 0.0) : new Vec3(1.0, 0.0, 0.0);
         Vec3 right = dir.cross(ref).normalize();
         Vec3 up = right.cross(dir).normalize();
 
-        float cr = ((rgb >> 16) & 0xFF) / 255.0F;
-        float cg = ((rgb >> 8) & 0xFF) / 255.0F;
-        float cb = (rgb & 0xFF) / 255.0F;
+        float cr = ((cmd.rgb >> 16) & 0xFF) / 255.0F;
+        float cg = ((cmd.rgb >> 8) & 0xFF) / 255.0F;
+        float cb = (cmd.rgb & 0xFF) / 255.0F;
 
-        // 6 additive outer glow layers
         for (int layer = 0; layer < GLOW_LAYERS; layer++) {
-            float size = (float) ((innerLineWidth * 0.6 + lineWidth * layer * layer * (0.125 / GLOW_LAYERS)) * scale);
+            float size = (float) ((cmd.innerLineWidth * 0.6 + cmd.lineWidth * layer * layer * (0.125 / GLOW_LAYERS)) * cmd.scale);
             float w = size / 48.0F;
-            float a0 = alphaStart * 0.5F / GLOW_LAYERS;
-            float a1 = alphaEnd * 0.5F / GLOW_LAYERS;
-            emitPrism(glowBuf, mat, start, end, right, up, w, cr, cg, cb, a0, a1);
+            float a0 = cmd.alphaStart * 0.5F / GLOW_LAYERS;
+            float a1 = cmd.alphaEnd * 0.5F / GLOW_LAYERS;
+            emitPrism(glowBuf, mat, cmd.start, cmd.end, right, up, w, cr, cg, cb, a0, a1);
         }
+        return true;
+    }
 
-        // Crisp pure-white inner core
-        float coreW = (innerLineWidth * 0.6F * scale) / 48.0F;
-        float c0 = Math.max(alphaStart - 0.2F, 0.0F);
-        float c1 = Math.max(alphaEnd - 0.2F, 0.0F);
-        if (c0 > 0.005F || c1 > 0.005F) {
-            emitPrism(coreBuf, mat, start, end, right, up, coreW, 1.0F, 1.0F, 1.0F, c0, c1);
-        }
+    /**
+     * Crisp pure-white inner core prism matching 1.7.10 {@code SHRenderHooks.drawLightningLine}.
+     */
+    private static boolean drawCoreLayer(BufferBuilder coreBuf, Matrix4f mat, LineCmd cmd) {
+        float c0 = Math.max(cmd.alphaStart - 0.2F, 0.0F);
+        float c1 = Math.max(cmd.alphaEnd - 0.2F, 0.0F);
+        if (c0 <= 0.005F && c1 <= 0.005F) return false;
+
+        Vec3 diff = cmd.end.subtract(cmd.start);
+        float length = (float) diff.length();
+        if (length < 1e-4F) return false;
+
+        Vec3 dir = diff.scale(1.0 / length);
+        Vec3 ref = Math.abs(dir.y) < 0.99 ? new Vec3(0.0, 1.0, 0.0) : new Vec3(1.0, 0.0, 0.0);
+        Vec3 right = dir.cross(ref).normalize();
+        Vec3 up = right.cross(dir).normalize();
+
+        float coreW = (cmd.innerLineWidth * 0.6F * cmd.scale) / 48.0F;
+        emitPrism(coreBuf, mat, cmd.start, cmd.end, right, up, coreW, 1.0F, 1.0F, 1.0F, c0, c1);
+        return true;
     }
 
     private static void emitPrism(BufferBuilder buf, Matrix4f mat, Vec3 s, Vec3 e,
@@ -325,25 +346,54 @@ public final class SpeedsterTrailRenderer {
         }
     }
 
+    private static final int[] BLUR_SLOT_ORDER = {2, 3, 1, 0};
+    private static final EquipmentSlot[] EQUIP_SLOTS = {
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
+    };
+    private static final boolean[][] DEFAULT_SHOW = {
+            {true, true, false, false, false, false, false},  // HELMET
+            {false, false, true, true, true, false, false},   // CHESTPLATE
+            {false, false, true, false, false, true, true},   // LEGGINGS
+            {false, false, false, false, false, true, true}   // BOOTS
+    };
+
     private static void renderBlurAfterimages(Minecraft mc, PoseStack poseStack, Vec3 camPos,
                                               Map<Integer, SpeedsterTrailManager.PlayerTrailState> states,
                                               float partialTick) {
+        if (mc.level == null) return;
         if (blurModel == null) {
             blurModel = new HeroSuitModel(0.18F, 0.55F);
         }
         var bufferSource = mc.renderBuffers().bufferSource();
         boolean drewAny = false;
 
-        for (SpeedsterTrailManager.PlayerTrailState state : states.values()) {
+        for (Map.Entry<Integer, SpeedsterTrailManager.PlayerTrailState> entry : states.entrySet()) {
+            SpeedsterTrailManager.PlayerTrailState state = entry.getValue();
             if (state.nodes.isEmpty() || state.currentIter == null) continue;
             TrailSpec trail = state.currentTrail;
             if (trail == null || trail.blur == null) continue;
 
+            Entity ent = mc.level.getEntity(entry.getKey());
+            if (!(ent instanceof Player player)) continue;
+
             HeroIteration iter = state.currentIter;
             HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-            ResourceLocation tex = spec != null ? spec.resolveBaseTexture(mc.player, 1)
-                    : HeroTextureResolver.resolveArmorTexture(iter, EquipmentSlot.CHEST);
-            if (tex == null) continue;
+
+            net.minecraft.client.renderer.entity.EntityRenderer<?> er = mc.getEntityRenderDispatcher().getRenderer(player);
+            if (er instanceof net.minecraft.client.renderer.entity.player.PlayerRenderer pr) {
+                blurModel.copyFrom(pr.getModel());
+            }
+
+            ResourceLocation[] slotTextures = new ResourceLocation[4];
+            boolean anyTex = false;
+            for (int slotIdx : BLUR_SLOT_ORDER) {
+                if (player.getItemBySlot(EQUIP_SLOTS[slotIdx]).isEmpty()) continue;
+                ResourceLocation tex = spec != null ? spec.resolveBaseTexture(player, slotIdx)
+                        : HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                slotTextures[slotIdx] = tex;
+                if (tex != null) anyTex = true;
+            }
+            if (!anyTex) continue;
 
             int rgb = trail.blur.color;
             for (SpeedsterTrailManager.TrailNode node : state.nodes) {
@@ -356,12 +406,17 @@ public final class SpeedsterTrailRenderer {
                 poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - node.yBodyRot));
                 poseStack.scale(-0.9375F, -0.9375F, 0.9375F);
                 poseStack.translate(0.0F, -1.501F, 0.0F);
-                blurModel.applyVisibility(new boolean[]{true, true, true, true, true, true, true});
-                VertexConsumer vc = bufferSource.getBuffer(net.minecraft.client.renderer.RenderType.entityTranslucent(tex));
-                blurModel.renderToBuffer(poseStack, vc, 0xF000F0,
-                        net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, argb);
+                for (int slotIdx : BLUR_SLOT_ORDER) {
+                    ResourceLocation tex = slotTextures[slotIdx];
+                    if (tex == null) continue;
+                    boolean[] vis = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
+                    blurModel.applyVisibility(vis);
+                    VertexConsumer vc = bufferSource.getBuffer(net.minecraft.client.renderer.RenderType.entityTranslucent(tex));
+                    blurModel.renderToBuffer(poseStack, vc, 0xF000F0,
+                            net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY, argb);
+                    drewAny = true;
+                }
                 poseStack.popPose();
-                drewAny = true;
             }
         }
         if (drewAny) {

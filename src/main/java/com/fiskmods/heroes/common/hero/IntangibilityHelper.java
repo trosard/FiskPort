@@ -1,6 +1,7 @@
 package com.fiskmods.heroes.common.hero;
 
 import com.fiskmods.heroes.common.block.ModBlocks;
+import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import net.minecraft.core.BlockPos;
@@ -25,7 +26,9 @@ public final class IntangibilityHelper {
             return false;
         }
         Hero hero = HeroTracker.get(living);
-        return hero != null && hero.hasEnabledModifier(living, Modifier.INTANGIBILITY);
+        return hero != null
+                && Rule.ALLOW_INTANGIBILITY.get(living, hero)
+                && hero.hasEnabledModifier(living, Modifier.INTANGIBILITY);
     }
 
     public static boolean isAbsoluteIntangible(LivingEntity entity) {

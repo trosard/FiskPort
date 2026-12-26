@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "DED",
+    "EBE",
+    "DED"
+  ],
+  "key": {
+    "D": { "item": "fiskheroes:dwarf_star_alloy" },
+    "E": { "item": "fiskheroes:eternium_shard" },
+    "B": { "item": "fiskheroes:eternium_block" }
+  },
+  "result": {
+    "id": "fiskheroes:supercharged_eternium",
+    "count": 1
+  }
+}

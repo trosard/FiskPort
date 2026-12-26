@@ -72,6 +72,7 @@ public enum FskAnimationRegistry {
                     jr.setLenient(true);
                     JsonObject obj = JsonParser.parseReader(jr).getAsJsonObject();
                     JsonElement inputsEl = obj.get("inputs");
+                    JsonElement seqEl = obj.get("sequence");
                     if (inputsEl != null && !inputsEl.isJsonNull()) {
                         List<String> inputKeys = new ArrayList<>();
                         if (inputsEl.isJsonArray()) {
@@ -82,16 +83,64 @@ public enum FskAnimationRegistry {
                             }
                         } else if (inputsEl.isJsonObject()) {
                             // Sequenced animation map: {"0": "domain:part1", "1": "domain:part2"}
+                            Map<Double, String> ordered = new TreeMap<>();
+                            List<String> unordered = new ArrayList<>();
                             for (Map.Entry<String, JsonElement> ie : inputsEl.getAsJsonObject().entrySet()) {
                                 if (ie.getValue() != null && ie.getValue().isJsonPrimitive()) {
-                                    inputKeys.add(ie.getValue().getAsString());
+                                    try {
+                                        ordered.put(Double.parseDouble(ie.getKey()), ie.getValue().getAsString());
+                                    } catch (NumberFormatException nfe) {
+                                        unordered.add(ie.getValue().getAsString());
+                                    }
                                 }
                             }
+                            inputKeys.addAll(ordered.values());
+                            inputKeys.addAll(unordered);
                         }
                         if (!inputKeys.isEmpty()) {
+                            // Check optional "sequence" timing block (maps stage index/key -> [start, end] or weight)
+                            Map<Integer, double[]> seqWindows = new LinkedHashMap<>();
+                            if (seqEl != null && seqEl.isJsonArray()) {
+                                JsonArray seqArr = seqEl.getAsJsonArray();
+                                double cursor = 0.0;
+                                double total = 0.0;
+                                for (JsonElement se : seqArr) {
+                                    if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
+                                        total += Math.max(0.0, se.getAsDouble());
+                                    }
+                                }
+                                if (total > 0.0) {
+                                    for (int i = 0; i < seqArr.size(); i++) {
+                                        JsonElement se = seqArr.get(i);
+                                        if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
+                                            double w = Math.max(0.0, se.getAsDouble()) / total;
+                                            seqWindows.put(i, new double[]{cursor, cursor + w});
+                                            cursor += w;
+                                        }
+                                    }
+                                }
+                            } else if (seqEl != null && seqEl.isJsonObject()) {
+                                for (Map.Entry<String, JsonElement> se : seqEl.getAsJsonObject().entrySet()) {
+                                    try {
+                                        int idx = Integer.parseInt(se.getKey());
+                                        if (se.getValue().isJsonArray()) {
+                                            JsonArray arr = se.getValue().getAsJsonArray();
+                                            if (arr.size() >= 2) {
+                                                seqWindows.put(idx, new double[]{arr.get(0).getAsDouble(), arr.get(1).getAsDouble()});
+                                            }
+                                        }
+                                    } catch (NumberFormatException ignored) {}
+                                }
+                            }
+
                             StringBuilder combined = new StringBuilder();
+                            boolean hasWindows = !seqWindows.isEmpty();
+                            if (hasWindows) {
+                                combined.append("{_seq_orig_data} = {data}\n");
+                            }
                             boolean ok = true;
-                            for (String rawInp : inputKeys) {
+                            for (int i = 0; i < inputKeys.size(); i++) {
+                                String rawInp = inputKeys.get(i);
                                 String inpKey = normalizeKey(rawInp);
                                 String src = rawSources.get(inpKey);
                                 if (src == null) {
@@ -99,7 +148,18 @@ public enum FskAnimationRegistry {
                                     ok = false;
                                     break;
                                 }
-                                combined.append(src).append('\n');
+                                double[] win = seqWindows.get(i);
+                                if (win != null && win[1] > win[0]) {
+                                    String span = String.format(Locale.ROOT, "%.6f", win[1] - win[0]);
+                                    String start = String.format(Locale.ROOT, "%.6f", win[0]);
+                                    combined.append("{data} = clamp(({_seq_orig_data} - ").append(start).append(") / ").append(span).append(", 0.0, 1.0)\n");
+                                    combined.append(src).append('\n');
+                                } else {
+                                    if (hasWindows) {
+                                        combined.append("{data} = {_seq_orig_data}\n");
+                                    }
+                                    combined.append(src).append('\n');
+                                }
                             }
                             if (ok) {
                                 String finalSrc = combined.toString();

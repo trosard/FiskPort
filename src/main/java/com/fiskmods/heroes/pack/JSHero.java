@@ -226,6 +226,9 @@ public class JSHero {
                             subId = rawModKey.substring(bar + 1).toLowerCase(Locale.ROOT);
                         }
                         String normModId = FiskHeroes.namespace(modId.toLowerCase(Locale.ROOT));
+                        if (subId == null) {
+                            subId = normModId;
+                        }
                         Map<String, Set<String>> trigMap = new LinkedHashMap<>();
                         parseSoundTriggers(me.getValue().getAsJsonObject(), trigMap);
                         if (!trigMap.isEmpty()) {
@@ -248,11 +251,13 @@ public class JSHero {
         for (Map.Entry<String, JsonElement> te : obj.entrySet()) {
             JsonElement val = te.getValue();
             if (val == null || val.isJsonNull()) continue;
-            Set<String> events = out.computeIfAbsent(te.getKey().toUpperCase(Locale.ROOT), k -> new LinkedHashSet<>());
+            String trigKey = te.getKey().toUpperCase(Locale.ROOT);
             if (val.isJsonPrimitive()) {
+                Set<String> events = out.computeIfAbsent(trigKey, k -> new LinkedHashSet<>());
                 String s = val.getAsString();
                 if (!s.isEmpty()) events.add(s);
             } else if (val.isJsonArray()) {
+                Set<String> events = out.computeIfAbsent(trigKey, k -> new LinkedHashSet<>());
                 for (JsonElement item : val.getAsJsonArray()) {
                     if (item != null && item.isJsonPrimitive()) {
                         String s = item.getAsString();

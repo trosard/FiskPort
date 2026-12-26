@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.hero;
 
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.google.gson.JsonElement;
@@ -71,7 +72,11 @@ public final class HeroSpellEquipment {
         }
     }
 
-    public record SpellEntry(SpellType type, String sequence, int maxCooldown, float damage) {}
+    public record SpellEntry(SpellType type, String sequence, int maxCooldown, float damage, DamageProfile damageProfile) {
+        public SpellEntry(SpellType type, String sequence, int maxCooldown, float damage) {
+            this(type, sequence, maxCooldown, damage, new DamageProfile(damage));
+        }
+    }
 
     public enum EquipmentType {
         FISTS(0, "fiskheroes:fists", "Fists", 0, 0),
@@ -130,6 +135,7 @@ public final class HeroSpellEquipment {
                 String seq = st.defaultSequence;
                 int cd = st.defaultCooldown;
                 float dmg = st.defaultDamage;
+                DamageProfile profile = null;
                 if (e.getValue().isJsonObject()) {
                     JsonObject o = e.getValue().getAsJsonObject();
                     if (o.has("sequence") && o.get("sequence").isJsonPrimitive()) {
@@ -140,12 +146,16 @@ public final class HeroSpellEquipment {
                     }
                     if (o.has("damageProfile") && o.get("damageProfile").isJsonObject()) {
                         JsonObject dp = o.getAsJsonObject("damageProfile");
+                        profile = DamageProfile.fromJson(dp);
                         if (dp.has("damage") && dp.get("damage").isJsonPrimitive()) {
                             dmg = dp.get("damage").getAsFloat();
                         }
                     }
                 }
-                list.add(new SpellEntry(st, seq, cd, dmg));
+                if (profile == null) {
+                    profile = new DamageProfile(dmg);
+                }
+                list.add(new SpellEntry(st, seq, cd, dmg, profile));
             }
         }
         return list;

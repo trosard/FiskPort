@@ -265,7 +265,7 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND) {
             return mc.player;
         }
-        return mc.player;
+        return null;
     }
 
     private static float[] resolveIconUv(ResourceLocation tex) {

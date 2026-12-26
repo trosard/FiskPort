@@ -14,6 +14,7 @@ import com.fiskmods.heroes.common.item.ModCreativeTabs;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.menu.ModMenus;
 import com.fiskmods.heroes.common.network.ModNetworking;
+import com.fiskmods.heroes.common.recipe.ModRecipes;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import com.fiskmods.heroes.pack.HeroPackEngine;
 import net.minecraft.resources.ResourceLocation;
@@ -32,7 +33,7 @@ import java.nio.file.Path;
 public class FiskHeroes {
     public static final String MODID = "fiskheroes";
     public static final String NAME = "FiskPort";
-    public static final String VERSION = "2.4.0-r32";
+    public static final String VERSION = "2.4.0-r33";
     public static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
     public FiskHeroes(IEventBus modEventBus, ModContainer modContainer) {
@@ -47,6 +48,7 @@ public class FiskHeroes {
         ModItems.register(modEventBus);
         ModEntities.register(modEventBus);
         ModMenus.register(modEventBus);
+        ModRecipes.register(modEventBus);
         ModCreativeTabs.register(modEventBus);
         ModNetworking.register(modEventBus);
 

@@ -5,6 +5,8 @@ import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.SimpleContainer;
@@ -14,6 +16,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -99,6 +102,18 @@ public class SuitIteratorMenu extends AbstractContainerMenu {
                             ? old.withHeroType(target.getName())
                             : new ModDataComponents.HeroSuitComponent(target.getName(), 0, false, 0);
                     s.set(ModDataComponents.HERO_SUIT.get(), updated);
+                    CustomData customData = s.get(DataComponents.CUSTOM_DATA);
+                    if (customData != null && !customData.isEmpty()) {
+                        CompoundTag tag = customData.copyTag();
+                        if (tag.contains("HeroType")) {
+                            tag.remove("HeroType");
+                            if (tag.isEmpty()) {
+                                s.remove(DataComponents.CUSTOM_DATA);
+                            } else {
+                                s.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -137,6 +152,7 @@ public class SuitIteratorMenu extends AbstractContainerMenu {
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == copy.getCount()) return ItemStack.EMPTY;
         }
         return copy;
     }

@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.item.weapon;
 
 import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.entity.EntityColdBall;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
@@ -62,12 +63,12 @@ public class ItemColdGun extends Item {
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
         if (!level.isClientSide) {
-            float baseDmg = Rule.DMG_COLDGUN.get();
+            float baseDmg = Rule.DMG_COLDGUN.get(player, HeroTracker.get(player));
             byte mode = getFireMode(stack);
             int cooldown;
             switch (mode) {
                 case MODE_FREEZE_GRENADE -> {
-                    EntityColdBall grenade = new EntityColdBall(level, player, baseDmg * 1.25F);
+                    EntityColdBall grenade = new EntityColdBall(level, player, baseDmg * 1.25F, true);
                     grenade.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
                     grenade.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.4F, 0.8F);
                     level.addFreshEntity(grenade);

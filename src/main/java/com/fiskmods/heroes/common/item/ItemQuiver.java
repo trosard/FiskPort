@@ -28,7 +28,10 @@ public class ItemQuiver extends ItemVariantSimple {
     }
 
     public static boolean isArrow(ItemStack stack) {
-        return !stack.isEmpty() && (stack.is(Items.ARROW) || stack.is(ModItems.TRICK_ARROW.get()));
+        return !stack.isEmpty() && (stack.is(Items.ARROW)
+                || stack.is(Items.TIPPED_ARROW)
+                || stack.is(Items.SPECTRAL_ARROW)
+                || stack.is(ModItems.TRICK_ARROW.get()));
     }
 
     public static NonNullList<ItemStack> loadContents(ItemStack quiverStack) {
@@ -53,13 +56,22 @@ public class ItemQuiver extends ItemVariantSimple {
 
     private static ItemStack findQuiverStack(Player player) {
         if (player == null) return ItemStack.EMPTY;
+        ItemStack firstQuiver = ItemStack.EMPTY;
         for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
             ItemStack s = player.getInventory().getItem(i);
             if (s.getItem() instanceof ItemQuiver) {
-                return s;
+                if (firstQuiver.isEmpty()) {
+                    firstQuiver = s;
+                }
+                NonNullList<ItemStack> items = loadContents(s);
+                for (ItemStack slot : items) {
+                    if (isArrow(slot)) {
+                        return s;
+                    }
+                }
             }
         }
-        return ItemStack.EMPTY;
+        return firstQuiver;
     }
 
     public static ItemStack getSelectedArrowPreview(Player player) {

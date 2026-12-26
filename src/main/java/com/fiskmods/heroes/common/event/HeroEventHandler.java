@@ -9,7 +9,11 @@ import com.fiskmods.heroes.common.hero.*;
 import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.pack.HeroPackEngine;
 import com.google.gson.JsonObject;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
@@ -23,10 +27,12 @@ import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SwordItem;
+import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -36,6 +42,7 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -65,6 +72,8 @@ public class HeroEventHandler {
             if (data.getBool("fiskheroes:slow_motion")) {
                 data.setBool("fiskheroes:slow_motion", false);
             }
+            data.setBool("fiskheroes:scoping", false);
+            HeroPowerEngine.onPlayerLeave(sp.getUUID());
             SlowMotionHandler.updateTickRate(sp.server);
         }
     }
@@ -72,6 +81,7 @@ public class HeroEventHandler {
     @SubscribeEvent
     public void onPlayerClone(PlayerEvent.Clone event) {
         if (!event.isWasDeath()) return;
+        HeroPowerEngine.onPlayerLeave(event.getEntity().getUUID());
         HeroEntityData data = event.getEntity().getData(ModAttachments.HERO_DATA);
         for (String key : DataVarRegistry.getResetOnDeathKeys()) {
             Object def = DataVarRegistry.getDefaultValue(key);
@@ -86,8 +96,14 @@ public class HeroEventHandler {
         data.setFloat("fiskheroes:beam_shooting", 0.0F);
         data.setBool("fiskheroes:aiming", false);
         data.setBool("fiskheroes:scoping", false);
-        data.setFloat("fiskheroes:flight_roll_timer", 0.0F);
+        data.setInterpolated("fiskheroes:flight_roll_timer", 0.0F);
+        data.setInterpolated("fiskheroes:barrel_roll_timer", 0.0F);
         data.setByte("fiskheroes:flight_roll_dir", (byte) 0);
+        data.setInt("fiskheroes:grab_id", -1);
+        data.setInt("fiskheroes:grabbed_by", -1);
+        data.setBool("fiskheroes:lightsout", false);
+        data.setInt("fiskheroes:lightsout_id", -1);
+        data.setByte("fiskheroes:teleport_delay", (byte) 0);
         if (event.getEntity() instanceof ServerPlayer sp) {
             SlowMotionHandler.updateTickRate(sp.server);
             ModNetworking.syncToPlayer(sp, sp);
@@ -118,18 +134,40 @@ public class HeroEventHandler {
     }
 
     @SubscribeEvent
+    public void onEntityTick(EntityTickEvent.Post event) {
+        if (event.getEntity() instanceof LivingEntity living && !(living instanceof Player)) {
+            for (EquipmentSlot slot : HeroTracker.ARMOR_SLOTS) {
+                ItemStack st = living.getItemBySlot(slot);
+                if (!st.isEmpty() && st.getItem() instanceof ItemHeroArmor) {
+                    HeroPowerEngine.tickLivingEntity(living);
+                    break;
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
     public void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
         LivingEntity entity = event.getEntity();
         DamageSource source = event.getSource();
+        boolean isMelee = !source.is(DamageTypeTags.IS_PROJECTILE)
+                && !source.is(DamageTypeTags.IS_EXPLOSION)
+                && source.getDirectEntity() instanceof LivingEntity;
 
-        // Absolutely intangible attackers cannot deal melee damage (matching ModifierIntangibility.damageDealt)
-        if (source.getDirectEntity() instanceof LivingEntity attacker
-                && Rule.ALLOW_INTANGIBILITY.get(attacker, HeroTracker.get(attacker))
-                && IntangibilityHelper.isAbsoluteIntangible(attacker)
-                && !source.is(DamageTypeTags.IS_PROJECTILE)
-                && !source.is(DamageTypeTags.IS_EXPLOSION)) {
-            event.setCanceled(true);
-            return;
+        // Absolutely intangible or shadowform attackers cannot deal melee damage
+        if (isMelee && source.getDirectEntity() instanceof LivingEntity attacker) {
+            Hero attackerHero = HeroTracker.get(attacker);
+            if (attackerHero != null) {
+                if (Rule.ALLOW_INTANGIBILITY.get(attacker, attackerHero) && IntangibilityHelper.isAbsoluteIntangible(attacker)) {
+                    event.setCanceled(true);
+                    return;
+                }
+                if (attackerHero.hasEnabledModifier(attacker, Modifier.SHADOWFORM)
+                        && attacker.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:shadowform")) {
+                    event.setCanceled(true);
+                    return;
+                }
+            }
         }
 
         Hero hero = HeroTracker.get(entity);
@@ -137,10 +175,11 @@ public class HeroEventHandler {
 
         if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
 
+        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+
         // Intangibility cancels suffocation & fall; absolute intangibility (Vision) also cancels melee/projectile/explosion/fire
         if (Rule.ALLOW_INTANGIBILITY.get(entity, hero) && IntangibilityHelper.isIntangible(entity)) {
-            if (source.is(net.minecraft.world.damagesource.DamageTypes.IN_WALL)
-                    || source.is(DamageTypeTags.IS_FALL)) {
+            if (source.is(DamageTypes.IN_WALL) || source.is(DamageTypeTags.IS_FALL)) {
                 event.setCanceled(true);
                 return;
             }
@@ -154,6 +193,33 @@ public class HeroEventHandler {
             }
         }
 
+        // Shadowform cancels suffocation, melee, projectile, and fire damage
+        if (hero.hasEnabledModifier(entity, Modifier.SHADOWFORM) && data.getBool("fiskheroes:shadowform")) {
+            if (source.is(DamageTypes.IN_WALL)
+                    || isMelee
+                    || source.is(DamageTypeTags.IS_PROJECTILE)
+                    || source.is(DamageTypeTags.IS_FIRE)) {
+                event.setCanceled(true);
+                return;
+            }
+        }
+
+        // Tiny size melee dodge chance (scale < 0.25 vs non-player melee attacker, 2/3 chance to dodge)
+        if (isMelee && !(source.getDirectEntity() instanceof Player)) {
+            ModifierEntry sizeMod = hero.getEnabledModifier(entity, Modifier.SIZE_MANIPULATION);
+            if (sizeMod != null) {
+                float scale = data.getFloat("fiskheroes:scale");
+                float maxSize = sizeMod.getFloat("maxSize", 1.0F);
+                if (scale > 0.0F && scale < 0.25F && scale < maxSize && entity.getRandom().nextInt(3) != 0) {
+                    if (entity.invulnerableTime == 0) {
+                        entity.invulnerableTime = 5;
+                    }
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+        }
+
         // Fire immunity
         if (hero.hasEnabledModifier(entity, Modifier.FIRE_IMMUNITY) && source.is(DamageTypeTags.IS_FIRE)) {
             event.setCanceled(true);
@@ -162,7 +228,8 @@ public class HeroEventHandler {
 
         // Projectile immunity, barrel-roll dodge, & arrow catching
         if (source.is(DamageTypeTags.IS_PROJECTILE)) {
-            if (entity.getData(ModAttachments.HERO_DATA).getFloat("fiskheroes:flight_roll_timer") > 0.2F) {
+            if (data.getFloat("fiskheroes:flight_roll_timer") > 0.2F
+                    || Math.abs(data.getFloat("fiskheroes:barrel_roll_timer")) > 0.2F) {
                 event.setCanceled(true);
                 return;
             }
@@ -170,17 +237,27 @@ public class HeroEventHandler {
                 event.setCanceled(true);
                 return;
             }
-            if (hero.hasEnabledModifier(entity, Modifier.ARROW_CATCHING) && !entity.isShiftKeyDown()) {
-                event.setCanceled(true);
-                return;
-            }
-        }
-
-        // Damage immunity by FiskHeroes damage type
-        for (ModifierEntry entry : hero.getEnabledModifiers(entity)) {
-            if (entry.modifier == Modifier.DAMAGE_IMMUNITY) {
-                String dt = entry.getString("damageType", "");
-                if (matchesDamageType(source, dt)) {
+            ModifierEntry catchEntry = hero.getEnabledModifier(entity, Modifier.ARROW_CATCHING);
+            if (catchEntry != null && !entity.isShiftKeyDown() && source.getDirectEntity() instanceof AbstractArrow arrow) {
+                ItemStack held = entity.getMainHandItem();
+                boolean holdingHeavy = held.getItem() instanceof AxeItem || held.getItem() instanceof TridentItem;
+                Vec3 toArrow = arrow.position().subtract(entity.getEyePosition());
+                double len = toArrow.length();
+                boolean fromFront = len < 1e-4 || entity.getLookAngle().dot(toArrow.scale(1.0 / len)) > 0.25;
+                if (!holdingHeavy && fromFront) {
+                    if (!entity.level().isClientSide) {
+                        if (entity instanceof Player p && !p.getAbilities().instabuild) {
+                            ItemStack caught = arrow.getPickupItemStackOrigin().copy();
+                            if (caught.isEmpty()) caught = new ItemStack(Items.ARROW);
+                            if (!p.getInventory().add(caught)) {
+                                p.drop(caught, false);
+                            }
+                        }
+                        arrow.discard();
+                        if (!ModNetworking.dispatchModifierSound(entity, catchEntry, "CATCH", false)) {
+                            entity.level().playSound(null, entity.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.7F, 1.4F);
+                        }
+                    }
                     event.setCanceled(true);
                     return;
                 }
@@ -193,6 +270,7 @@ public class HeroEventHandler {
         LivingEntity entity = event.getEntity();
         Hero hero = HeroTracker.get(entity);
         DamageSource source = event.getSource();
+        final float originalAmount = event.getOriginalDamage();
         float amount = event.getNewDamage();
 
         // Attacker-side ARROW_DAMAGE attribute & Suit Augmentor Track 5 (+8%/lvl arrow/power mastery)
@@ -218,9 +296,17 @@ public class HeroEventHandler {
             if (attackerHero != null) {
                 meleeProfile = attackerHero.getMeleeDamageProfile(attacker);
                 if (meleeProfile != null) {
+                    int hitCooldown = meleeProfile.getIntProperty("HIT_COOLDOWN", -1);
+                    if (hitCooldown == 0) {
+                        entity.invulnerableTime = 0;
+                    } else if (hitCooldown > 0) {
+                        entity.invulnerableTime = Math.min(entity.invulnerableTime, hitCooldown);
+                    }
                     int ignite = meleeProfile.getIntProperty("IGNITE", 0);
                     if (ignite > 0) {
                         entity.igniteForSeconds(ignite);
+                    } else if (meleeProfile.getBoolProperty("COOK_ENTITY", false)) {
+                        entity.igniteForSeconds(5);
                     }
                     float addKb = meleeProfile.getFloatProperty("ADD_KNOCKBACK", 0.0F);
                     if (addKb > 0.0F) {
@@ -238,6 +324,7 @@ public class HeroEventHandler {
                             sl.addFreshEntity(bolt);
                         }
                     }
+                    meleeProfile.applyEffects(entity);
                 }
 
                 HeroEntityData aData = attacker.getData(ModAttachments.HERO_DATA);
@@ -297,12 +384,19 @@ public class HeroEventHandler {
             if (!source.is(DamageTypeTags.BYPASSES_ARMOR)) {
                 Tier tier = hero.getEffectiveTier(entity);
                 if (tier != null) {
-                    double reduction = Math.min(0.95, Math.max(0.0, tier.getProtection()));
+                    double reduction = Math.min(0.95, Math.max(0.0, tier.getProtection(entity, hero)));
                     if (Rule.DURABILITY_SCALED_PROT.get(entity, hero)) {
                         reduction *= computeAverageArmorDurabilityFraction(entity);
                     }
                     amount *= (float) (1.0 - reduction);
                 }
+            }
+
+            // Shadowform takes 2x explosion damage
+            if (hero.hasEnabledModifier(entity, Modifier.SHADOWFORM)
+                    && data.getBool("fiskheroes:shadowform")
+                    && source.is(DamageTypeTags.IS_EXPLOSION)) {
+                amount *= 2.0F;
             }
 
             // Shield integrity, cooldown, directional coverage & active blocking mitigation
@@ -321,7 +415,8 @@ public class HeroEventHandler {
                 float pitchOffset = covObj != null && covObj.has("pitchOffset") ? covObj.get("pitchOffset").getAsFloat() : 0.0F;
 
                 boolean blocking = data.getBool("fiskheroes:shield_blocking");
-                boolean inCone = true;
+                // Default false: environmental damage with null source position (fall/drown/poison/wither/void/etc.) is never blocked!
+                boolean inCone = false;
                 Vec3 srcPos = source.getSourcePosition();
                 if (srcPos != null) {
                     Vec3 diff = srcPos.subtract(entity.getEyePosition());
@@ -365,7 +460,7 @@ public class HeroEventHandler {
                     if (!entity.level().isClientSide) {
                         ModNetworking.dispatchModifierSound(entity, shieldEntry, "DEFLECT", false);
                         if (newShieldDmg >= 1.0F) {
-                            data.setBool("fiskheroes:shield", false);
+                            // Keep shield state intact if player just needs to wait out shield_cooldown; lock blocking
                             data.setBool("fiskheroes:shield_blocking", false);
                             data.setFloat("fiskheroes:shield_damage", 0.0F);
                             data.set("fiskheroes:shield_cooldown", (short) cooldownTicks);
@@ -376,21 +471,30 @@ public class HeroEventHandler {
                 }
             }
 
-            // Resistance / Weakness / Fire Resistance / Thorns modifiers (exposing melee profile types if present)
+            // Immunity / Resistance / Weakness / Fire Resistance / Thorns modifiers (exposing melee profile types if present)
             final float[] amountRef = {amount};
             final DamageProfile activeMelee = meleeProfile;
             Runnable evalModifiers = () -> {
                 for (ModifierEntry entry : hero.getEnabledModifiers(entity)) {
-                    if (entry.modifier == Modifier.DAMAGE_RESISTANCE) {
+                    if (entry.modifier == Modifier.DAMAGE_IMMUNITY) {
                         String dt = entry.getString("damageType", "");
-                        if (matchesDamageType(source, dt)) {
+                        float frac = getDamageTypeFraction(source, dt);
+                        if (frac > 0.0F) {
+                            amountRef[0] *= Math.max(0.0F, 1.0F - frac);
+                        }
+                    } else if (entry.modifier == Modifier.DAMAGE_RESISTANCE) {
+                        String dt = entry.getString("damageType", "");
+                        float frac = getDamageTypeFraction(source, dt);
+                        if (frac > 0.0F) {
                             float factor = entry.getFloat("factor", 0.5F);
-                            amountRef[0] *= Math.max(0.0F, 1.0F - factor);
+                            amountRef[0] *= Math.max(0.0F, 1.0F - factor * frac);
                         }
                     } else if (entry.modifier == Modifier.DAMAGE_WEAKNESS) {
                         String dt = entry.getString("damageType", "");
-                        if (matchesDamageType(source, dt)) {
-                            amountRef[0] *= entry.getFloat("factor", 2.0F);
+                        float frac = getDamageTypeFraction(source, dt);
+                        if (frac > 0.0F) {
+                            float factor = entry.getFloat("factor", 2.0F);
+                            amountRef[0] *= Math.max(0.0F, 1.0F + (factor - 1.0F) * frac);
                         }
                     } else if (entry.modifier == Modifier.FIRE_RESISTANCE && source.is(DamageTypeTags.IS_FIRE)) {
                         amountRef[0] *= 0.5F;
@@ -400,12 +504,12 @@ public class HeroEventHandler {
                         Entity attacker = source.getDirectEntity();
                         if (attacker instanceof LivingEntity livingAttacker && attacker != entity) {
                             float factor = entry.getFloat("factor", 0.25F);
-                            livingAttacker.hurt(entity.damageSources().thorns(entity), Math.max(1.0F, amountRef[0] * factor));
+                            livingAttacker.hurt(entity.damageSources().thorns(entity), Math.max(1.0F, originalAmount * factor));
                         }
                     }
                 }
             };
-            if (activeMelee != null && DamageProfile.getActiveDamageTypes().isEmpty()) {
+            if (activeMelee != null && DamageProfile.getActiveDamageTypeMap().isEmpty()) {
                 DamageProfile.runWithTypes(activeMelee, evalModifiers);
             } else {
                 evalModifiers.run();
@@ -464,11 +568,12 @@ public class HeroEventHandler {
             event.setCanceled(true);
             return;
         }
-        double fallRes = hero.getAttributeProfile(entity).compute(ArmorAttribute.FALL_RESISTANCE, 0.0, hero.getEffectiveTier(entity));
-        fallRes += HeroPowerEngine.getAugmentTrackLevel(entity, 4) * 1.5;
-        if (fallRes > 0.0) {
-            float reducedDist = (float) Math.max(0.0, event.getDistance() - fallRes * 2.5);
-            event.setDistance(reducedDist);
+        // Only apply multiplicative (op-1 / op-2) FALL_RESISTANCE here; op-0 is already applied to Attributes.SAFE_FALL_DISTANCE!
+        double fallReduction = hero.getAttributeProfile(entity).computeFallReductionFraction();
+        if (fallReduction >= 1.0 - 1e-4) {
+            event.setCanceled(true);
+        } else if (fallReduction > 0.0) {
+            event.setDamageMultiplier(event.getDamageMultiplier() * (float) (1.0 - fallReduction));
         }
     }
 
@@ -487,10 +592,63 @@ public class HeroEventHandler {
         return count > 0 ? Math.min(1.0, Math.max(0.0, sum / count)) : 1.0;
     }
 
+    private static boolean isSharpWeapon(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (stack.getItem() instanceof SwordItem || stack.getItem() instanceof AxeItem || stack.getItem() instanceof TridentItem) {
+            return true;
+        }
+        String key = stack.getItem().getDescriptionId().toLowerCase(Locale.ROOT);
+        return key.contains("sword") || key.contains("blade") || key.contains("axe")
+                || key.contains("knife") || key.contains("dagger") || key.contains("katana")
+                || key.contains("spear") || key.contains("claw") || key.contains("machete")
+                || key.contains("scimitar") || key.contains("trident");
+    }
+
+    private static boolean isDirectMeleeAttack(DamageSource source) {
+        if (source.is(DamageTypeTags.IS_PROJECTILE)
+                || source.is(DamageTypeTags.IS_FIRE)
+                || source.is(DamageTypeTags.IS_EXPLOSION)
+                || source.is(DamageTypeTags.IS_FALL)
+                || source.is(DamageTypeTags.IS_DROWNING)
+                || source.is(DamageTypeTags.IS_FREEZING)
+                || source.is(DamageTypeTags.IS_LIGHTNING)
+                || source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)
+                || source.is(DamageTypes.MAGIC)
+                || source.is(DamageTypes.INDIRECT_MAGIC)
+                || source.is(DamageTypes.WITHER)
+                || source.is(DamageTypes.STARVE)
+                || source.is(DamageTypes.IN_WALL)
+                || source.is(DamageTypes.CRAMMING)
+                || source.is(DamageTypes.SONIC_BOOM)
+                || source.is(DamageTypes.CACTUS)
+                || source.is(DamageTypes.THORNS)
+                || source.is(DamageTypes.FELL_OUT_OF_WORLD)) {
+            return false;
+        }
+        return source.getDirectEntity() instanceof LivingEntity;
+    }
+
+    private static float getDamageTypeFraction(DamageSource source, String fiskDamageType) {
+        if (fiskDamageType == null || fiskDamageType.isEmpty()) return 0.0F;
+        String upper = fiskDamageType.toUpperCase(Locale.ROOT);
+        float profileFrac = DamageProfile.getActiveTypeFraction(upper);
+        if (profileFrac > 0.0F) {
+            return profileFrac;
+        }
+        if (!DamageProfile.getActiveDamageTypeMap().isEmpty()) {
+            // An explicit DamageProfile is active; only match fallback vanilla tags for environmental types
+            if ("BLUNT".equals(upper) || "SHARP".equals(upper) || "ADAMANTIUM".equals(upper)
+                    || "HULK".equals(upper) || "SAITAMA".equals(upper)) {
+                return 0.0F;
+            }
+        }
+        return matchesDamageType(source, upper) ? 1.0F : 0.0F;
+    }
+
     private static boolean matchesDamageType(DamageSource source, String fiskDamageType) {
         if (fiskDamageType == null || fiskDamageType.isEmpty()) return false;
         String upper = fiskDamageType.toUpperCase(Locale.ROOT);
-        if (DamageProfile.getActiveDamageTypes().contains(upper)) {
+        if (DamageProfile.getActiveTypeFraction(upper) > 0.0F) {
             return true;
         }
         return switch (upper) {
@@ -507,8 +665,15 @@ public class HeroEventHandler {
                     source.is(DamageTypeTags.WITCH_RESISTANT_TO) || source.is(DamageTypeTags.IS_LIGHTNING);
             case "KRYPTONITE", "BLUE_KRYPTONITE", "ETERNIUM", "MINERAL" ->
                     source.is(DamageTypes.MAGIC) || source.is(DamageTypes.WITHER);
-            case "BLUNT", "SHARP", "ADAMANTIUM", "HULK", "SAITAMA" ->
-                    !source.is(DamageTypeTags.IS_PROJECTILE) && !source.is(DamageTypeTags.IS_FIRE) && !source.is(DamageTypeTags.IS_EXPLOSION);
+            case "SHARP" -> isDirectMeleeAttack(source)
+                    && source.getDirectEntity() instanceof LivingEntity attacker
+                    && (isSharpWeapon(attacker.getMainHandItem())
+                    || attacker.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:blade"));
+            case "BLUNT" -> isDirectMeleeAttack(source)
+                    && source.getDirectEntity() instanceof LivingEntity attacker
+                    && !isSharpWeapon(attacker.getMainHandItem())
+                    && !attacker.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:blade");
+            case "ADAMANTIUM", "HULK", "SAITAMA" -> isDirectMeleeAttack(source);
             default -> false;
         };
     }

@@ -1,13 +1,19 @@
 package com.fiskmods.heroes.client.render.hero;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.pack.HeroPackResourceIndex;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.fiskmods.heroes.pack.js.JSExecutor;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
@@ -15,8 +21,10 @@ import net.minecraft.world.item.ItemStack;
 import org.openjdk.nashorn.api.scripting.JSObject;
 
 import javax.script.CompiledScript;
+import java.io.ByteArrayInputStream;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Runtime renderer specification built by executing a FiskHeroes `renderers/heroes/**.js` script.
@@ -36,53 +44,120 @@ public class HeroRendererSpec {
 
     private static final Map<String, Optional<ResourceLocation>> TX_RESOLVE_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<TxJsonSpec>> TX_JSON_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Optional<ResourceLocation>> TX_GENERATED_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<ResourceLocation>> ITEM_ICON_CACHE = new ConcurrentHashMap<>();
+    private static final Pattern DATAVAR_KEY_PATTERN = Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]+$");
 
-    private record TxGetter(String name, JSObject keyFunc, String fallbackValue) {}
+    private record TxTransform(String operation, String supplyTemplate) {}
+
+    private record TxGetter(String name, JSObject keyFunc, String dataVarKey, List<String> valueList, String fallbackValue) {}
 
     private static final class TxJsonSpec {
         final String textureTemplate;
+        final String outTemplate;
+        final List<TxTransform> transforms;
         final Map<String, String> vars;
         final List<TxGetter> getters;
 
-        TxJsonSpec(String textureTemplate, Map<String, String> vars, List<TxGetter> getters) {
+        TxJsonSpec(String textureTemplate, String outTemplate, List<TxTransform> transforms,
+                   Map<String, String> vars, List<TxGetter> getters) {
             this.textureTemplate = textureTemplate;
+            this.outTemplate = outTemplate;
+            this.transforms = transforms;
             this.vars = vars;
             this.getters = getters;
         }
 
-        String evaluate(LivingEntity entity) {
-            if (textureTemplate == null || textureTemplate.isEmpty()) return null;
-            String out = textureTemplate;
+        private String substitute(String template, Map<String, String> getterVals) {
+            if (template == null || template.isEmpty()) return null;
+            String out = template;
             for (Map.Entry<String, String> v : vars.entrySet()) {
                 out = out.replace("<" + v.getKey() + ">", v.getValue());
             }
-            if (!getters.isEmpty()) {
-                JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
-                for (TxGetter g : getters) {
-                    String val = g.fallbackValue();
-                    if (jsEnt != null && g.keyFunc() != null) {
-                        try {
-                            Object r = g.keyFunc().call(null, jsEnt);
-                            if (r != null) {
-                                if (r instanceof Double d) {
-                                    if (d == Math.rint(d) && Double.isFinite(d)) {
-                                        val = String.valueOf((int) d.doubleValue());
-                                    } else {
-                                        val = String.valueOf(r);
-                                    }
-                                } else {
-                                    val = String.valueOf(r);
-                                }
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                    if (val != null) {
-                        out = out.replace("<" + g.name() + ">", val);
-                    }
+            for (Map.Entry<String, String> gv : getterVals.entrySet()) {
+                if (gv.getValue() != null) {
+                    out = out.replace("<" + gv.getKey() + ">", gv.getValue());
                 }
             }
             return out;
+        }
+
+        Map<String, String> evaluateGetters(LivingEntity entity) {
+            Map<String, String> getterVals = new LinkedHashMap<>();
+            if (getters.isEmpty()) return getterVals;
+            JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
+            HeroEntityData data = entity != null ? entity.getData(ModAttachments.HERO_DATA) : null;
+            float pt = JSEntity.getRenderPartialTick();
+
+            for (TxGetter g : getters) {
+                String val = g.fallbackValue();
+                if (g.dataVarKey() != null && data != null) {
+                    try {
+                        float f = data.getInterpolatedFloat(g.dataVarKey(), pt);
+                        if (!g.valueList().isEmpty()) {
+                            int idx = Mth.clamp(Math.round(f * (g.valueList().size() - 1)), 0, g.valueList().size() - 1);
+                            val = g.valueList().get(idx);
+                        } else {
+                            val = (f == Math.rint(f)) ? String.valueOf((int) f) : String.valueOf(f);
+                        }
+                    } catch (Throwable ignored) {}
+                } else if (jsEnt != null && g.keyFunc() != null) {
+                    try {
+                        Object r = g.keyFunc().call(null, jsEnt);
+                        if (r != null) {
+                            if (r instanceof Double d) {
+                                if (d == Math.rint(d) && Double.isFinite(d)) {
+                                    val = String.valueOf((int) d.doubleValue());
+                                } else {
+                                    val = String.valueOf(r);
+                                }
+                            } else {
+                                val = String.valueOf(r);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                getterVals.put(g.name(), val);
+            }
+            return getterVals;
+        }
+
+        String evaluate(LivingEntity entity) {
+            return substitute(textureTemplate, evaluateGetters(entity));
+        }
+
+        ResourceLocation evaluateToResource(LivingEntity entity) {
+            Map<String, String> getterVals = evaluateGetters(entity);
+            String inPath = substitute(textureTemplate, getterVals);
+            if (inPath == null || inPath.isEmpty()) return null;
+            if (transforms.isEmpty()) {
+                return resolveStaticPng(inPath.toLowerCase(Locale.ROOT));
+            }
+            String outKey = substitute(outTemplate, getterVals);
+            if (outKey == null || outKey.isEmpty()) {
+                StringBuilder sb = new StringBuilder(inPath);
+                for (TxTransform t : transforms) {
+                    sb.append('|').append(t.operation()).append(':').append(substitute(t.supplyTemplate(), getterVals));
+                }
+                outKey = sb.toString();
+            }
+            String cacheKey = outKey.toLowerCase(Locale.ROOT);
+            Optional<ResourceLocation> cached = TX_GENERATED_CACHE.get(cacheKey);
+            if (cached != null) {
+                return cached.orElse(null);
+            }
+            List<TxTransform> resolvedTransforms = new ArrayList<>(transforms.size());
+            for (TxTransform t : transforms) {
+                resolvedTransforms.add(new TxTransform(t.operation(), substitute(t.supplyTemplate(), getterVals)));
+            }
+            ResourceLocation generated = TxDynamicTextureHelper.generate(cacheKey, inPath, resolvedTransforms);
+            if (generated != null) {
+                TX_GENERATED_CACHE.put(cacheKey, Optional.of(generated));
+                return generated;
+            }
+            ResourceLocation fallbackIn = resolveStaticPng(inPath.toLowerCase(Locale.ROOT));
+            TX_GENERATED_CACHE.put(cacheKey, Optional.ofNullable(fallbackIn));
+            return fallbackIn;
         }
     }
 
@@ -98,10 +173,14 @@ public class HeroRendererSpec {
     private JSObject renderFunc;
 
     public record BeamOriginSpec(double x, double y, double z, int color, float radius) {}
+    public record BeamOriginSpecEx(double x, double y, double z, int color, float radius,
+                                   String anchor, double fpX, double fpY, double fpZ, boolean hasFirstPerson) {}
 
     public final Map<String, JSRendererProxies.JSResource> animations = new LinkedHashMap<>();
+    private final Map<String, Double> defaultAnimPriorities = new LinkedHashMap<>();
     public final Map<String, String> animationEvents = new LinkedHashMap<>();
     public final List<JSRendererProxies.JSEffect> effects = new ArrayList<>();
+    public final List<JSRendererProxies.EffectSnapshot> renderQueue = new ArrayList<>();
     public final Map<String, JSRendererProxies.JSProperty> properties = new LinkedHashMap<>();
     public final Map<String, List<JSRendererProxies.JSProperty>> propertiesByType = new LinkedHashMap<>();
     public final List<JSRendererProxies.JSProperty> trailProperties = new ArrayList<>();
@@ -140,6 +219,10 @@ public class HeroRendererSpec {
         if (fn instanceof JSObject js && js.isFunction()) {
             this.renderFunc = js;
         }
+    }
+
+    public boolean hasTextureFunc() {
+        return this.textureFunc != null;
     }
 
     public boolean hasRenderFunc() {
@@ -214,11 +297,18 @@ public class HeroRendererSpec {
     }
 
     public void addCustomAnimation(String key, Object anim) {
-        if (anim instanceof JSRendererProxies.JSResource res) {
-            animations.put(key, res);
-            sortedAnimations = null;
+        JSRendererProxies.JSResource res = null;
+        if (anim instanceof JSRendererProxies.JSResource r) {
+            res = r;
         } else if (anim instanceof String s) {
-            animations.put(key, new JSRendererProxies.JSResource("ANIMATION", s));
+            res = new JSRendererProxies.JSResource("ANIMATION", s);
+        }
+        if (res != null) {
+            Double overrideP = findDefaultAnimPriority(key);
+            if (overrideP != null && res.priority == 0.0) {
+                res.priority = overrideP;
+            }
+            animations.put(key, res);
             sortedAnimations = null;
         }
     }
@@ -228,7 +318,30 @@ public class HeroRendererSpec {
         sortedAnimations = null;
     }
 
-    public void reprioritizeDefaultAnimation(String key, double priority) {}
+    public void reprioritizeDefaultAnimation(String key, double priority) {
+        if (key == null || key.isEmpty()) return;
+        String upper = key.toUpperCase(Locale.ROOT);
+        defaultAnimPriorities.put(upper, priority);
+        for (Map.Entry<String, JSRendererProxies.JSResource> entry : animations.entrySet()) {
+            String ek = entry.getKey().toUpperCase(Locale.ROOT);
+            if (ek.equals(upper) || ek.equals("BASIC." + upper) || ek.endsWith("." + upper)) {
+                entry.getValue().priority = priority;
+            }
+        }
+        sortedAnimations = null;
+    }
+
+    private Double findDefaultAnimPriority(String key) {
+        if (key == null || defaultAnimPriorities.isEmpty()) return null;
+        String upper = key.toUpperCase(Locale.ROOT);
+        Double exact = defaultAnimPriorities.get(upper);
+        if (exact != null) return exact;
+        int dot = upper.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < upper.length()) {
+            return defaultAnimPriorities.get(upper.substring(dot + 1));
+        }
+        return null;
+    }
 
     public void addAnimationEvent(String key, Object event) {
         if (key == null || event == null) return;
@@ -247,8 +360,10 @@ public class HeroRendererSpec {
     // --- Runtime queries used by HeroSuitLayer, HeroEffectsLayer, FskModelRunner ---
 
     public void invokeRender(LivingEntity entity, String renderLayer, boolean isFirstPersonArm) {
+        renderQueue.clear();
         for (JSRendererProxies.JSEffect e : effects) {
             e.resetRenderState();
+            e.renderQueueRef = renderQueue;
         }
         if (renderFunc == null || entity == null) return;
         try {
@@ -262,8 +377,14 @@ public class HeroRendererSpec {
         if (textureFunc != null) {
             try {
                 Object res = textureFunc.call(null, JSEntity.wrap(entity), slotName);
-                if (res != null) key = String.valueOf(res);
-            } catch (Throwable ignored) {}
+                // Honor an explicit null return from JS setTexture (do NOT fall back to layer1/layer2!)
+                if (res == null || "null".equals(String.valueOf(res))) {
+                    return null;
+                }
+                key = String.valueOf(res);
+            } catch (Throwable ignored) {
+                return null;
+            }
         }
         if (key == null || "null".equals(key)) {
             key = slotIndex == 2 ? "layer2" : "layer1";
@@ -346,6 +467,100 @@ public class HeroRendererSpec {
             return prop.color.value;
         }
         return defaultRgb;
+    }
+
+    public String getBeamAnchor(String propName, String fallback) {
+        if (propName == null || propName.isEmpty()) return fallback;
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType(propName);
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            if (prop.anchor != null && prop.anchor.part != null && !prop.anchor.part.isEmpty()) {
+                return prop.anchor.part;
+            }
+        }
+        return fallback;
+    }
+
+    public List<BeamOriginSpecEx> getBeamConstellationEx(String propName) {
+        if (propName == null || propName.isEmpty()) return Collections.emptyList();
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType(propName);
+        if (props.isEmpty()) return Collections.emptyList();
+        int fallbackRgb = getBeamColor(propName, 0xFFC462);
+        for (int i = props.size() - 1; i >= 0; i--) {
+            JSRendererProxies.JSProperty prop = props.get(i);
+            int rgb = (prop.color.set || prop.color.value != 0xFFFFFF) ? prop.color.value : fallbackRgb;
+            if (prop.constellationResource != null && !prop.constellationResource.beamEntries.isEmpty()) {
+                List<BeamOriginSpecEx> out = new ArrayList<>(prop.constellationResource.beamEntries.size());
+                for (JSRendererProxies.BeamEntry be : prop.constellationResource.beamEntries) {
+                    float radius = (float) Math.max(0.015, Math.max(be.sx(), be.sy()) * 0.03);
+                    double fpX = be.hasFirstPerson() ? be.firstPerson()[0] / 16.0 : 0.0;
+                    double fpY = be.hasFirstPerson() ? be.firstPerson()[1] / 16.0 : 0.0;
+                    double fpZ = be.hasFirstPerson() ? be.firstPerson()[2] / 16.0 : 0.0;
+                    out.add(new BeamOriginSpecEx(be.ox() / 16.0, be.oy() / 16.0, be.oz() / 16.0,
+                            rgb, radius, be.anchor(), fpX, fpY, fpZ, be.hasFirstPerson()));
+                }
+                return out;
+            }
+            if (prop.constellationKey != null && !prop.constellationKey.isEmpty()) {
+                List<BeamOriginSpecEx> jsonSpecs = loadBeamConstellationJsonEx(prop.constellationKey, rgb);
+                if (!jsonSpecs.isEmpty()) return jsonSpecs;
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private static List<BeamOriginSpecEx> loadBeamConstellationJsonEx(String rawKey, int rgb) {
+        try {
+            String ns = FiskHeroes.namespace(rawKey.toLowerCase(Locale.ROOT));
+            int colon = ns.indexOf(':');
+            String domain = ns.substring(0, colon);
+            String p = ns.substring(colon + 1);
+            String[] candidates = p.endsWith(".json")
+                    ? new String[]{p}
+                    : new String[]{"renderers/beams/" + p + ".json", "models/beams/" + p + ".json", p + ".json"};
+            String json = null;
+            for (String cand : candidates) {
+                json = HeroPackResourceIndex.INSTANCE.readString(domain, cand);
+                if (json != null) break;
+            }
+            if (json == null) return Collections.emptyList();
+            JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+            if (!obj.has("beams") || !obj.get("beams").isJsonArray()) return Collections.emptyList();
+            List<BeamOriginSpecEx> out = new ArrayList<>();
+            for (JsonElement el : obj.getAsJsonArray("beams")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject b = el.getAsJsonObject();
+                double ox = 0, oy = 0, oz = 0;
+                if (b.has("offset") && b.get("offset").isJsonArray()) {
+                    var arr = b.getAsJsonArray("offset");
+                    if (arr.size() > 0) ox = arr.get(0).getAsDouble();
+                    if (arr.size() > 1) oy = arr.get(1).getAsDouble();
+                    if (arr.size() > 2) oz = arr.get(2).getAsDouble();
+                }
+                double fpX = 0, fpY = 0, fpZ = 0;
+                boolean hasFp = false;
+                if (b.has("firstPerson") && b.get("firstPerson").isJsonArray()) {
+                    var arr = b.getAsJsonArray("firstPerson");
+                    if (arr.size() >= 3) {
+                        fpX = arr.get(0).getAsDouble() / 16.0;
+                        fpY = arr.get(1).getAsDouble() / 16.0;
+                        fpZ = arr.get(2).getAsDouble() / 16.0;
+                        hasFp = true;
+                    }
+                }
+                String anchor = b.has("anchor") && b.get("anchor").isJsonPrimitive()
+                        ? b.get("anchor").getAsString() : null;
+                float radius = 0.055F;
+                if (b.has("size") && b.get("size").isJsonArray()) {
+                    var arr = b.getAsJsonArray("size");
+                    if (arr.size() > 0) radius = (float) Math.max(0.015, arr.get(0).getAsDouble() * 0.03);
+                }
+                out.add(new BeamOriginSpecEx(ox / 16.0, oy / 16.0, oz / 16.0, rgb, radius, anchor, fpX, fpY, fpZ, hasFp));
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return Collections.emptyList();
+        }
     }
 
     public List<BeamOriginSpec> getBeamConstellation(String propName) {
@@ -433,15 +648,20 @@ public class HeroRendererSpec {
     }
 
     public float resolveOpacity(LivingEntity entity, float fallback) {
+        return resolveOpacity(entity, "CHESTPLATE", fallback);
+    }
+
+    public float resolveOpacity(LivingEntity entity, String renderLayer, float fallback) {
         List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:opacity");
         if (props.isEmpty()) return fallback;
         JSEntity jsEnt = entity != null ? JSEntity.wrap(entity) : null;
+        String layer = (renderLayer != null && !renderLayer.isEmpty()) ? renderLayer : "CHESTPLATE";
         float result = fallback;
         boolean found = false;
         for (JSRendererProxies.JSProperty prop : props) {
             if (prop.opacityFunc != null && jsEnt != null) {
                 try {
-                    Object res = prop.opacityFunc.call(null, jsEnt, "CHESTPLATE");
+                    Object res = prop.opacityFunc.call(null, jsEnt, layer);
                     if (res instanceof Number n) {
                         float val = Mth.clamp(n.floatValue(), 0.0F, 1.0F);
                         result = found ? result * val : val;
@@ -503,6 +723,11 @@ public class HeroRendererSpec {
             }
         }
         return fallback;
+    }
+
+    public JSRendererProxies.JSProperty getForcefieldProperty() {
+        List<JSRendererProxies.JSProperty> props = getPropertiesByType("fiskheroes:forcefield");
+        return props.isEmpty() ? null : props.get(props.size() - 1);
     }
 
     public boolean hasForcefield(LivingEntity entity) {
@@ -652,6 +877,10 @@ public class HeroRendererSpec {
         if (lower.endsWith(".tx.json")) {
             TxJsonSpec txSpec = getTxJsonSpec(lower);
             if (txSpec != null) {
+                if (!txSpec.transforms.isEmpty()) {
+                    ResourceLocation dyn = txSpec.evaluateToResource(entity);
+                    if (dyn != null) return dyn;
+                }
                 String evaluated = txSpec.evaluate(entity);
                 if (evaluated != null && !evaluated.isEmpty() && !evaluated.equalsIgnoreCase(rawPath)) {
                     ResourceLocation res = resolveTexturePath(evaluated, entity);
@@ -684,6 +913,8 @@ public class HeroRendererSpec {
             try {
                 JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(jsonText)).getAsJsonObject();
                 String template = null;
+                String outTemplate = null;
+                List<TxTransform> transforms = new ArrayList<>();
                 if (obj.has("texture")) {
                     JsonElement texEl = obj.get("texture");
                     if (texEl.isJsonPrimitive()) {
@@ -692,6 +923,21 @@ public class HeroRendererSpec {
                         JsonObject texObj = texEl.getAsJsonObject();
                         if (texObj.has("in") && texObj.get("in").isJsonPrimitive()) {
                             template = texObj.get("in").getAsString();
+                        }
+                        if (texObj.has("out") && texObj.get("out").isJsonPrimitive()) {
+                            outTemplate = texObj.get("out").getAsString();
+                        }
+                        if (texObj.has("transform") && texObj.get("transform").isJsonArray()) {
+                            for (JsonElement te : texObj.getAsJsonArray("transform")) {
+                                if (!te.isJsonObject()) continue;
+                                JsonObject tObj = te.getAsJsonObject();
+                                if (tObj.has("operation") && tObj.get("operation").isJsonPrimitive()) {
+                                    String op = tObj.get("operation").getAsString().toUpperCase(Locale.ROOT);
+                                    String supply = tObj.has("supply") && tObj.get("supply").isJsonPrimitive()
+                                            ? tObj.get("supply").getAsString() : "";
+                                    transforms.add(new TxTransform(op, supply));
+                                }
+                            }
                         }
                     }
                 }
@@ -710,34 +956,239 @@ public class HeroRendererSpec {
                         JsonObject gObj = e.getValue().getAsJsonObject();
                         String gName = e.getKey();
                         String fallback = "0";
+                        List<String> valueList = new ArrayList<>();
                         if (gObj.has("values")) {
                             JsonElement vEl = gObj.get("values");
-                            if (vEl.isJsonArray() && vEl.getAsJsonArray().size() > 0) {
-                                fallback = vEl.getAsJsonArray().get(0).getAsString();
+                            if (vEl.isJsonArray()) {
+                                JsonArray arr = vEl.getAsJsonArray();
+                                for (JsonElement item : arr) {
+                                    if (item.isJsonPrimitive()) valueList.add(item.getAsString());
+                                }
+                                if (!valueList.isEmpty()) fallback = valueList.get(0);
                             } else if (vEl.isJsonObject() && vEl.getAsJsonObject().has("min")) {
                                 fallback = vEl.getAsJsonObject().get("min").getAsString();
                             }
                         }
                         JSObject fn = null;
+                        String dataVarKey = null;
                         if (gObj.has("key") && gObj.get("key").isJsonPrimitive()) {
-                            String keyExpr = gObj.get("key").getAsString();
-                            try {
-                                CompiledScript cs = JSExecutor.compile("function _g(entity){return (" + keyExpr + ");} _g;");
-                                Object fnObj = cs.eval(JSExecutor.createBindings());
-                                if (fnObj instanceof JSObject js && js.isFunction()) {
-                                    fn = js;
-                                }
-                            } catch (Throwable ignored) {}
+                            String keyExpr = gObj.get("key").getAsString().trim();
+                            if (DATAVAR_KEY_PATTERN.matcher(keyExpr).matches()) {
+                                dataVarKey = keyExpr;
+                            } else {
+                                try {
+                                    CompiledScript cs = JSExecutor.compile("function _g(entity){return (" + keyExpr + ");} _g;");
+                                    Object fnObj = cs.eval(JSExecutor.createBindings());
+                                    if (fnObj instanceof JSObject js && js.isFunction()) {
+                                        fn = js;
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
                         }
-                        getters.add(new TxGetter(gName, fn, fallback));
+                        getters.add(new TxGetter(gName, fn, dataVarKey, valueList, fallback));
                     }
                 }
                 if (template != null) {
-                    return Optional.of(new TxJsonSpec(template, vars, getters));
+                    return Optional.of(new TxJsonSpec(template, outTemplate, transforms, vars, getters));
                 }
             } catch (Throwable ignored) {}
             return Optional.empty();
         }).orElse(null);
+    }
+
+    /**
+     * Lazy client-only helper so headless JUnit tests that call {@link HeroRendererSpec}
+     * never touch {@code Minecraft.getInstance()} or {@code DynamicTexture}.
+     */
+    private static final class TxDynamicTextureHelper {
+        private static final Map<String, DynamicTexture> REGISTERED = new ConcurrentHashMap<>();
+
+        static ResourceLocation generate(String cacheKey, String inPath, List<TxTransform> transforms) {
+            try {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc == null || mc.getTextureManager() == null) return null;
+
+                NativeImage base = readImage(inPath);
+                if (base == null) return null;
+
+                for (TxTransform t : transforms) {
+                    String op = t.operation();
+                    String supply = t.supplyTemplate();
+                    if ("HUE".equals(op)) {
+                        float deg = 0.0F;
+                        try {
+                            deg = Float.parseFloat(supply);
+                        } catch (NumberFormatException ignored) {}
+                        if (Math.abs(deg) > 0.001F) {
+                            applyHueShift(base, deg / 360.0F);
+                        }
+                    } else if ("STITCH".equals(op)) {
+                        // Safe no-op if stitcher JSON isn't present in pack
+                        applyStitchIfPresent(base, supply);
+                    } else {
+                        NativeImage other = readImage(supply);
+                        if (other != null) {
+                            try {
+                                applyBinaryOp(base, other, op);
+                            } finally {
+                                other.close();
+                            }
+                        }
+                    }
+                }
+
+                String sanitized = cacheKey.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./:-]", "_");
+                String nsPath = FiskHeroes.namespace(sanitized);
+                int colon = nsPath.indexOf(':');
+                String domain = nsPath.substring(0, colon);
+                String p = "dynamic_tx/" + nsPath.substring(colon + 1) + ".png";
+                ResourceLocation rl = ResourceLocation.fromNamespaceAndPath(domain, p);
+
+                DynamicTexture old = REGISTERED.remove(cacheKey);
+                if (old != null) old.close();
+                DynamicTexture dyn = new DynamicTexture(base);
+                mc.getTextureManager().register(rl, dyn);
+                REGISTERED.put(cacheKey, dyn);
+                return rl;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private static NativeImage readImage(String rawPath) {
+            if (rawPath == null || rawPath.isEmpty()) return null;
+            String nsPath = FiskHeroes.namespace(rawPath.toLowerCase(Locale.ROOT));
+            int colon = nsPath.indexOf(':');
+            String domain = nsPath.substring(0, colon);
+            String p = nsPath.substring(colon + 1);
+            String png = p.endsWith(".png") ? p : p + ".png";
+            String[] candidates = png.startsWith("textures/")
+                    ? new String[]{png}
+                    : new String[]{"textures/heroes/" + png, "textures/" + png, "textures/fisktag/" + png};
+            for (String cand : candidates) {
+                byte[] bytes = HeroPackResourceIndex.INSTANCE.readBytes(domain, cand);
+                if (bytes != null && bytes.length > 0) {
+                    try {
+                        return NativeImage.read(new ByteArrayInputStream(bytes));
+                    } catch (Throwable ignored) {}
+                }
+            }
+            return null;
+        }
+
+        private static void applyBinaryOp(NativeImage src, NativeImage other, String op) {
+            int w = Math.min(src.getWidth(), other.getWidth());
+            int h = Math.min(src.getHeight(), other.getHeight());
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int s = src.getPixelRGBA(x, y);
+                    int o = other.getPixelRGBA(x, y);
+                    int out = switch (op) {
+                        case "XOR" -> ((o >>> 24) & 0xFF) > 0 ? 0 : s;
+                        case "OR" -> ((o >>> 24) & 0xFF) > 0 ? o : s;
+                        case "AND" -> (s & 0xFF000000) | (s & 0x00FFFFFF) | (o & 0x00FFFFFF);
+                        case "MULTIPLY" -> blendChannelOp(s, o, false);
+                        case "ADD" -> blendChannelOp(s, o, true);
+                        default -> s;
+                    };
+                    src.setPixelRGBA(x, y, out);
+                }
+            }
+        }
+
+        private static int blendChannelOp(int s, int o, boolean isAdd) {
+            int sa = (s >>> 24) & 0xFF, sb = (s >>> 16) & 0xFF, sg = (s >>> 8) & 0xFF, sr = s & 0xFF;
+            int oa = (o >>> 24) & 0xFF, ob = (o >>> 16) & 0xFF, og = (o >>> 8) & 0xFF, or = o & 0xFF;
+            int ra, rb, rg, rr;
+            if (isAdd) {
+                ra = Math.min(255, sa + oa);
+                rb = Math.min(255, sb + ob);
+                rg = Math.min(255, sg + og);
+                rr = Math.min(255, sr + or);
+            } else {
+                ra = Math.round((sa / 255.0F) * (oa / 255.0F) * 255.0F);
+                rb = Math.round((sb / 255.0F) * (ob / 255.0F) * 255.0F);
+                rg = Math.round((sg / 255.0F) * (og / 255.0F) * 255.0F);
+                rr = Math.round((sr / 255.0F) * (or / 255.0F) * 255.0F);
+            }
+            return (ra << 24) | (rb << 16) | (rg << 8) | rr;
+        }
+
+        private static void applyHueShift(NativeImage img, float shift) {
+            int w = img.getWidth();
+            int h = img.getHeight();
+            float[] hsb = new float[3];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int px = img.getPixelRGBA(x, y);
+                    int a = (px >>> 24) & 0xFF;
+                    if (a == 0) continue;
+                    int b = (px >>> 16) & 0xFF;
+                    int g = (px >>> 8) & 0xFF;
+                    int r = px & 0xFF;
+                    java.awt.Color.RGBtoHSB(r, g, b, hsb);
+                    float newH = hsb[0] + shift;
+                    newH -= (float) Math.floor(newH);
+                    int rgb = java.awt.Color.HSBtoRGB(newH, hsb[1], hsb[2]);
+                    int nr = (rgb >>> 16) & 0xFF;
+                    int ng = (rgb >>> 8) & 0xFF;
+                    int nb = rgb & 0xFF;
+                    img.setPixelRGBA(x, y, (a << 24) | (nb << 16) | (ng << 8) | nr);
+                }
+            }
+        }
+
+        private static void applyStitchIfPresent(NativeImage img, String rawKey) {
+            if (rawKey == null || rawKey.isEmpty()) return;
+            String nsPath = FiskHeroes.namespace(rawKey.toLowerCase(Locale.ROOT));
+            int colon = nsPath.indexOf(':');
+            String domain = nsPath.substring(0, colon);
+            String p = nsPath.substring(colon + 1);
+            String json = p.endsWith(".json") ? p : p + ".json";
+            String raw = null;
+            for (String cand : new String[]{"textures/stitchers/" + json, "models/stitchers/" + json, json}) {
+                raw = HeroPackResourceIndex.INSTANCE.readString(domain, cand);
+                if (raw != null) break;
+            }
+            if (raw == null) return;
+            try {
+                JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(raw)).getAsJsonObject();
+                if (!obj.has("entries") || !obj.get("entries").isJsonArray()) return;
+                // Minimal stitch copy pass when stitcher JSON is present
+                NativeImage copy = new NativeImage(img.getWidth(), img.getHeight(), false);
+                copy.copyFrom(img);
+                try {
+                    for (JsonElement el : obj.getAsJsonArray("entries")) {
+                        if (!el.isJsonObject()) continue;
+                        JsonObject e = el.getAsJsonObject();
+                        if (!e.has("src") || !e.has("dst")) continue;
+                        JsonArray srcA = e.getAsJsonArray("src");
+                        JsonArray dstA = e.getAsJsonArray("dst");
+                        if (srcA.size() < 4 || dstA.size() < 2) continue;
+                        int sx = srcA.get(0).getAsInt(), sy = srcA.get(1).getAsInt();
+                        int sw = srcA.get(2).getAsInt(), sh = srcA.get(3).getAsInt();
+                        int dx = dstA.get(0).getAsInt(), dy = dstA.get(1).getAsInt();
+                        for (int iy = 0; iy < sh; iy++) {
+                            for (int ix = 0; ix < sw; ix++) {
+                                if (sx + ix < copy.getWidth() && sy + iy < copy.getHeight()
+                                        && dx + ix < img.getWidth() && dy + iy < img.getHeight()) {
+                                    img.setPixelRGBA(dx + ix, dy + iy, copy.getPixelRGBA(sx + ix, sy + iy));
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    copy.close();
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        static void clearAll() {
+            for (DynamicTexture tex : REGISTERED.values()) {
+                try { tex.close(); } catch (Throwable ignored) {}
+            }
+            REGISTERED.clear();
+        }
     }
 
     private static ResourceLocation resolveStaticPng(String rawLower) {
@@ -837,7 +1288,11 @@ public class HeroRendererSpec {
     public static void clearCache() {
         TX_RESOLVE_CACHE.clear();
         TX_JSON_CACHE.clear();
+        TX_GENERATED_CACHE.clear();
         ITEM_ICON_CACHE.clear();
+        try {
+            TxDynamicTextureHelper.clearAll();
+        } catch (Throwable ignored) {}
     }
 
     public static int slotIndex(String slotName) {

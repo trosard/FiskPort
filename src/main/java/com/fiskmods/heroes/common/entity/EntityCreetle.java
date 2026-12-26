@@ -1,9 +1,7 @@
 package com.fiskmods.heroes.common.entity;
 
-import com.fiskmods.heroes.common.item.ModItems;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.damagesource.DamageSource;
@@ -18,11 +16,10 @@ import net.minecraft.world.entity.ai.goal.PanicGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 /**
- * Passive glowing lunar beetle found on The Moon. Drops Olivine Dust when defeated.
+ * Passive glowing lunar beetle found on The Moon. Drops Creetle Shell when defeated.
  */
 public class EntityCreetle extends PathfinderMob {
     public EntityCreetle(EntityType<? extends EntityCreetle> type, Level level) {
@@ -55,12 +52,6 @@ public class EntityCreetle extends PathfinderMob {
                     getZ() + (random.nextDouble() - 0.5) * 0.4,
                     0.0, 0.01, 0.0);
         }
-    }
-
-    @Override
-    protected void dropCustomDeathLoot(ServerLevel level, DamageSource damageSource, boolean recentlyHit) {
-        super.dropCustomDeathLoot(level, damageSource, recentlyHit);
-        spawnAtLocation(new ItemStack(ModItems.OLIVINE_DUST.get(), 1));
     }
 
     @Override

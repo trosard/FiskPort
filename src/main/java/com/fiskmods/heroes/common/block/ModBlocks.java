@@ -37,7 +37,7 @@ public class ModBlocks {
     public static final DeferredBlock<Block> TUTRIDIUM_STONE = registerBlock("tutridium_stone",
             () -> new Block(stoneProps(3.0F, 10.0F)));
     public static final DeferredBlock<Block> VIBRANIUM_ORE = registerBlock("vibranium_ore",
-            () -> new Block(stoneProps(10.0F, 2000.0F)));
+            () -> new DropExperienceBlock(UniformInt.of(2, 5), stoneProps(10.0F, 2000.0F)));
     public static final DeferredBlock<Block> TITANIUM_ORE = registerBlock("titanium_ore",
             () -> new Block(stoneProps(4.0F, 100.0F)));
     public static final DeferredBlock<Block> DWARF_STAR_ORE = registerBlock("dwarf_star_ore",
@@ -127,7 +127,7 @@ public class ModBlocks {
     public static final DeferredBlock<Block> LUNAR_TITANIUM_ORE = registerBlock("lunar_titanium_ore",
             () -> new Block(stoneProps(4.0F, 100.0F)));
     public static final DeferredBlock<Block> LUNAR_REDSTONE_ORE = registerBlock("lunar_redstone_ore",
-            () -> new RedStoneOreBlock(stoneProps(3.0F, 5.0F)));
+            () -> new RedStoneOreBlock(stoneProps(3.0F, 5.0F).lightLevel(s -> s.getValue(RedStoneOreBlock.LIT) ? 9 : 0)));
     public static final DeferredBlock<Block> LUNAR_OLIVINE_ORE = registerBlock("lunar_olivine_ore",
             () -> new DropExperienceBlock(UniformInt.of(0, 2), stoneProps(2.0F, 5.0F)));
     public static final DeferredBlock<Block> RADIANT_OLIVINE_BLOCK = registerBlock("radiant_olivine_block",
@@ -165,7 +165,7 @@ public class ModBlocks {
     public static final DeferredBlock<Block> SUIT_AUGMENTOR = registerBlock("suit_augmentor",
             () -> new BlockSuitAugmentor(metalProps(3.0F, 5.0F)));
     public static final DeferredBlock<Block> WEAPON_CRATE = registerBlock("weapon_crate",
-            () -> new Block(metalProps(4.0F, 200.0F)));
+            () -> new BlockWeaponCrate(metalProps(4.0F, 200.0F)));
     public static final DeferredBlock<Block> BULLET_PRESS = registerBlock("bullet_press",
             () -> new BlockBulletPress(metalProps(3.0F, 5.0F)));
     public static final DeferredBlock<Block> MASONRY_OVEN = registerBlock("masonry_oven",
@@ -175,12 +175,16 @@ public class ModBlocks {
                     .mapColor(MapColor.PLANT).noCollission().randomTicks().instabreak()
                     .lightLevel(s -> s.getValue(BlockHeartShapedHerbPlant.AGE) == 4 ? 7 : 0)
                     .sound(SoundType.GRASS).noOcclusion()));
+    public static final DeferredBlock<Block> TOMATO_PLANT = BLOCKS.register("tomato_plant",
+            () -> new BlockTomatoPlant(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.PLANT).noCollission().randomTicks().instabreak()
+                    .sound(SoundType.CROP).noOcclusion()));
     public static final DeferredBlock<Block> PIZZA = registerBlock("pizza",
             () -> new BlockPizza(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(0.5F).sound(SoundType.WOOL).noOcclusion()));
     public static final DeferredBlock<Block> BOXED_PIZZA = registerBlock("boxed_pizza",
             () -> new BlockBoxedPizza(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_LIGHT_GRAY).strength(0.1F).sound(SoundType.WOOD).noOcclusion()));
     public static final DeferredBlock<Block> CREETLE_JAR = registerBlock("creetle_jar",
-            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.NONE).strength(0.3F).sound(SoundType.GLASS).noOcclusion()));
+            () -> new BlockCreetleJar(BlockBehaviour.Properties.of().mapColor(MapColor.NONE).strength(0.3F).sound(SoundType.GLASS).noOcclusion()));
 
     // Display Stands
     public static final DeferredBlock<Block> DISPLAY_STAND = registerDisplayStandBlock("display_stand",

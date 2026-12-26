@@ -1,0 +1,55 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "components":  {
+                                               "fiskheroes:variant":  0
+                                           },
+                            "items":  "fiskheroes:trick_arrow",
+                            "type":  "neoforge:components"
+                        },
+                        {
+                            "components":  {
+                                               "fiskheroes:variant":  0
+                                           },
+                            "items":  "fiskheroes:trick_arrow",
+                            "type":  "neoforge:components"
+                        },
+                        {
+                            "components":  {
+                                               "fiskheroes:variant":  0
+                                           },
+                            "items":  "fiskheroes:trick_arrow",
+                            "type":  "neoforge:components"
+                        },
+                        {
+                            "components":  {
+                                               "fiskheroes:variant":  0
+                                           },
+                            "items":  "fiskheroes:trick_arrow",
+                            "type":  "neoforge:components"
+                        },
+                        {
+                            "item":  "minecraft:gunpowder"
+                        },
+                        {
+                            "item":  "minecraft:gunpowder"
+                        },
+                        {
+                            "item":  "minecraft:gunpowder"
+                        },
+                        {
+                            "item":  "minecraft:gunpowder"
+                        },
+                        {
+                            "item":  "minecraft:lava_bucket"
+                        }
+                    ],
+    "result":  {
+                   "id":  "fiskheroes:trick_arrow",
+                   "count":  4,
+                   "components":  {
+                                      "fiskheroes:variant":  27
+                                  }
+               }
+}

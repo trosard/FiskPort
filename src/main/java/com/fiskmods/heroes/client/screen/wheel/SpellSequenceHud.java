@@ -1,6 +1,5 @@
 package com.fiskmods.heroes.client.screen.wheel;
 
-import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.HeroSpellEquipment;
 import com.fiskmods.heroes.common.network.AbilityActionPayload;
@@ -10,6 +9,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -33,11 +33,21 @@ public final class SpellSequenceHud {
     private static int seqIndex;
     private static int seqColor = 0xFF8000;
     private static int timeoutTicks;
+    private static float visualFraction;
+    private static float prevVisualFraction;
 
     private SpellSequenceHud() {}
 
     public static boolean isActive() {
         return activeSpell != null && sequenceChars != null;
+    }
+
+    public static float getVisualFraction() {
+        return visualFraction;
+    }
+
+    public static float getVisualFraction(float partialTick) {
+        return Mth.lerp(partialTick, prevVisualFraction, visualFraction);
     }
 
     public static int getCooldownTicks(HeroSpellEquipment.SpellType type) {
@@ -67,20 +77,21 @@ public final class SpellSequenceHud {
         seqIndex = 0;
         seqColor = color & 0xFFFFFF;
         timeoutTicks = 0;
+        visualFraction = 0.0F;
+        prevVisualFraction = 0.0F;
     }
 
     public static void cancel() {
-        Player p = Minecraft.getInstance().player;
-        if (p != null) {
-            p.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", 0.0F);
-        }
         activeSpell = null;
         sequenceChars = null;
         seqIndex = 0;
         timeoutTicks = 0;
+        visualFraction = 0.0F;
+        prevVisualFraction = 0.0F;
     }
 
     public static void tickClient() {
+        prevVisualFraction = visualFraction;
         if (!CLIENT_COOLDOWNS.isEmpty()) {
             CLIENT_COOLDOWNS.entrySet().removeIf(e -> {
                 int next = e.getValue() - 1;
@@ -89,9 +100,19 @@ public final class SpellSequenceHud {
                 return false;
             });
         }
-        if (activeSpell == null) return;
+        if (activeSpell == null) {
+            visualFraction = 0.0F;
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.isPaused()) return;
+        float target = (sequenceChars != null && sequenceChars.length > 0)
+                ? (float) seqIndex / sequenceChars.length
+                : 0.0F;
+        visualFraction += (target - visualFraction) * 0.35F;
+        if (Math.abs(target - visualFraction) < 0.005F) {
+            visualFraction = target;
+        }
         Player p = mc.player;
         if (p == null || !p.isAlive() || p.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:shield_blocking") || ++timeoutTicks > 100) {
             cancel();
@@ -126,10 +147,6 @@ public final class SpellSequenceHud {
                 finish(activeSpell, true);
             } else {
                 mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HAT.value(), 1.2F + 0.1F * seqIndex));
-                Player p = mc.player;
-                if (p != null) {
-                    p.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", (float) seqIndex / sequenceChars.length);
-                }
             }
         } else {
             finish(activeSpell, false);
@@ -139,7 +156,6 @@ public final class SpellSequenceHud {
 
     private static void finish(HeroSpellEquipment.SpellEntry entry, boolean success) {
         Minecraft mc = Minecraft.getInstance();
-        Player p = mc.player;
         if (success && entry != null) {
             setCooldown(entry.type(), entry.maxCooldown());
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_CAST_SPELL, entry.type().ordinalIdx, true));
@@ -147,13 +163,12 @@ public final class SpellSequenceHud {
         } else {
             mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BASS.value(), 0.7F));
         }
-        if (p != null) {
-            p.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", 0.0F);
-        }
         activeSpell = null;
         sequenceChars = null;
         seqIndex = 0;
         timeoutTicks = 0;
+        visualFraction = 0.0F;
+        prevVisualFraction = 0.0F;
     }
 
     public static void render(GuiGraphics gui, int width, int height) {
@@ -188,6 +203,11 @@ public final class SpellSequenceHud {
         gui.drawString(font, plain, x, y + 1, 0xFF000000, false);
         gui.drawString(font, plain, x, y - 1, 0xFF000000, false);
         gui.drawString(font, text, x, y, 0xFF000000 | seqColor, false);
+        int barW = textW + 6;
+        int fillW = Math.round(barW * Mth.clamp(visualFraction, 0.0F, 1.0F));
+        if (fillW > 0) {
+            gui.fill(x - 3, y + font.lineHeight + 2, x - 3 + fillW, y + font.lineHeight + 3, 0xFF000000 | seqColor);
+        }
     }
 
     private static String keyLabel(Minecraft mc, char c) {

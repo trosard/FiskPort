@@ -2,12 +2,13 @@ package com.fiskmods.heroes.common.item;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.neoforged.fml.loading.FMLEnvironment;
 
+import java.lang.reflect.Method;
 import java.text.DecimalFormat;
 import java.util.List;
 
@@ -16,6 +17,32 @@ import java.util.List;
  */
 public class ItemBullet extends Item {
     private static final DecimalFormat FMT = new DecimalFormat("#.##");
+    private static volatile boolean shiftMethodResolved = false;
+    private static volatile Method shiftDownMethod = null;
+
+    private static boolean hasShiftDownSafe() {
+        if (!FMLEnvironment.dist.isClient()) {
+            return false;
+        }
+        if (!shiftMethodResolved) {
+            try {
+                Class<?> screenClass = Class.forName("net.minecraft.client.gui.screens.Screen");
+                shiftDownMethod = screenClass.getMethod("hasShiftDown");
+            } catch (Throwable ignored) {
+                shiftDownMethod = null;
+            }
+            shiftMethodResolved = true;
+        }
+        Method m = shiftDownMethod;
+        if (m == null) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(m.invoke(null));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     public ItemBullet(Properties properties) {
         super(properties);
@@ -39,7 +66,7 @@ public class ItemBullet extends Item {
         BulletRegistry.Casing casing = BulletRegistry.Casing.byId(data.casing());
         BulletRegistry.Tip tip = BulletRegistry.Tip.byId(data.tip());
         BulletRegistry.Propellant propellant = BulletRegistry.Propellant.byId(data.propellant());
-        boolean shift = Screen.hasShiftDown();
+        boolean shift = hasShiftDownSafe();
 
         tooltip.add(strengthBar(casing.tolerance).append(" ").append(Component.translatable("tooltip.bullet.casing." + casing.key).withStyle(ChatFormatting.GRAY)));
         tooltip.add(strengthBar(propellant.power).append(" ").append(Component.translatable("tooltip.bullet.propellant." + propellant.key).withStyle(ChatFormatting.GRAY)));

@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.menu;
 
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.blockentity.BulletPressBlockEntity;
 import com.fiskmods.heroes.common.item.BulletRegistry;
 import com.fiskmods.heroes.common.sound.ModSounds;
@@ -12,10 +13,12 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 public class BulletPressMenu extends AbstractContainerMenu {
@@ -31,6 +34,7 @@ public class BulletPressMenu extends AbstractContainerMenu {
     private final ContainerData data;
     @Nullable
     private final BulletPressBlockEntity blockEntity;
+    private final ContainerLevelAccess access;
 
     public BulletPressMenu(int id, Inventory playerInv) {
         this(id, playerInv, null, new SimpleContainerData(3));
@@ -50,6 +54,9 @@ public class BulletPressMenu extends AbstractContainerMenu {
         this.blockEntity = be;
         this.container = be != null ? be.getInventory() : new SimpleContainer(BulletPressBlockEntity.TOTAL_SLOTS);
         this.data = data;
+        this.access = be != null && be.getLevel() != null
+                ? ContainerLevelAccess.create(be.getLevel(), be.getBlockPos())
+                : ContainerLevelAccess.NULL;
 
         // 220x204 panel layout: 3 input slots aligned with Tip / Case / Prop rows + output slot
         addSlot(new Slot(container, BulletPressBlockEntity.SLOT_TIP, 152, 25) {
@@ -95,18 +102,15 @@ public class BulletPressMenu extends AbstractContainerMenu {
     public int getPropellantIdx() { return data.get(2); }
 
     public BulletRegistry.Tip getDisplayTip() {
-        BulletRegistry.Tip matched = BulletPressBlockEntity.matchTip(container.getItem(BulletPressBlockEntity.SLOT_TIP));
-        return matched != null ? matched : BulletRegistry.Tip.byId(data.get(0));
+        return BulletRegistry.Tip.byId(data.get(0));
     }
 
     public BulletRegistry.Casing getDisplayCasing() {
-        BulletRegistry.Casing matched = BulletPressBlockEntity.matchCasing(container.getItem(BulletPressBlockEntity.SLOT_CASING));
-        return matched != null ? matched : BulletRegistry.Casing.byId(data.get(1));
+        return BulletRegistry.Casing.byId(data.get(1));
     }
 
     public BulletRegistry.Propellant getDisplayPropellant() {
-        BulletRegistry.Propellant matched = BulletPressBlockEntity.matchPropellant(container.getItem(BulletPressBlockEntity.SLOT_PROPELLANT));
-        return matched != null ? matched : BulletRegistry.Propellant.byId(data.get(2));
+        return BulletRegistry.Propellant.byId(data.get(2));
     }
 
     public boolean isToleranceExceeded() {
@@ -242,7 +246,13 @@ public class BulletPressMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return container.stillValid(player);
+        if (blockEntity == null || blockEntity.isRemoved()) {
+            return false;
+        }
+        return access.evaluate((level, pos) ->
+                level.getBlockEntity(pos) == blockEntity
+                        && level.getBlockState(pos).is(ModBlocks.BULLET_PRESS.get())
+                        && player.distanceToSqr(Vec3.atCenterOf(pos)) <= 64.0, false);
     }
 
     @Override
@@ -273,6 +283,7 @@ public class BulletPressMenu extends AbstractContainerMenu {
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == empty.getCount()) return ItemStack.EMPTY;
         }
         return empty;
     }

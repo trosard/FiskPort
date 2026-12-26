@@ -7,7 +7,14 @@
         { "type": "minecraft:item", "name": "fiskheroes:cosmic_suit_fabricator" }
       ],
       "conditions": [
-        { "condition": "minecraft:survives_explosion" }
+        { "condition": "minecraft:survives_explosion" },
+        {
+          "condition": "minecraft:block_state_property",
+          "block": "fiskheroes:cosmic_suit_fabricator",
+          "properties": {
+            "front": "false"
+          }
+        }
       ]
     }
   ]

@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.item;
 
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.network.ModNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -33,6 +34,7 @@ public class ItemVelocityNine extends Item {
             HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
             data.setVelocity9Ticks(20 * 60); // 60 seconds of Velocity-9
             data.setBool("fiskheroes:speeding", true);
+            ModNetworking.syncToTracking(player);
             player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 20 * 60, 4, false, true));
             level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_DRINK, SoundSource.PLAYERS, 1.0F, 1.2F);
             if (!player.getAbilities().instabuild) {

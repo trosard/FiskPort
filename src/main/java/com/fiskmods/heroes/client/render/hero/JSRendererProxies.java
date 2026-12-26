@@ -1,5 +1,7 @@
 package com.fiskmods.heroes.client.render.hero;
 
+import com.fiskmods.heroes.client.render.model.TabulaModel;
+import com.fiskmods.heroes.client.render.model.TabulaModelRegistry;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import org.openjdk.nashorn.api.scripting.JSObject;
 
@@ -30,6 +32,7 @@ public final class JSRendererProxies {
         public String lightsKey;
         public TextureHolder set(String base) {
             this.baseKey = base;
+            this.lightsKey = null;
             return this;
         }
         public TextureHolder set(String base, String lights) {
@@ -41,15 +44,167 @@ public final class JSRendererProxies {
 
     public static class AnchorHolder {
         public String part = "body";
+        public double[] offset = new double[]{0.0, 0.0, 0.0};
+        public boolean hasOffset = false;
+        public boolean ignoreAnchor = false;
         public AnchorHolder set(String part) {
             if (part != null) this.part = part;
+            this.offset[0] = 0.0;
+            this.offset[1] = 0.0;
+            this.offset[2] = 0.0;
+            this.hasOffset = false;
             return this;
         }
         public AnchorHolder set(String part, Object offset) {
             if (part != null) this.part = part;
+            double[] arr = toDoubleArray(offset);
+            if (arr != null && arr.length >= 3) {
+                this.offset[0] = arr[0];
+                this.offset[1] = arr[1];
+                this.offset[2] = arr[2];
+                this.hasOffset = true;
+            }
             return this;
         }
-        public AnchorHolder ignoreAnchor(boolean ignore) { return this; }
+        public AnchorHolder ignoreAnchor(boolean ignore) {
+            this.ignoreAnchor = ignore;
+            return this;
+        }
+    }
+
+    public record BeamEntry(double ox, double oy, double oz, float sx, float sy,
+                            String anchor, double[] firstPerson, boolean hasFirstPerson) {}
+
+    public static final class EffectSnapshot {
+        public final JSEffect source;
+        public final String type;
+        public final String baseTexKey;
+        public final String lightsTexKey;
+        public final String anchorPart;
+        public final double anchorOffX, anchorOffY, anchorOffZ;
+        public final boolean anchorHasOffset;
+        public final boolean ignoreAnchor;
+        public final int colorRgb;
+        public final boolean colorSet;
+        public final double opacity;
+        public final double unfold;
+        public final double shieldUnfold;
+        public final double length;
+        public final double width;
+        public final double rigid;
+        public final double scale;
+        public final double extrude;
+        public final double rotation;
+        public final double progress;
+        public final double speed;
+        public final double speedScale;
+        public final double flutter;
+        public final double flare;
+        public final double size;
+        public final double sizeX;
+        public final double sizeY;
+        public final double range;
+        public final double angle;
+        public final double spread;
+        public final double alpha;
+        public final double thickness;
+        public final double offset;
+        public final double inset;
+        public final int segments;
+        public final boolean large;
+        public final boolean mirror;
+        public final boolean isToggle;
+        public final double offsetX, offsetY, offsetZ;
+        public final double rotX, rotY, rotZ;
+        public final double curveX, curveY;
+        public final String side;
+        public final String modelKey;
+        public final String shapeKey;
+        public final String iconKey;
+        public final JSResource modelResource;
+        public final JSResource shapeResource;
+        public final JSResource capePhysics;
+        public final Object mesh;
+        public final boolean meshHasMapData;
+        public final double meshFlutter, meshFlare, meshUnfold, meshWind;
+
+        public EffectSnapshot(JSEffect eff) {
+            this.source = eff;
+            this.type = eff.type;
+            String bk = eff.texture.baseKey;
+            String lk = eff.texture.lightsKey;
+            if (bk == null && lk == null && eff.modelResource != null) {
+                bk = eff.modelResource.texture.baseKey;
+                lk = eff.modelResource.texture.lightsKey;
+            }
+            this.baseTexKey = bk;
+            this.lightsTexKey = lk;
+            this.anchorPart = eff.anchor.part;
+            this.anchorOffX = eff.anchor.offset[0];
+            this.anchorOffY = eff.anchor.offset[1];
+            this.anchorOffZ = eff.anchor.offset[2];
+            this.anchorHasOffset = eff.anchor.hasOffset;
+            this.ignoreAnchor = eff.ignoreAnchor || eff.anchor.ignoreAnchor;
+            this.colorRgb = eff.color.value;
+            this.colorSet = eff.color.set;
+            this.opacity = eff.opacity;
+            this.unfold = eff.unfold;
+            this.shieldUnfold = eff.shieldUnfold;
+            this.length = eff.length;
+            this.width = eff.width;
+            this.rigid = eff.rigid;
+            this.scale = eff.scale;
+            this.extrude = eff.extrude;
+            this.rotation = eff.rotation;
+            this.progress = eff.progress;
+            this.speed = eff.speed;
+            this.speedScale = eff.speedScale;
+            this.flutter = eff.flutter;
+            this.flare = eff.flare;
+            this.size = eff.size;
+            this.sizeX = eff.sizeX;
+            this.sizeY = eff.sizeY;
+            this.range = eff.range;
+            this.angle = eff.angle;
+            this.spread = eff.spread;
+            this.alpha = eff.alpha;
+            this.thickness = eff.thickness;
+            this.offset = eff.offset;
+            this.inset = eff.inset;
+            this.segments = eff.segments;
+            this.large = eff.large;
+            this.mirror = eff.mirror;
+            this.isToggle = eff.isToggle;
+            this.offsetX = eff.offsetX;
+            this.offsetY = eff.offsetY;
+            this.offsetZ = eff.offsetZ;
+            this.rotX = eff.rotX;
+            this.rotY = eff.rotY;
+            this.rotZ = eff.rotZ;
+            this.curveX = eff.curveX;
+            this.curveY = eff.curveY;
+            this.side = eff.side;
+            this.modelKey = eff.modelKey;
+            this.shapeKey = eff.shapeKey;
+            this.iconKey = eff.iconKey;
+            this.modelResource = eff.modelResource;
+            this.shapeResource = eff.shapeResource;
+            this.capePhysics = eff.capePhysics;
+            this.mesh = eff.mesh;
+            if (eff.mesh instanceof JSResource mr && mr.hasMapData) {
+                this.meshHasMapData = true;
+                this.meshFlutter = mr.lastFlutter;
+                this.meshFlare = mr.lastFlare;
+                this.meshUnfold = mr.lastUnfold;
+                this.meshWind = mr.lastWind;
+            } else {
+                this.meshHasMapData = false;
+                this.meshFlutter = 0.0;
+                this.meshFlare = 0.0;
+                this.meshUnfold = 0.0;
+                this.meshWind = 1.0;
+            }
+        }
     }
 
     public static class AnimationData {
@@ -146,17 +301,24 @@ public final class JSRendererProxies {
         public double rotX, rotY, rotZ;
         public double scale = 1.0;
 
-        // Cape physics fields
+        // Cape physics / mesh data map fields
         public double maxFlare = 0.4;
         public double flareDegree = 1.5;
         public double flareFactor = 1.2;
         public double flareElasticity = 5.0;
         public double flutter = 0.0;
+        public boolean hasMapData = false;
+        public double lastFlutter = 0.0;
+        public double lastFlare = 0.0;
+        public double lastUnfold = 0.0;
+        public double lastWind = 1.0;
 
         public final List<String> eventAnimKeys = new ArrayList<>();
         public final List<double[]> beamOffsets = new ArrayList<>();
+        public final List<BeamEntry> beamEntries = new ArrayList<>();
         public final List<double[]> lineEntries = new ArrayList<>();
         public final List<JSResource> boundShapes = new ArrayList<>();
+        public JSResource boundAnimation;
 
         public JSResource(String type, String key) {
             this.type = type;
@@ -166,6 +328,16 @@ public final class JSRendererProxies {
         public JSResource setData(Object fnOrMap) {
             if (fnOrMap instanceof JSObject js && js.isFunction()) {
                 this.dataFunc = js;
+            } else if (fnOrMap instanceof Map<?, ?> || fnOrMap instanceof JSObject) {
+                Object fl = getMapOrJSMember(fnOrMap, "flutter");
+                Object fr = getMapOrJSMember(fnOrMap, "flare");
+                Object uf = getMapOrJSMember(fnOrMap, "unfold");
+                Object wd = getMapOrJSMember(fnOrMap, "wind");
+                if (fl != null) this.lastFlutter = toDouble(fl, 0.0);
+                if (fr != null) this.lastFlare = toDouble(fr, 0.0);
+                if (uf != null) this.lastUnfold = toDouble(uf, 0.0);
+                if (wd != null) this.lastWind = toDouble(wd, 1.0);
+                this.hasMapData = true;
             }
             return this;
         }
@@ -190,10 +362,17 @@ public final class JSRendererProxies {
         }
 
         public JSResource bindAnimation(Object anim, Object... rest) {
+            JSResource animRes = null;
             if (anim instanceof JSResource r && r.key != null) {
                 eventAnimKeys.add(r.key);
+                animRes = r;
             } else if (anim instanceof String s) {
                 eventAnimKeys.add(s);
+                animRes = new JSResource("ANIMATION", s);
+            }
+            if (animRes != null) {
+                this.boundAnimation = animRes;
+                return animRes;
             }
             return this;
         }
@@ -208,12 +387,18 @@ public final class JSRendererProxies {
             } else if (first instanceof Map<?, ?> || first instanceof JSObject) {
                 double[] off = toDoubleArray(getMapOrJSMember(first, "offset"));
                 double[] size = toDoubleArray(getMapOrJSMember(first, "size"));
+                double[] fp = toDoubleArray(getMapOrJSMember(first, "firstPerson"));
+                Object anchorObj = getMapOrJSMember(first, "anchor");
+                String anchorOverride = anchorObj != null ? String.valueOf(anchorObj) : null;
                 double ox = off != null && off.length > 0 ? off[0] : 0.0;
                 double oy = off != null && off.length > 1 ? off[1] : 0.0;
                 double oz = off != null && off.length > 2 ? off[2] : 0.0;
-                double sx = size != null && size.length > 0 ? size[0] : 1.0;
-                double sy = size != null && size.length > 1 ? size[1] : sx;
+                float sx = size != null && size.length > 0 ? (float) size[0] : 1.0F;
+                float sy = size != null && size.length > 1 ? (float) size[1] : sx;
+                boolean hasFp = fp != null && fp.length >= 3;
+                double[] fpCopy = hasFp ? new double[]{fp[0], fp[1], fp[2]} : null;
                 beamOffsets.add(new double[]{ox, oy, oz, sx, sy});
+                beamEntries.add(new BeamEntry(ox, oy, oz, sx, sy, anchorOverride, fpCopy, hasFp));
             }
             return this;
         }
@@ -316,6 +501,22 @@ public final class JSRendererProxies {
         }
 
         public double[] getCubeOffset(Object... args) {
+            if (args != null && args.length > 0 && this.key != null && !this.key.isEmpty()) {
+                try {
+                    TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(this.key);
+                    if (tbl != null) {
+                        double x = 0.0, y = 0.0, z = 0.0;
+                        for (Object a : args) {
+                            if (a == null) continue;
+                            float[] off = tbl.getCubeOffset(String.valueOf(a));
+                            x += off[0];
+                            y += off[1];
+                            z += off[2];
+                        }
+                        return new double[]{x, y, z};
+                    }
+                } catch (Throwable ignored) {}
+            }
             return new double[]{offsetX, offsetY, offsetZ};
         }
 
@@ -384,12 +585,14 @@ public final class JSRendererProxies {
         public double alpha = 1.0;
         public double thickness = 1.0;
         public double offset = 0.0;
+        public double inset = 0.0;
         public int segments = 8;
         public boolean large = false;
         public boolean mirror = false;
         public boolean isToggle = false;
         public boolean ignoreAnchor = false;
         public boolean rendered = false;
+        public List<EffectSnapshot> renderQueueRef;
         public double offsetX, offsetY, offsetZ;
         public double rotX, rotY, rotZ;
         public double curveX, curveY;
@@ -402,6 +605,8 @@ public final class JSRendererProxies {
         public String iconKey;
         public String cloudKey;
         public String particlesKey;
+        public JSResource modelResource;
+        public JSResource boundAnimation;
         public JSResource shapeResource;
         public JSResource rendererResource;
         public JSResource constellationResource;
@@ -413,6 +618,9 @@ public final class JSRendererProxies {
 
         public JSEffect(String type) {
             this.type = type;
+            if ("fiskheroes:opening_mask".equals(type)) {
+                this.progress = 1.0;
+            }
         }
 
         public void resetRenderState() {
@@ -423,7 +631,29 @@ public final class JSRendererProxies {
 
         public JSEffect setModel(Object... args) {
             if (args != null && args.length > 0 && args[0] != null) {
-                this.modelKey = extractKey(args[0]);
+                if (args[0] instanceof JSResource r) {
+                    this.modelResource = r;
+                    this.modelKey = r.key != null ? r.key : r.textureKey;
+                } else {
+                    this.modelKey = extractKey(args[0]);
+                }
+            }
+            return this;
+        }
+
+        public JSEffect setTexture(Object... args) {
+            if (args != null && args.length >= 1) {
+                if (args[0] == null) {
+                    if (args.length >= 2 && args[1] != null) {
+                        this.texture.set(null, String.valueOf(args[1]));
+                    } else {
+                        this.texture.set(null);
+                    }
+                } else if (args.length >= 2 && args[1] != null) {
+                    this.texture.set(String.valueOf(args[0]), String.valueOf(args[1]));
+                } else {
+                    this.texture.set(String.valueOf(args[0]));
+                }
             }
             return this;
         }
@@ -722,9 +952,25 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public JSResource bindAnimation(String key) { return new JSResource("ANIMATION", key); }
-        public void render() { this.rendered = true; }
-        public void render(Object... args) { this.rendered = true; }
+        public JSResource bindAnimation(String key) {
+            JSResource anim = new JSResource("ANIMATION", key);
+            this.boundAnimation = anim;
+            return anim;
+        }
+        public JSResource bindAnimation(Object anim) {
+            JSResource res = anim instanceof JSResource r ? r : new JSResource("ANIMATION", extractKey(anim));
+            this.boundAnimation = res;
+            return res;
+        }
+        public void render() {
+            this.rendered = true;
+            if (this.renderQueueRef != null) {
+                this.renderQueueRef.add(new EffectSnapshot(this));
+            }
+        }
+        public void render(Object... args) {
+            render();
+        }
     }
 
     public static class JSProperty {
@@ -780,6 +1026,9 @@ public final class JSRendererProxies {
 
         public JSProperty(String type) {
             this.type = type;
+            if ("fiskheroes:forcefield".equalsIgnoreCase(type)) {
+                this.opacity = 0.0;
+            }
         }
 
         public JSProperty setAnchor(String a) { this.anchor.set(a); return this; }

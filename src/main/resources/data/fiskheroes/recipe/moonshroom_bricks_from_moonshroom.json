@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "MM",
+    "MM"
+  ],
+  "key": {
+    "M": { "item": "fiskheroes:moonshroom" }
+  },
+  "result": {
+    "id": "fiskheroes:moonshroom_bricks",
+    "count": 4
+  }
+}

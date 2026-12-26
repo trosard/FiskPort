@@ -3,6 +3,7 @@ package com.fiskmods.heroes.common.block;
 import com.fiskmods.heroes.common.blockentity.DisplayStandBlockEntity;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.item.ItemDisplayStand;
+import com.fiskmods.heroes.common.item.ModItems;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -12,7 +13,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.Containers;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -113,6 +116,40 @@ public class BlockDisplayStand extends BaseEntityBlock {
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new DisplayStandBlockEntity(pos, state);
+    }
+
+    @Override
+    protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                              Player player, InteractionHand hand, BlockHitResult hit) {
+        if (stack.is(ModItems.DISPLAY_CASE.get())) {
+            if (!level.isClientSide && level.getBlockEntity(pos) instanceof DisplayStandBlockEntity be) {
+                ItemStack currentCase = be.getInventory().getItem(5).copy();
+                if (!currentCase.isEmpty() && ItemStack.isSameItemSameComponents(stack, currentCase)) {
+                    be.getInventory().setItem(5, ItemStack.EMPTY);
+                    if (!player.getAbilities().instabuild && !player.getInventory().add(currentCase)) {
+                        player.drop(currentCase, false);
+                    }
+                    level.playSound(null, pos, SoundEvents.GLASS_BREAK, SoundSource.BLOCKS, 0.4F, 1.4F);
+                } else {
+                    ItemStack placed = stack.copyWithCount(1);
+                    be.getInventory().setItem(5, placed);
+                    if (!player.getAbilities().instabuild) {
+                        stack.shrink(1);
+                        if (!currentCase.isEmpty()) {
+                            if (stack.isEmpty()) {
+                                player.setItemInHand(hand, currentCase);
+                            } else if (!player.getInventory().add(currentCase)) {
+                                player.drop(currentCase, false);
+                            }
+                        }
+                    }
+                    level.playSound(null, pos, SoundEvents.GLASS_PLACE, SoundSource.BLOCKS, 0.7F, 1.1F);
+                }
+                be.setChanged();
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
+        return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
     }
 
     @Override

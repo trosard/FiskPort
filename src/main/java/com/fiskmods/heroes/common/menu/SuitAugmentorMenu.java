@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.menu;
 
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.blockentity.SuitAugmentorBlockEntity;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
@@ -14,10 +15,12 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 public class SuitAugmentorMenu extends AbstractContainerMenu {
@@ -26,8 +29,10 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
 
     private final Container container;
     private final ContainerData data;
+    private final Player player;
     @Nullable
     private final SuitAugmentorBlockEntity blockEntity;
+    private final ContainerLevelAccess access;
 
     public SuitAugmentorMenu(int id, Inventory playerInv) {
         this(id, playerInv, null, new SimpleContainerData(3));
@@ -44,9 +49,13 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
 
     public SuitAugmentorMenu(int id, Inventory playerInv, @Nullable SuitAugmentorBlockEntity be, ContainerData data) {
         super(ModMenus.SUIT_AUGMENTOR.get(), id);
+        this.player = playerInv.player;
         this.blockEntity = be;
         this.container = be != null ? be.getInventory() : new SimpleContainer(2);
         this.data = data;
+        this.access = be != null && be.getLevel() != null
+                ? ContainerLevelAccess.create(be.getLevel(), be.getBlockPos())
+                : ContainerLevelAccess.NULL;
 
         // Coordinates match suit_augmentor.png (176x218):
         // Upper slot (armor) inner=(148, 72), lower slot (upgrade) inner=(148, 98)
@@ -96,10 +105,8 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
     public boolean canAugment() {
         ItemStack armor = container.getItem(SuitAugmentorBlockEntity.SLOT_ARMOR);
         ItemStack upgrade = container.getItem(SuitAugmentorBlockEntity.SLOT_UPGRADE);
-        if (armor.isEmpty() || !(armor.getItem() instanceof ItemHeroArmor)) return false;
-        if (upgrade.isEmpty() || !upgrade.is(ModItems.SUIT_UPGRADE.get())) return false;
-        ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
-        return comp != null && comp.upgrades() < SuitAugmentorBlockEntity.MAX_UPGRADES;
+        boolean creative = player != null && player.getAbilities().instabuild;
+        return SuitAugmentorBlockEntity.canAugmentTrack(armor, upgrade, getSelectedTrack(), creative);
     }
 
     @Override
@@ -122,13 +129,13 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
         } else {
             ItemStack armor = container.getItem(SuitAugmentorBlockEntity.SLOT_ARMOR);
             ItemStack upgrade = container.getItem(SuitAugmentorBlockEntity.SLOT_UPGRADE);
-            ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
-            if (armor.isEmpty() || !(armor.getItem() instanceof ItemHeroArmor) || comp == null
-                    || comp.upgrades() >= SuitAugmentorBlockEntity.MAX_UPGRADES
-                    || upgrade.isEmpty() || !upgrade.is(ModItems.SUIT_UPGRADE.get())) {
+            boolean creative = player.getAbilities().instabuild;
+            if (!SuitAugmentorBlockEntity.canAugmentTrack(armor, upgrade, track, creative)) {
                 return false;
             }
-            upgrade.shrink(1);
+            if (!creative) {
+                upgrade.shrink(1);
+            }
             SuitAugmentorBlockEntity.applyTrackAugment(armor, track);
             container.setChanged();
             player.level().playSound(null, player.blockPosition(), ModSounds.BLOCK_SUITAUGMENTOR_UNLOCK.get(), SoundSource.BLOCKS, 1.0F, 1.0F);
@@ -142,7 +149,13 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return container.stillValid(player);
+        if (blockEntity == null || blockEntity.isRemoved()) {
+            return false;
+        }
+        return access.evaluate((level, pos) ->
+                level.getBlockEntity(pos) == blockEntity
+                        && level.getBlockState(pos).is(ModBlocks.SUIT_AUGMENTOR.get())
+                        && player.distanceToSqr(Vec3.atCenterOf(pos)) <= 64.0, false);
     }
 
     @Override
@@ -163,6 +176,7 @@ public class SuitAugmentorMenu extends AbstractContainerMenu {
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == empty.getCount()) return ItemStack.EMPTY;
         }
         return empty;
     }

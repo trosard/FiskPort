@@ -4,6 +4,7 @@ import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTextureResolver;
+import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -86,37 +87,42 @@ public final class SuitPreviewRenderer {
         LivingEntity entity = Minecraft.getInstance().player;
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
 
-        for (int slotIdx : RENDER_SLOT_ORDER) {
-            if (overrideArmor != null) {
-                if (overrideArmor[slotIdx] == null || overrideArmor[slotIdx].isEmpty()) continue;
-            } else if (!iter.hero.hasPieceOfSet(slotIdx)) {
-                continue;
-            }
+        JSEntity.setDisplayType("SUIT_PREVIEW");
+        try {
+            for (int slotIdx : RENDER_SLOT_ORDER) {
+                if (overrideArmor != null) {
+                    if (overrideArmor[slotIdx] == null || overrideArmor[slotIdx].isEmpty()) continue;
+                } else if (!iter.hero.hasPieceOfSet(slotIdx)) {
+                    continue;
+                }
 
-            ResourceLocation baseTex = (spec != null && entity != null)
-                    ? spec.resolveBaseTexture(entity, slotIdx)
-                    : HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
-            if (baseTex == null) {
-                baseTex = HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
-            }
+                ResourceLocation baseTex = (spec != null && entity != null)
+                        ? spec.resolveBaseTexture(entity, slotIdx)
+                        : HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                if (baseTex == null) {
+                    baseTex = HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                }
 
-            ResourceLocation lightsTex = (spec != null && entity != null)
-                    ? spec.resolveLightsTexture(entity, slotIdx)
-                    : HeroTextureResolver.resolveEmissiveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                ResourceLocation lightsTex = (spec != null && entity != null)
+                        ? spec.resolveLightsTexture(entity, slotIdx)
+                        : HeroTextureResolver.resolveEmissiveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
 
-            boolean[] visibility = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
-            HeroSuitModel model = (slotIdx == 2) ? innerModel : outerModel;
-            resetPose(model);
-            model.applyVisibility(visibility);
+                boolean[] visibility = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
+                HeroSuitModel model = (slotIdx == 2) ? innerModel : outerModel;
+                resetPose(model);
+                model.applyVisibility(visibility);
 
-            if (baseTex != null) {
-                VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
-                model.renderToBuffer(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
+                if (baseTex != null) {
+                    VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
+                    model.renderToBuffer(poseStack, vc, packedLight, packedOverlay, 0xFFFFFFFF);
+                }
+                if (lightsTex != null) {
+                    VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
+                    model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, packedOverlay, 0xFFFFFFFF);
+                }
             }
-            if (lightsTex != null) {
-                VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
-                model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, packedOverlay, 0xFFFFFFFF);
-            }
+        } finally {
+            JSEntity.clearDisplayType();
         }
     }
 

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "GGG",
+    "GCG",
+    "PPP"
+  ],
+  "key": {
+    "G": { "item": "minecraft:glass" },
+    "C": { "item": "fiskheroes:creetle_shell" },
+    "P": { "tag": "minecraft:planks" }
+  },
+  "result": {
+    "id": "fiskheroes:creetle_jar",
+    "count": 1
+  }
+}

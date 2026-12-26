@@ -21,11 +21,14 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -223,7 +226,9 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
                              MultiBufferSource buffer, int packedLight, int packedOverlay) {
         ensureBuilt();
         Minecraft mc = Minecraft.getInstance();
-        Player player = mc.player;
+        boolean isFirstPerson = ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
+        Player player = isFirstPerson ? mc.player : null;
         float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(false);
         boolean blocking = player != null && player.isUsingItem() && player.getUseItem() == stack;
         int light = (ctx == ItemDisplayContext.GUI) ? LightTexture.FULL_BRIGHT : packedLight;
@@ -270,27 +275,20 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
 
         boolean showArmStraps = (ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
                 || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND) && !blocking;
-        renderShieldModel(stack, poseStack, buffer, light, OverlayTexture.NO_OVERLAY, showArmStraps);
+        renderShieldModel(stack, poseStack, buffer, light, OverlayTexture.NO_OVERLAY, showArmStraps, ctx);
         poseStack.popPose();
     }
 
     public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,
                                          int packedLight, int packedOverlay, boolean showArmStraps) {
+        renderShieldModel(stack, poseStack, buffer, packedLight, packedOverlay, showArmStraps, ItemDisplayContext.NONE);
+    }
+
+    public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,
+                                         int packedLight, int packedOverlay, boolean showArmStraps,
+                                         ItemDisplayContext ctx) {
         ensureBuilt();
-        ResourceLocation shieldTex = TEXTURE;
-        Player player = Minecraft.getInstance().player;
-        if (player != null) {
-            HeroIteration iter = HeroTracker.iter(player);
-            if (iter != null) {
-                HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-                if (spec != null) {
-                    ResourceLocation liveryTex = spec.resolveShieldLivery(player, stack);
-                    if (liveryTex != null) {
-                        shieldTex = liveryTex;
-                    }
-                }
-            }
-        }
+        ResourceLocation shieldTex = resolveShieldTexture(stack, ctx);
         VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(shieldTex));
         boolean electromagnetic = ItemCapsShield.isElectromagnetic(stack);
         poseStack.pushPose();
@@ -312,6 +310,45 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
             emitQuads(poseStack.last(), glint, shapeQuads, packedLight, packedOverlay);
             poseStack.popPose();
         }
+    }
+
+    private static ResourceLocation resolveShieldTexture(ItemStack stack, ItemDisplayContext ctx) {
+        // 1. Prefer the item's own CustomData HeroType/Suit so display stands, thrown shields, GUI, and other players render independently
+        if (stack != null && !stack.isEmpty()) {
+            CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
+            CompoundTag tag = cd.copyTag();
+            String heroType = tag.contains("HeroType") ? tag.getString("HeroType") : tag.getString("Suit");
+            if (heroType != null && !heroType.isEmpty()) {
+                HeroIteration iter = HeroIteration.lookup(heroType);
+                if (iter != null) {
+                    HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                    if (spec != null) {
+                        ResourceLocation liveryTex = spec.resolveShieldLivery(null, stack);
+                        if (liveryTex != null) {
+                            return liveryTex;
+                        }
+                    }
+                }
+            }
+        }
+        // 2. Only fall back to local player's suit livery when rendering in the local player's first-person hands
+        if (ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND) {
+            Player player = Minecraft.getInstance().player;
+            if (player != null && (player.getMainHandItem() == stack || player.getOffhandItem() == stack)) {
+                HeroIteration iter = HeroTracker.iter(player);
+                if (iter != null) {
+                    HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                    if (spec != null) {
+                        ResourceLocation liveryTex = spec.resolveShieldLivery(player, stack);
+                        if (liveryTex != null) {
+                            return liveryTex;
+                        }
+                    }
+                }
+            }
+        }
+        return TEXTURE;
     }
 
     private static void emitQuads(PoseStack.Pose pose, VertexConsumer vc, List<Quad> quads, int light, int overlay) {

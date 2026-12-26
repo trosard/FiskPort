@@ -160,10 +160,13 @@ public class BlockSuitFabricator extends BaseEntityBlock {
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        if (!level.isClientSide && player.isCreative() && state.getValue(FRONT)) {
+        if (!level.isClientSide && state.getValue(FRONT)) {
             BlockPos basePos = getBasePos(pos, state);
             BlockState baseState = level.getBlockState(basePos);
             if (baseState.is(this) && !baseState.getValue(FRONT)) {
+                if (!player.isCreative() && (!baseState.requiresCorrectToolForDrops() || player.hasCorrectToolForDrops(baseState))) {
+                    Block.dropResources(baseState, level, basePos, level.getBlockEntity(basePos), player, player.getMainHandItem());
+                }
                 level.setBlock(basePos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
                 level.levelEvent(player, LevelEvent.PARTICLES_DESTROY_BLOCK, basePos, Block.getId(baseState));
             }
@@ -203,8 +206,9 @@ public class BlockSuitFabricator extends BaseEntityBlock {
                 Containers.dropContents(level, pos, be.getInventory());
             }
             BlockPos partner = getPartnerPos(pos, state);
-            if (level.getBlockState(partner).is(this)) {
-                level.removeBlock(partner, false);
+            BlockState partnerState = level.getBlockState(partner);
+            if (partnerState.is(this) && partnerState.getValue(FRONT) != state.getValue(FRONT)) {
+                level.setBlock(partner, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL | Block.UPDATE_SUPPRESS_DROPS);
             }
         }
         super.onRemove(state, level, pos, newState, moved);

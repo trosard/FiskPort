@@ -1608,5 +1608,12 @@
   "entity.fiskheroes.gravity_wave": "Gravity Wave",
   "entity.fiskheroes.cactus_minion": "Cactus",
   "entity.fiskheroes.creetle": "Creetle",
-  "entity.fiskheroes.rotten_tomato": "Rotten Tomato"
+  "entity.fiskheroes.rotten_tomato": "Rotten Tomato",
+  "attribute.name.armor.fisktag.health": "FiskTag Health",
+  "attribute.name.armor.fisktag.armor": "FiskTag Armor",
+  "item.fiskheroes.bullet": "Bullet",
+  "item.fiskheroes.suit_data_drive": "Suit Data Drive",
+  "item.fiskheroes.suit_upgrade": "Suit Upgrade",
+  "item.fiskheroes.sword_blade": "Sword Blade",
+  "item.fiskheroes.vibranium_disc": "Vibranium Disc"
 }

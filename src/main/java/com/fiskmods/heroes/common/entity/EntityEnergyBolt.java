@@ -21,6 +21,7 @@ public class EntityEnergyBolt extends ThrowableProjectile {
     private float damage = 10.0F;
     private float knockback = 0.6F;
     private boolean explosive = false;
+    private boolean exploded = false;
 
     public EntityEnergyBolt(EntityType<? extends EntityEnergyBolt> type, Level level) {
         super(type, level);
@@ -81,13 +82,21 @@ public class EntityEnergyBolt extends ThrowableProjectile {
             }
             target.hurt(damageSources().indirectMagic(this, owner), damage);
             if (knockback > 0.0F) {
-                Vec3 dir = getDeltaMovement().normalize();
-                target.push(dir.x * knockback, 0.2, dir.z * knockback);
-                target.hurtMarked = true;
+                Vec3 dir = getDeltaMovement();
+                if (dir.lengthSqr() > 1e-4) {
+                    Vec3 norm = dir.normalize();
+                    target.push(norm.x * knockback, 0.2, norm.z * knockback);
+                    target.hurtMarked = true;
+                }
             }
-            if (explosive) {
-                level().explode(this, getX(), getY(), getZ(), 1.5F, Level.ExplosionInteraction.NONE);
-            }
+            triggerExplosion();
+        }
+    }
+
+    private void triggerExplosion() {
+        if (explosive && !exploded && !level().isClientSide) {
+            exploded = true;
+            level().explode(this, getX(), getY(), getZ(), 1.5F, Level.ExplosionInteraction.NONE);
         }
     }
 
@@ -95,6 +104,7 @@ public class EntityEnergyBolt extends ThrowableProjectile {
     protected void onHit(HitResult result) {
         super.onHit(result);
         if (!level().isClientSide) {
+            triggerExplosion();
             if (level() instanceof ServerLevel sl) {
                 sl.sendParticles(ParticleTypes.FLASH, getX(), getY(), getZ(), 1, 0, 0, 0, 0);
             }

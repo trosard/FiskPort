@@ -144,24 +144,25 @@ public class ItemFlashRing extends Item {
                 boolean hasContained = storedStacks != null;
 
                 if (worn != null && worn.hero.hasEquipmentId("flash_ring")) {
-                    // Save worn suit's exact stacks before restoring stored suit's stacks
+                    // Save ALL worn non-empty armor pieces (including non-hero armor or Elytra) before swapping
                     ItemStack[] wornStacks = {ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY};
                     for (int i = 0; i < 4; i++) {
                         ItemStack armor = player.getItemBySlot(ARMOR_SLOTS[i]);
-                        if (armor.getItem() instanceof ItemHeroArmor) {
+                        if (!armor.isEmpty()) {
                             wornStacks[i] = armor.copy();
                         }
                     }
                     ring.set(ModDataComponents.STORED_HERO.get(), worn.getName());
                     saveArmorToTag(ring, wornStacks, level);
                 } else {
-                    // Move any non-speedster armor into inventory before equipping
+                    // Move ANY currently worn non-empty armor/Elytra into inventory (or drop if full) before overwriting slots
                     for (int i = 0; i < 4; i++) {
-                        boolean willEquip = hasContained ? !storedStacks[i].isEmpty() : storedIter.hero.hasPieceOfSet(i);
-                        if (!willEquip) continue;
                         ItemStack old = player.getItemBySlot(ARMOR_SLOTS[i]);
-                        if (!old.isEmpty() && !player.getInventory().add(old.copy())) {
-                            player.drop(old.copy(), false);
+                        if (!old.isEmpty()) {
+                            if (!player.getInventory().add(old.copy())) {
+                                player.drop(old.copy(), false);
+                            }
+                            player.setItemSlot(ARMOR_SLOTS[i], ItemStack.EMPTY);
                         }
                     }
                     ring.remove(ModDataComponents.STORED_HERO.get());

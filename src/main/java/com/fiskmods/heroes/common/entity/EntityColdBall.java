@@ -18,14 +18,37 @@ import net.minecraft.world.phys.HitResult;
 
 public class EntityColdBall extends ThrowableProjectile {
     private float damage = 7.0F;
+    private boolean grenade = false;
+    private float freezeRadius = 3.5F;
 
     public EntityColdBall(EntityType<? extends EntityColdBall> type, Level level) {
         super(type, level);
     }
 
     public EntityColdBall(Level level, LivingEntity shooter, float damage) {
+        this(level, shooter, damage, false);
+    }
+
+    public EntityColdBall(Level level, LivingEntity shooter, float damage, boolean grenade) {
         super(ModEntities.COLD_BALL.get(), shooter, level);
         this.damage = damage;
+        this.grenade = grenade;
+    }
+
+    public boolean isGrenade() {
+        return grenade;
+    }
+
+    public void setGrenade(boolean grenade) {
+        this.grenade = grenade;
+    }
+
+    public float getFreezeRadius() {
+        return freezeRadius;
+    }
+
+    public void setFreezeRadius(float freezeRadius) {
+        this.freezeRadius = Math.max(1.0F, freezeRadius);
     }
 
     @Override
@@ -67,13 +90,25 @@ public class EntityColdBall extends ThrowableProjectile {
         super.onHit(result);
         if (!level().isClientSide) {
             BlockPos center = blockPosition();
-            for (BlockPos p : BlockPos.betweenClosed(center.offset(-1, -1, -1), center.offset(1, 1, 1))) {
+            int iceR = grenade ? 2 : 1;
+            for (BlockPos p : BlockPos.betweenClosed(center.offset(-iceR, -1, -iceR), center.offset(iceR, 1, iceR))) {
                 if (level().getBlockState(p).is(Blocks.WATER) && level().getFluidState(p).isSource()) {
                     level().setBlockAndUpdate(p, Blocks.FROSTED_ICE.defaultBlockState());
                 }
             }
+            if (grenade) {
+                Entity owner = getOwner();
+                for (LivingEntity living : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(freezeRadius))) {
+                    if (living == owner) continue;
+                    living.hurt(damageSources().freeze(), damage * 0.85F);
+                    living.setTicksFrozen(Math.min(300, living.getTicksFrozen() + 180));
+                    living.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 3));
+                }
+            }
             if (level() instanceof ServerLevel sl) {
-                sl.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY(), getZ(), 16, 0.4, 0.4, 0.4, 0.05);
+                int count = grenade ? 40 : 16;
+                double spread = grenade ? freezeRadius * 0.45 : 0.4;
+                sl.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY(), getZ(), count, spread, spread * 0.7, spread, 0.06);
             }
             discard();
         }
@@ -83,11 +118,15 @@ public class EntityColdBall extends ThrowableProjectile {
     protected void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
         tag.putFloat("Damage", damage);
+        tag.putBoolean("Grenade", grenade);
+        tag.putFloat("FreezeRadius", freezeRadius);
     }
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         if (tag.contains("Damage")) damage = tag.getFloat("Damage");
+        grenade = tag.getBoolean("Grenade");
+        if (tag.contains("FreezeRadius")) freezeRadius = tag.getFloat("FreezeRadius");
     }
 }

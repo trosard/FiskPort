@@ -157,18 +157,24 @@ public class FiskTagWeaponRendererSpec {
         String mapped = textures.getOrDefault(key, key);
         if (mapped == null || mapped.isEmpty() || "null".equals(mapped)) return null;
 
+        // Dynamic .tx.json weapon textures depend on entity state; resolve via HeroRendererSpec (handles JS/DataVar keys + transforms)
+        if (mapped.toLowerCase(Locale.ROOT).endsWith(".tx.json")) {
+            ResourceLocation dynamic = HeroRendererSpec.resolveTexturePath(mapped, entity);
+            if (dynamic != null) return dynamic;
+        }
+
         String cacheKey = this.domain + "|" + mapped;
         Optional<ResourceLocation> cached = TEX_CACHE.get(cacheKey);
         if (cached != null) {
             return cached.orElse(null);
         }
 
-        ResourceLocation resolved = resolveWeaponTextureUncached(mapped);
+        ResourceLocation resolved = resolveWeaponTextureUncached(entity, mapped);
         TEX_CACHE.put(cacheKey, Optional.ofNullable(resolved));
         return resolved;
     }
 
-    private ResourceLocation resolveWeaponTextureUncached(String rawPath) {
+    private ResourceLocation resolveWeaponTextureUncached(LivingEntity entity, String rawPath) {
         String s = rawPath.trim().replace('\\', '/');
         String texDomain = this.domain;
         String path = s;
@@ -180,8 +186,10 @@ public class FiskTagWeaponRendererSpec {
         String lower = path.toLowerCase(Locale.ROOT);
         HeroPackResourceIndex index = HeroPackResourceIndex.INSTANCE;
 
-        // 1. Support .tx.json (static or fallback texture)
+        // 1. Support .tx.json (entity-aware via HeroRendererSpec, then static/fallback texture)
         if (lower.endsWith(".tx.json")) {
+            ResourceLocation heroDynamic = HeroRendererSpec.resolveTexturePath(rawPath, entity);
+            if (heroDynamic != null) return heroDynamic;
             ResourceLocation txRes = resolveTxJsonFallback(index, texDomain, lower);
             if (txRes != null) return txRes;
             lower = lower.substring(0, lower.length() - ".tx.json".length());

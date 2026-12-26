@@ -39,7 +39,7 @@ public class EntityIronManSentry extends PathfinderMob implements RangedAttackMo
         super(type, level);
         setPersistenceRequired();
         for (EquipmentSlot slot : EquipmentSlot.values()) {
-            setDropChance(slot, 1.0F);
+            setDropChance(slot, 2.0F);
         }
     }
 
@@ -60,7 +60,16 @@ public class EntityIronManSentry extends PathfinderMob implements RangedAttackMo
         goalSelector.addGoal(5, new LookAtPlayerGoal(this, Player.class, 8.0F));
         goalSelector.addGoal(6, new RandomLookAroundGoal(this));
 
-        targetSelector.addGoal(1, new HurtByTargetGoal(this));
+        targetSelector.addGoal(1, new HurtByTargetGoal(this) {
+            @Override
+            public boolean canUse() {
+                LivingEntity attacker = EntityIronManSentry.this.getLastHurtByMob();
+                if (attacker instanceof Player p && isOwner(p)) {
+                    return false;
+                }
+                return super.canUse();
+            }
+        });
         targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Mob.class, 10, true, false,
                 mob -> mob instanceof Enemy && !(mob instanceof EntityIronManSentry)));
     }
@@ -75,6 +84,14 @@ public class EntityIronManSentry extends PathfinderMob implements RangedAttackMo
 
     public boolean isOwner(Player player) {
         return player != null && ownerUuid != null && ownerUuid.equals(player.getUUID());
+    }
+
+    @Override
+    public void setTarget(LivingEntity target) {
+        if (target instanceof Player p && isOwner(p)) {
+            return;
+        }
+        super.setTarget(target);
     }
 
     @Override

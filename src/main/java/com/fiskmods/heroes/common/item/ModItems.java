@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.item;
 
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.SHConstants;
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.common.item.weapon.*;
 import com.fiskmods.heroes.common.sound.ModSounds;
@@ -93,14 +94,14 @@ public class ModItems {
     public static final DeferredItem<Item> IRIDESCENT_GOLD = regItem("iridescent_gold", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> PIZZA_DOUGH = regItem("pizza_dough", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> PIZZA_BOTTOM = regItem("pizza_bottom", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> TOMATO_SEEDS = regItem("tomato_seeds", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> TOMATO_SEEDS = regItem("tomato_seeds", () -> new ItemNameBlockItem(ModBlocks.TOMATO_PLANT.get(), new Item.Properties()));
     public static final DeferredItem<Item> TOMATO = regItem("tomato", () -> new Item(new Item.Properties()
             .food(new FoodProperties.Builder().nutrition(4).saturationModifier(0.3F).build())));
     public static final DeferredItem<Item> ROTTEN_TOMATO = regItem("rotten_tomato", () -> new ItemRottenTomato(new Item.Properties()));
     public static final DeferredItem<Item> TOMATO_SAUCE = regItem("tomato_sauce", () -> new Item(new Item.Properties()
             .stacksTo(16)
             .food(new FoodProperties.Builder().nutrition(5).saturationModifier(0.4F).build())));
-    public static final DeferredItem<Item> HEART_SHAPED_HERB_ROOT = regItem("heart_shaped_herb_root", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> HEART_SHAPED_HERB_ROOT = regItem("heart_shaped_herb_root", () -> new ItemNameBlockItem(ModBlocks.HEART_SHAPED_HERB_PLANT.get(), new Item.Properties()));
     public static final DeferredItem<Item> HEART_SHAPED_HERB = regItem("heart_shaped_herb", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> EXCLUSIVITY_TOKEN = ITEMS.register("exclusivity_token", () -> new Item(new Item.Properties()));
 

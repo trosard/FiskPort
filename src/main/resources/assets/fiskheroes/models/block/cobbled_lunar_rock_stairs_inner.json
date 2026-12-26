@@ -1,0 +1,8 @@
+{
+    "parent":  "minecraft:block/inner_stairs",
+    "textures":  {
+                     "bottom":  "fiskheroes:block/cobbled_lunar_rock",
+                     "side":  "fiskheroes:block/cobbled_lunar_rock",
+                     "top":  "fiskheroes:block/cobbled_lunar_rock"
+                 }
+}

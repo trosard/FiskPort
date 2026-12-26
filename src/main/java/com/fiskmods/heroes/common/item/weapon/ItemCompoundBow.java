@@ -10,7 +10,12 @@ import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.TrickArrowType;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
@@ -21,6 +26,9 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -72,58 +80,101 @@ public class ItemCompoundBow extends BowItem {
 
         int rawUseDuration = this.getUseDuration(stack, entityLiving) - timeLeft;
         Hero hero = HeroTracker.get(player);
-        double drawback = hero != null
-                ? hero.getAttributeProfile(player).compute(ArmorAttribute.BOW_DRAWBACK, 0.0, hero.getEffectiveTier(player))
-                : 0.0;
-        int effectiveUseDuration = Math.round(rawUseDuration * (float) (1.0 + Math.max(0.0, drawback)));
+        double drawbackMult = hero != null
+                ? hero.getAttributeProfile(player).compute(ArmorAttribute.BOW_DRAWBACK, 1.0, hero.getEffectiveTier(player))
+                : 1.0;
+        int effectiveUseDuration = Math.round(rawUseDuration * (float) Math.max(0.1, drawbackMult));
         float power = getPowerForTime(effectiveUseDuration);
         if (power < 0.1F) return;
 
         if (!level.isClientSide) {
-            boolean freeShot = player.getAbilities().instabuild;
+            int powerLevel = getEnchantLevel(level, stack, Enchantments.POWER);
+            int flameLevel = getEnchantLevel(level, stack, Enchantments.FLAME);
+            int infinityLevel = getEnchantLevel(level, stack, Enchantments.INFINITY);
+            boolean creative = player.getAbilities().instabuild;
+
+            ItemStack preview = ItemQuiver.getSelectedArrowPreview(player);
+            ItemStack rawInventory = findArrowStack(player);
+            ItemStack candidateAmmo = !preview.isEmpty() ? preview : rawInventory;
+            boolean isPlainVanillaArrow = !candidateAmmo.isEmpty() && candidateAmmo.is(Items.ARROW);
+            boolean freeShot = creative || (infinityLevel > 0 && isPlainVanillaArrow);
+
             ItemStack ammoStack;
             if (freeShot) {
-                ItemStack preview = ItemQuiver.getSelectedArrowPreview(player);
-                if (!preview.isEmpty()) {
-                    ammoStack = preview.copyWithCount(1);
+                if (!candidateAmmo.isEmpty()) {
+                    ammoStack = candidateAmmo.copyWithCount(1);
                 } else {
-                    ItemStack raw = findArrowStack(player);
-                    ammoStack = !raw.isEmpty() ? raw.copyWithCount(1) : new ItemStack(ModItems.TRICK_ARROW.get());
+                    ammoStack = creative ? new ItemStack(ModItems.TRICK_ARROW.get()) : ItemStack.EMPTY;
                 }
+                if (ammoStack.isEmpty()) return;
             } else {
                 ammoStack = ItemQuiver.findAndConsumeArrow(player);
                 if (ammoStack.isEmpty()) {
-                    ItemStack raw = findArrowStack(player);
-                    if (raw.isEmpty()) return;
-                    ammoStack = raw.copyWithCount(1);
-                    raw.shrink(1);
+                    if (rawInventory.isEmpty()) return;
+                    ammoStack = rawInventory.copyWithCount(1);
+                    rawInventory.shrink(1);
                 }
             }
 
             EntityTrickArrow.Mode mode = getSelectedMode(stack);
             boolean usingSpecificTrickArrow = ammoStack.is(ModItems.TRICK_ARROW.get()) && ammoStack.has(ModDataComponents.VARIANT.get());
-            TrickArrowType chosenType = usingSpecificTrickArrow ? TrickArrowType.fromStack(ammoStack) : mode.arrowType;
+            boolean allowModeTrick = creative;
+            TrickArrowType chosenType = usingSpecificTrickArrow
+                    ? TrickArrowType.fromStack(ammoStack)
+                    : (allowModeTrick ? mode.arrowType : TrickArrowType.NORMAL);
+            EntityTrickArrow.Mode chosenMode = usingSpecificTrickArrow
+                    ? EntityTrickArrow.mapTypeToMode(chosenType)
+                    : (allowModeTrick ? mode : EntityTrickArrow.Mode.NORMAL);
+
             int shots = (chosenType == TrickArrowType.TRIPLE || chosenType == TrickArrowType.TRIPLE_EXPLOSIVE) ? 3 : 1;
+            double baseDmg = (4.0 + power * 3.0) * chosenType.damageMultiplier;
+            if (powerLevel > 0) {
+                baseDmg += powerLevel * 0.5 + 0.5;
+            }
+
             for (int i = 0; i < shots; i++) {
                 float yawOff = shots == 3 ? (i - 1) * 5.0F : 0.0F;
+                ItemStack pickup = usingSpecificTrickArrow
+                        ? ammoStack.copyWithCount(1)
+                        : (allowModeTrick ? chosenType.createStack() : ammoStack.copyWithCount(1));
                 EntityTrickArrow arrow = usingSpecificTrickArrow
-                        ? new EntityTrickArrow(level, player, ammoStack.copyWithCount(1), chosenType)
-                        : new EntityTrickArrow(level, player, chosenType.createStack(), mode);
-                arrow.shootFromRotation(player, player.getXRot(), player.getYRot() + yawOff, 0.0F, power * 3.4F * Math.max(0.5F, chosenType.velocityMultiplier), 0.8F);
-                arrow.setBaseDamage((4.0 + power * 3.0) * chosenType.damageMultiplier);
+                        ? new EntityTrickArrow(level, player, pickup, stack, chosenType)
+                        : new EntityTrickArrow(level, player, pickup, stack, chosenMode);
+                // Preserve tipped arrow potion contents on vanilla tipped arrows
+                if (ammoStack.is(Items.TIPPED_ARROW) && ammoStack.has(DataComponents.POTION_CONTENTS)) {
+                    arrow.setArrowType(TrickArrowType.VIAL);
+                }
+                arrow.shootFromRotation(player, player.getXRot(), player.getYRot() + yawOff, 0.0F,
+                        power * 3.4F * Math.max(0.5F, chosenType.velocityMultiplier), 0.8F);
+                arrow.setBaseDamage(baseDmg);
                 if (power >= 1.0F) {
                     arrow.setCritArrow(true);
+                }
+                if (flameLevel > 0) {
+                    arrow.igniteForSeconds(100);
                 }
                 if (freeShot || i > 0) {
                     arrow.pickup = AbstractArrow.Pickup.CREATIVE_ONLY;
                 }
                 level.addFreshEntity(arrow);
             }
-            level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 1.0F, 1.0F / (level.getRandom().nextFloat() * 0.3F + 1.1F));
-            if (!player.getAbilities().instabuild) {
+            level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 1.0F,
+                    1.0F / (level.getRandom().nextFloat() * 0.3F + 1.1F));
+            if (!creative) {
                 stack.hurtAndBreak(1, player, LivingEntity.getSlotForHand(player.getUsedItemHand()));
             }
         }
+    }
+
+    private static int getEnchantLevel(Level level, ItemStack stack, ResourceKey<Enchantment> key) {
+        if (level == null || stack.isEmpty()) return 0;
+        var lookup = level.registryAccess().lookup(Registries.ENCHANTMENT);
+        if (lookup.isEmpty()) return 0;
+        HolderLookup.RegistryLookup<Enchantment> enchants = lookup.get();
+        var holderOpt = enchants.get(key);
+        if (holderOpt.isEmpty()) return 0;
+        Holder<Enchantment> holder = holderOpt.get();
+        return EnchantmentHelper.getItemEnchantmentLevel(holder, stack);
     }
 
     private boolean hasArrowOrQuiver(Player player) {
@@ -133,7 +184,7 @@ public class ItemCompoundBow extends BowItem {
     private ItemStack findArrowStack(Player player) {
         for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
             ItemStack s = player.getInventory().getItem(i);
-            if (s.is(ModItems.TRICK_ARROW.get()) || s.is(Items.ARROW)) {
+            if (ItemQuiver.isArrow(s)) {
                 return s;
             }
         }

@@ -1,7 +1,9 @@
 package com.fiskmods.heroes.common.item.weapon;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.entity.EntityBullet;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.BulletRegistry;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ModItems;
@@ -87,31 +89,65 @@ public class ItemFirearm extends Item {
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
         if (!level.isClientSide) {
-            ItemStack consumedBullet = consumeAmmo(player);
-            if (consumedBullet == null) {
-                level.playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
-                player.displayClientMessage(Component.literal("Out of Bullets!").withStyle(ChatFormatting.RED), true);
-                player.getCooldowns().addCooldown(this, 8);
-                return InteractionResultHolder.fail(stack);
-            }
             boolean dual = isDual(stack);
             boolean singleBeretta = stack.is(ModItems.BERETTA_93R.get()) && getFireMode(stack) == MODE_SINGLE;
-            float effectiveDamage = damage;
-            float speedMul = 1.0F;
-            float spreadMul = dual ? 1.3F : 1.0F;
-            if (!consumedBullet.isEmpty()) {
-                ModDataComponents.BulletData bd = BulletRegistry.getData(consumedBullet);
-                effectiveDamage = Math.max(damage, BulletRegistry.calculateDamage(bd));
-                speedMul = BulletRegistry.calculateSpeed(bd);
-                spreadMul /= Math.max(0.5F, BulletRegistry.calculateAccuracy(bd));
-            }
             int baseShots = singleBeretta ? 1 : shots;
             int totalShots = baseShots * (dual ? 2 : 1);
+            float bulletRuleMult = Rule.DMGMULT_BULLET.get(player, HeroTracker.get(player));
+            int fired = 0;
+            float maxRecoil = 1.0F;
+
             for (int i = 0; i < totalShots; i++) {
+                ItemStack consumedBullet = consumeAmmo(player);
+                if (consumedBullet == null) {
+                    if (fired == 0) {
+                        level.playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
+                        player.displayClientMessage(Component.literal("Out of Bullets!").withStyle(ChatFormatting.RED), true);
+                        player.getCooldowns().addCooldown(this, 8);
+                        return InteractionResultHolder.fail(stack);
+                    }
+                    break;
+                }
+
+                ModDataComponents.BulletData bd = !consumedBullet.isEmpty()
+                        ? BulletRegistry.getData(consumedBullet)
+                        : new ModDataComponents.BulletData(0, 0, 0);
+                BulletRegistry.Tip tip = BulletRegistry.Tip.byId(bd.tip());
+                BulletRegistry.Casing casing = BulletRegistry.Casing.byId(bd.casing());
+                BulletRegistry.Propellant propellant = BulletRegistry.Propellant.byId(bd.propellant());
+
+                float speedMul = BulletRegistry.calculateSpeed(bd);
+                float accuracyMul = BulletRegistry.calculateAccuracy(bd);
+                float effectiveDamage = BulletRegistry.calculateDamage(bd) * (damage / 6.0F) * bulletRuleMult;
+                for (String mod : tip.modifiers) {
+                    switch (mod) {
+                        case "dense" -> effectiveDamage *= (1.0F + (speedMul - 1.0F));
+                        case "counter_intuitive" -> effectiveDamage *= (1.0F - (speedMul - 1.0F));
+                        case "crude" -> {
+                            effectiveDamage *= (1.0F + 0.8F * (casing.accuracy - 1.0F));
+                            accuracyMul = 1.0F;
+                        }
+                        case "stabilizing" -> accuracyMul *= (1.0F + (speedMul - 1.0F));
+                        default -> {}
+                    }
+                }
+                effectiveDamage = Math.max(1.0F, effectiveDamage);
+                float spreadMul = (dual ? 1.3F : 1.0F) / Math.max(0.25F, accuracyMul);
+                maxRecoil = Math.max(maxRecoil, propellant.recoil);
+
                 EntityBullet bullet = new EntityBullet(level, player, effectiveDamage);
+                bullet.configureBullet(bd);
                 bullet.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.6F * speedMul, (i == 0 ? 0.5F : 2.0F) * spreadMul);
+                bullet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F,
+                        3.6F * speedMul, (i == 0 ? 0.5F : 2.0F) * spreadMul);
                 level.addFreshEntity(bullet);
+                fired++;
+            }
+
+            if (maxRecoil > 1.05F) {
+                net.minecraft.world.phys.Vec3 back = player.getLookAngle().scale(-0.08 * (maxRecoil - 1.0F));
+                player.push(back.x, 0.0, back.z);
+                player.hurtMarked = true;
             }
             level.playSound(null, player.blockPosition(), shootSound.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
             int cd = singleBeretta ? Math.max(4, cooldownTicks - 3) : cooldownTicks;

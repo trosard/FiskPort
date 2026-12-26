@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    { "item": "minecraft:arrow" },
+    { "item": "minecraft:arrow" },
+    { "item": "minecraft:arrow" },
+    { "item": "minecraft:arrow" },
+    { "item": "minecraft:iron_ingot" },
+    { "item": "minecraft:green_dye" }
+  ],
+  "result": {
+    "id": "fiskheroes:trick_arrow",
+    "count": 4,
+    "components": {
+      "fiskheroes:variant": 0
+    }
+  }
+}

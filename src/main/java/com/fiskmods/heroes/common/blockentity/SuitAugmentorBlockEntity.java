@@ -1,10 +1,13 @@
 package com.fiskmods.heroes.common.blockentity;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
+import com.fiskmods.heroes.common.item.ItemVariantSimple;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.menu.SuitAugmentorMenu;
 import com.fiskmods.heroes.common.sound.ModSounds;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
@@ -111,7 +114,59 @@ public class SuitAugmentorBlockEntity extends BlockEntity implements MenuProvide
             return 0;
         }
         ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
-        return comp != null ? comp.upgrades() : 0;
+        int compUpgrades = comp != null ? comp.upgrades() : 0;
+        return Math.max(compUpgrades, getTotalAugmentLevels(armor));
+    }
+
+    public static int getTotalAugmentLevels(ItemStack stack) {
+        int[] levels = getAugmentTrackLevels(stack);
+        int sum = 0;
+        for (int lvl : levels) {
+            sum += lvl;
+        }
+        return sum;
+    }
+
+    public static boolean isCorePiece(ItemStack armor) {
+        if (armor == null || armor.isEmpty() || !(armor.getItem() instanceof ItemHeroArmor armorItem)) {
+            return false;
+        }
+        HeroIteration iter = ItemHeroArmor.get(armor);
+        if (iter == null || iter.hero == null || iter.hero.getPiecesToSet() <= 1) {
+            return true;
+        }
+        return armorItem.armorSlotIndex == iter.hero.getCorePieceOfSet();
+    }
+
+    public static boolean canAugmentTrack(ItemStack armor, ItemStack upgrade, int track, boolean creative) {
+        if (armor == null || armor.isEmpty() || !(armor.getItem() instanceof ItemHeroArmor)) {
+            return false;
+        }
+        if (track < 0 || track >= TRACK_COUNT) {
+            return false;
+        }
+        ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
+        if (comp == null) {
+            return false;
+        }
+        if (!isCorePiece(armor)) {
+            return false;
+        }
+        int totalLevels = Math.max(comp.upgrades(), getTotalAugmentLevels(armor));
+        int currentTrackLevel = getAugmentTrackLevel(armor, track);
+        if (totalLevels >= MAX_UPGRADES || currentTrackLevel >= MAX_UPGRADES) {
+            return false;
+        }
+        if (upgrade == null || upgrade.isEmpty() || !upgrade.is(ModItems.SUIT_UPGRADE.get())) {
+            return false;
+        }
+        if (!creative) {
+            int upgradeTier = Math.max(0, Math.min(MAX_UPGRADES - 1, ItemVariantSimple.getVariant(upgrade)));
+            if (upgradeTier != currentTrackLevel) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static int[] getAugmentTrackLevels(ItemStack stack) {
@@ -153,7 +208,15 @@ public class SuitAugmentorBlockEntity extends BlockEntity implements MenuProvide
     public static void applyTrackAugment(ItemStack armor, int track) {
         int clampedTrack = Math.max(0, Math.min(TRACK_COUNT - 1, track));
         int[] slots = getAugmentTrackLevels(armor);
+        int total = 0;
+        for (int lvl : slots) {
+            total += lvl;
+        }
+        if (total >= MAX_UPGRADES || slots[clampedTrack] >= MAX_UPGRADES) {
+            return;
+        }
         slots[clampedTrack] = slots[clampedTrack] + 1;
+        int newTotal = total + 1;
 
         CustomData cd = armor.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
         CompoundTag tag = cd.copyTag();
@@ -162,7 +225,7 @@ public class SuitAugmentorBlockEntity extends BlockEntity implements MenuProvide
 
         ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
         if (comp != null) {
-            armor.set(ModDataComponents.HERO_SUIT.get(), comp.withUpgrades(comp.upgrades() + 1));
+            armor.set(ModDataComponents.HERO_SUIT.get(), comp.withUpgrades(Math.min(MAX_UPGRADES, Math.max(comp.upgrades() + 1, newTotal))));
         }
     }
 
@@ -173,18 +236,38 @@ public class SuitAugmentorBlockEntity extends BlockEntity implements MenuProvide
     public boolean augmentTrack(Player player, int track) {
         ItemStack armor = inventory.getItem(SLOT_ARMOR);
         ItemStack upgrade = inventory.getItem(SLOT_UPGRADE);
+        boolean creative = player != null && player.getAbilities().instabuild;
         if (armor.isEmpty() || !(armor.getItem() instanceof ItemHeroArmor)) {
             return false;
         }
+        if (!isCorePiece(armor)) {
+            if (player != null) {
+                player.displayClientMessage(Component.literal("Only the core piece of this suit can be augmented.")
+                        .withStyle(ChatFormatting.RED), true);
+            }
+            return false;
+        }
         ModDataComponents.HeroSuitComponent comp = armor.get(ModDataComponents.HERO_SUIT.get());
-        if (comp == null || comp.upgrades() >= MAX_UPGRADES) {
+        int totalLevels = comp != null ? Math.max(comp.upgrades(), getTotalAugmentLevels(armor)) : MAX_UPGRADES;
+        int currentTrackLevel = getAugmentTrackLevel(armor, track);
+        if (comp == null || totalLevels >= MAX_UPGRADES || currentTrackLevel >= MAX_UPGRADES) {
             return false;
         }
         if (upgrade.isEmpty() || !upgrade.is(ModItems.SUIT_UPGRADE.get())) {
             return false;
         }
+        if (!creative) {
+            int upgradeTier = Math.max(0, Math.min(MAX_UPGRADES - 1, ItemVariantSimple.getVariant(upgrade)));
+            if (upgradeTier != currentTrackLevel) {
+                if (player != null) {
+                    player.displayClientMessage(Component.literal("Requires Suit Upgrade Tier " + currentTrackLevel + " (found Tier " + upgradeTier + ").")
+                            .withStyle(ChatFormatting.RED), true);
+                }
+                return false;
+            }
+            upgrade.shrink(1);
+        }
 
-        upgrade.shrink(1);
         applyTrackAugment(armor, track);
         inventory.setChanged();
         setChanged();

@@ -288,6 +288,14 @@ public class FiskHeroesClient {
                     (stack, level, entity, seed) -> (float) ItemVariantSimple.getVariant(stack));
             ItemProperties.register(ModItems.TRICK_ARROW.get(), VARIANT_PROPERTY,
                     (stack, level, entity, seed) -> (float) TrickArrowType.fromStack(stack).id);
+            ItemProperties.register(ModItems.COMPOUND_BOW.get(), ResourceLocation.withDefaultNamespace("pull"),
+                    (stack, level, entity, seed) -> {
+                        if (entity == null) return 0.0F;
+                        return entity.getUseItem() != stack ? 0.0F
+                                : (float) (stack.getUseDuration(entity) - entity.getUseItemRemainingTicks()) / 20.0F;
+                    });
+            ItemProperties.register(ModItems.COMPOUND_BOW.get(), ResourceLocation.withDefaultNamespace("pulling"),
+                    (stack, level, entity, seed) -> entity != null && entity.isUsingItem() && entity.getUseItem() == stack ? 1.0F : 0.0F);
             ItemProperties.register(ModItems.SUIT_DATA_DRIVE.get(), VARIANT_PROPERTY,
                     (stack, level, entity, seed) -> (float) (ItemSuitDrive.getColorIndex(stack)
                             + (ItemSuitDrive.getSuitIds(stack).isEmpty() ? 0 : 16)));

@@ -1,0 +1,8 @@
+{
+    "parent":  "minecraft:block/outer_stairs",
+    "textures":  {
+                     "bottom":  "fiskheroes:block/quantum_matter_bricks",
+                     "side":  "fiskheroes:block/quantum_matter_bricks",
+                     "top":  "fiskheroes:block/quantum_matter_bricks"
+                 }
+}

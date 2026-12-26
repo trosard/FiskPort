@@ -1,0 +1,7 @@
+{
+    "parent":  "minecraft:block/cross",
+    "render_type":  "minecraft:cutout",
+    "textures":  {
+                     "cross":  "fiskheroes:block/tomato_plant_stage_3_bottom"
+                 }
+}

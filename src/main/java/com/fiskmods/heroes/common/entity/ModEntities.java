@@ -1,11 +1,22 @@
 package com.fiskmods.heroes.common.entity;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.common.block.ModBlocks;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.SpawnPlacementTypes;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.entity.RegisterSpawnPlacementsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -117,6 +128,33 @@ public class ModEntities {
     public static void register(IEventBus modBus) {
         ENTITIES.register(modBus);
         modBus.addListener(ModEntities::onEntityAttributes);
+        modBus.addListener(ModEntities::onRegisterSpawnPlacements);
+    }
+
+    private static void onRegisterSpawnPlacements(RegisterSpawnPlacementsEvent event) {
+        event.register(
+                CREETLE.get(),
+                SpawnPlacementTypes.ON_GROUND,
+                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                ModEntities::canCreetleSpawn,
+                RegisterSpawnPlacementsEvent.Operation.REPLACE
+        );
+    }
+
+    private static boolean canCreetleSpawn(EntityType<EntityCreetle> type, ServerLevelAccessor level,
+                                           MobSpawnType spawnType, BlockPos pos, RandomSource random) {
+        BlockState below = level.getBlockState(pos.below());
+        BlockState at = level.getBlockState(pos);
+        if (at.blocksMotion() || !level.getFluidState(pos).isEmpty()) {
+            return false;
+        }
+        return below.is(BlockTags.ANIMALS_SPAWNABLE_ON)
+                || below.is(BlockTags.DIRT)
+                || below.is(Blocks.MUD)
+                || below.is(Blocks.CLAY)
+                || below.is(ModBlocks.LUNAR_SOIL.get())
+                || below.is(ModBlocks.COMPACTED_LUNAR_SOIL.get())
+                || below.is(ModBlocks.LUNAR_ROCK.get());
     }
 
     private static void onEntityAttributes(EntityAttributeCreationEvent event) {

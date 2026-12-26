@@ -1,40 +1,63 @@
 package com.fiskmods.heroes.common.damage;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 public class DamageProfile {
-    private static final ThreadLocal<Set<String>> ACTIVE_TYPES = new ThreadLocal<>();
+    public record EffectEntry(String id, int duration, int amplifier) {}
+
+    private static final ThreadLocal<Map<String, Float>> ACTIVE_TYPES = new ThreadLocal<>();
 
     private final float damage;
     private final Map<String, Float> types = new HashMap<>();
     private final Map<String, Object> properties = new HashMap<>();
+    private final List<EffectEntry> effects = new ArrayList<>();
 
     public static Set<String> getActiveDamageTypes() {
-        Set<String> set = ACTIVE_TYPES.get();
-        return set != null ? set : Collections.emptySet();
+        Map<String, Float> map = ACTIVE_TYPES.get();
+        return map != null ? map.keySet() : Collections.emptySet();
+    }
+
+    public static Map<String, Float> getActiveDamageTypeMap() {
+        Map<String, Float> map = ACTIVE_TYPES.get();
+        return map != null ? map : Collections.emptyMap();
+    }
+
+    public static float getActiveTypeFraction(String type) {
+        if (type == null || type.isEmpty()) return 0.0F;
+        Map<String, Float> map = ACTIVE_TYPES.get();
+        if (map == null) return 0.0F;
+        return map.getOrDefault(type.toUpperCase(Locale.ROOT), 0.0F);
     }
 
     public static void runWithTypes(DamageProfile profile, Runnable action) {
-        Set<String> prev = ACTIVE_TYPES.get();
-        Set<String> next = (profile != null && !profile.types.isEmpty())
-                ? Collections.unmodifiableSet(new HashSet<>(profile.types.keySet()))
-                : Collections.emptySet();
+        Map<String, Float> prev = ACTIVE_TYPES.get();
+        Map<String, Float> next = (profile != null && !profile.types.isEmpty())
+                ? Collections.unmodifiableMap(new HashMap<>(profile.types))
+                : Collections.emptyMap();
         ACTIVE_TYPES.set(next);
         try {
             action.run();
@@ -61,6 +84,13 @@ public class DamageProfile {
         return this;
     }
 
+    public DamageProfile addEffect(String id, int duration, int amplifier) {
+        if (id != null && !id.isEmpty()) {
+            effects.add(new EffectEntry(id, Math.max(1, duration), Math.max(0, amplifier)));
+        }
+        return this;
+    }
+
     public float getDamage() {
         return damage;
     }
@@ -71,6 +101,10 @@ public class DamageProfile {
 
     public Map<String, Object> getProperties() {
         return Collections.unmodifiableMap(properties);
+    }
+
+    public List<EffectEntry> getEffects() {
+        return Collections.unmodifiableList(effects);
     }
 
     public float getFloatProperty(String key, float def) {
@@ -88,6 +122,53 @@ public class DamageProfile {
         return o instanceof Boolean b ? b : def;
     }
 
+    public void applyEffects(LivingEntity target) {
+        if (target == null || effects.isEmpty()) return;
+        for (EffectEntry eff : effects) {
+            Holder<MobEffect> holder = resolveMobEffect(eff.id());
+            if (holder != null) {
+                target.addEffect(new MobEffectInstance(holder, eff.duration(), eff.amplifier()));
+            }
+        }
+    }
+
+    public static Holder<MobEffect> resolveMobEffect(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        try {
+            int num = Integer.parseInt(trimmed);
+            return switch (num) {
+                case 1 -> MobEffects.MOVEMENT_SPEED;
+                case 2 -> MobEffects.MOVEMENT_SLOWDOWN;
+                case 3 -> MobEffects.DIG_SPEED;
+                case 4 -> MobEffects.DIG_SLOWDOWN;
+                case 5 -> MobEffects.DAMAGE_BOOST;
+                case 6 -> MobEffects.HEAL;
+                case 7 -> MobEffects.HARM;
+                case 8 -> MobEffects.JUMP;
+                case 9 -> MobEffects.CONFUSION;
+                case 10 -> MobEffects.REGENERATION;
+                case 11 -> MobEffects.DAMAGE_RESISTANCE;
+                case 12 -> MobEffects.FIRE_RESISTANCE;
+                case 13 -> MobEffects.WATER_BREATHING;
+                case 14 -> MobEffects.INVISIBILITY;
+                case 15 -> MobEffects.BLINDNESS;
+                case 16 -> MobEffects.NIGHT_VISION;
+                case 17 -> MobEffects.HUNGER;
+                case 18 -> MobEffects.WEAKNESS;
+                case 19 -> MobEffects.POISON;
+                case 20 -> MobEffects.WITHER;
+                case 21 -> MobEffects.HEALTH_BOOST;
+                case 22 -> MobEffects.ABSORPTION;
+                case 23 -> MobEffects.SATURATION;
+                default -> null;
+            };
+        } catch (NumberFormatException ignored) {}
+        ResourceLocation rl = ResourceLocation.tryParse(trimmed.toLowerCase(Locale.ROOT));
+        if (rl == null) return null;
+        return BuiltInRegistries.MOB_EFFECT.getHolder(rl).orElse(null);
+    }
+
     public boolean apply(Entity target, LivingEntity attacker, DamageSource source, float multiplier) {
         if (target == null || !target.isAlive()) return false;
         float amount = Math.max(0.0F, this.damage * multiplier);
@@ -98,6 +179,7 @@ public class DamageProfile {
             living.invulnerableTime = 0;
         }
 
+        Vec3 prevVel = target.getDeltaMovement();
         boolean[] hurtResult = {false};
         runWithTypes(this, () -> hurtResult[0] = target.hurt(source, amount));
         boolean hurt = hurtResult[0];
@@ -105,13 +187,24 @@ public class DamageProfile {
             if (hitCooldown > 0 && target instanceof LivingEntity living) {
                 living.invulnerableTime = Math.min(living.invulnerableTime, hitCooldown);
             }
+            float reduceKb = getFloatProperty("REDUCE_KNOCKBACK", 0.0F);
+            if (reduceKb > 0.0F) {
+                float keep = Math.max(0.0F, 1.0F - reduceKb);
+                Vec3 postVel = target.getDeltaMovement();
+                Vec3 delta = postVel.subtract(prevVel).scale(keep);
+                target.setDeltaMovement(prevVel.add(delta));
+                target.hurtMarked = true;
+            }
             int ignite = getIntProperty("IGNITE", 0);
             if (ignite > 0) {
                 target.igniteForSeconds(ignite);
+            } else if (getBoolProperty("COOK_ENTITY", false)) {
+                target.igniteForSeconds(5);
             }
             float addKb = getFloatProperty("ADD_KNOCKBACK", 0.0F);
             if (addKb > 0.0F && attacker != null) {
-                Vec3 dir = target.position().subtract(attacker.position()).normalize();
+                Vec3 diff = target.position().subtract(attacker.position());
+                Vec3 dir = diff.lengthSqr() > 1e-6 ? diff.normalize() : attacker.getLookAngle();
                 target.push(dir.x * addKb * 0.6, Math.max(0.2, dir.y * addKb * 0.4), dir.z * addKb * 0.6);
                 target.hurtMarked = true;
             }
@@ -123,6 +216,9 @@ public class DamageProfile {
                     bolt.setVisualOnly(true);
                     sl.addFreshEntity(bolt);
                 }
+            }
+            if (target instanceof LivingEntity living) {
+                applyEffects(living);
             }
         }
         return hurt;
@@ -145,15 +241,51 @@ public class DamageProfile {
         }
         if (obj.has("properties") && obj.get("properties").isJsonObject()) {
             for (Map.Entry<String, JsonElement> e : obj.getAsJsonObject("properties").entrySet()) {
+                String k = e.getKey().toUpperCase(Locale.ROOT);
                 JsonElement v = e.getValue();
-                if (v.isJsonPrimitive()) {
+                if ("EFFECTS".equals(k)) {
+                    parseEffectsElement(profile, v);
+                    profile.putProperty(k, v);
+                } else if (v.isJsonPrimitive()) {
                     var prim = v.getAsJsonPrimitive();
-                    if (prim.isBoolean()) profile.putProperty(e.getKey(), prim.getAsBoolean());
-                    else if (prim.isNumber()) profile.putProperty(e.getKey(), prim.getAsDouble());
-                    else profile.putProperty(e.getKey(), prim.getAsString());
+                    if (prim.isBoolean()) profile.putProperty(k, prim.getAsBoolean());
+                    else if (prim.isNumber()) profile.putProperty(k, prim.getAsDouble());
+                    else profile.putProperty(k, prim.getAsString());
+                } else {
+                    profile.putProperty(k, v);
                 }
             }
         }
+        if (obj.has("effects")) {
+            parseEffectsElement(profile, obj.get("effects"));
+        }
+        if (obj.has("EFFECTS")) {
+            parseEffectsElement(profile, obj.get("EFFECTS"));
+        }
         return profile;
+    }
+
+    private static void parseEffectsElement(DamageProfile profile, JsonElement el) {
+        if (el == null || el.isJsonNull()) return;
+        if (el.isJsonArray()) {
+            JsonArray arr = el.getAsJsonArray();
+            for (JsonElement item : arr) {
+                parseSingleEffect(profile, item);
+            }
+        } else if (el.isJsonObject()) {
+            parseSingleEffect(profile, el);
+        }
+    }
+
+    private static void parseSingleEffect(DamageProfile profile, JsonElement item) {
+        if (item == null || !item.isJsonObject()) return;
+        JsonObject o = item.getAsJsonObject();
+        String id = null;
+        if (o.has("id") && o.get("id").isJsonPrimitive()) id = o.get("id").getAsString();
+        else if (o.has("effect") && o.get("effect").isJsonPrimitive()) id = o.get("effect").getAsString();
+        if (id == null || id.isEmpty()) return;
+        int dur = o.has("duration") && o.get("duration").isJsonPrimitive() ? o.get("duration").getAsInt() : 60;
+        int amp = o.has("amplifier") && o.get("amplifier").isJsonPrimitive() ? o.get("amplifier").getAsInt() : 0;
+        profile.addEffect(id, dur, amp);
     }
 }

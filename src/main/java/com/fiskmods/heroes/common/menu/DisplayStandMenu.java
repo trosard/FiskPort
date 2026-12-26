@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.menu;
 
+import com.fiskmods.heroes.common.block.BlockDisplayStand;
 import com.fiskmods.heroes.common.blockentity.DisplayStandBlockEntity;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.Container;
@@ -8,16 +9,22 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 public class DisplayStandMenu extends AbstractContainerMenu {
     private static final EquipmentSlot[] ARMOR_SLOTS = {
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
     };
     private final Container container;
+    @Nullable
+    private final DisplayStandBlockEntity blockEntity;
+    private final ContainerLevelAccess access;
 
     public DisplayStandMenu(int id, Inventory playerInv, FriendlyByteBuf extraData) {
         this(id, playerInv, getBe(playerInv, extraData));
@@ -30,7 +37,11 @@ public class DisplayStandMenu extends AbstractContainerMenu {
 
     public DisplayStandMenu(int id, Inventory playerInv, DisplayStandBlockEntity be) {
         super(ModMenus.DISPLAY_STAND.get(), id);
+        this.blockEntity = be;
         this.container = be != null ? be.getInventory() : new SimpleContainer(DisplayStandBlockEntity.TOTAL_SLOTS);
+        this.access = be != null && be.getLevel() != null
+                ? ContainerLevelAccess.create(be.getLevel(), be.getBlockPos())
+                : ContainerLevelAccess.NULL;
 
         // Exact original ContainerDisplayStand.java coordinates on 176x176 display_stand.png:
         // 0..3: Stand Armor slots (71, 18 + i*18)
@@ -76,7 +87,13 @@ public class DisplayStandMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return container.stillValid(player);
+        if (blockEntity == null || blockEntity.isRemoved()) {
+            return false;
+        }
+        return access.evaluate((level, pos) ->
+                level.getBlockEntity(pos) == blockEntity
+                        && level.getBlockState(pos).getBlock() instanceof BlockDisplayStand
+                        && player.distanceToSqr(Vec3.atCenterOf(pos)) <= 64.0, false);
     }
 
     @Override
@@ -98,12 +115,13 @@ public class DisplayStandMenu extends AbstractContainerMenu {
                     case FEET -> 3;
                     default -> -1;
                 };
-                if (sIdx >= 0 && !moveItemStackTo(stack, sIdx, sIdx + 1, false)) return ItemStack.EMPTY;
+                if (sIdx < 0 || !moveItemStackTo(stack, sIdx, sIdx + 1, false)) return ItemStack.EMPTY;
             } else if (!moveItemStackTo(stack, 4, 6, false)) {
                 return ItemStack.EMPTY;
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == copy.getCount()) return ItemStack.EMPTY;
         }
         return copy;
     }

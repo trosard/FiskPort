@@ -69,6 +69,7 @@ public class HeroTreeScreen extends Screen {
     private float sidebarSlide;
     private float unlockFlash;
     private String lastUnlockedId;
+    private boolean stateSent = false;
 
     public HeroTreeScreen(BlockPos databasePos) {
         super(Component.translatable("block.fiskheroes.suit_database"));
@@ -78,8 +79,9 @@ public class HeroTreeScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        if (databasePos != null) {
+        if (databasePos != null && !stateSent) {
             PacketDistributor.sendToServer(new SuitDatabaseStatePayload(databasePos, true));
+            stateSent = true;
         }
 
         searchBox = new EditBox(font, width - 118, 6, 110, 14, Component.literal("Search"));
@@ -94,8 +96,9 @@ public class HeroTreeScreen extends Screen {
     @Override
     public void removed() {
         super.removed();
-        if (databasePos != null) {
+        if (databasePos != null && stateSent) {
             PacketDistributor.sendToServer(new SuitDatabaseStatePayload(databasePos, false));
+            stateSent = false;
         }
     }
 

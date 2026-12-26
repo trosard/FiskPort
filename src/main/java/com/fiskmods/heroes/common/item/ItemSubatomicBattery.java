@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.item;
 
+import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
@@ -23,8 +24,8 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 
 public class ItemSubatomicBattery extends Item {
-    public static final int MAX_CHARGE = 100;
-    public static final int DISCHARGE_COST = 25;
+    public static final int MAX_CHARGE = SHConstants.MAX_SUBATOMIC_CHARGE;
+    public static final int DISCHARGE_COST = 250;
     private static final double PULSE_RADIUS = 6.0;
 
     public ItemSubatomicBattery(Properties properties) {
@@ -95,18 +96,18 @@ public class ItemSubatomicBattery extends Item {
                             .withStyle(ChatFormatting.GREEN), true);
                     return InteractionResultHolder.pass(stack);
                 }
-                int gained = 10;
+                int gained = 100;
                 if (!player.getAbilities().instabuild) {
                     for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
                         ItemStack invStack = player.getInventory().getItem(i);
                         if (invStack.is(Items.REDSTONE)) {
                             invStack.shrink(1);
-                            gained = 25;
+                            gained = 250;
                             break;
                         }
                     }
                 } else {
-                    gained = 25;
+                    gained = 250;
                 }
                 int newCharge = Math.min(MAX_CHARGE, charge + gained);
                 setCharge(stack, newCharge);

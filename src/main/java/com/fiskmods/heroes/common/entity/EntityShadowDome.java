@@ -95,6 +95,11 @@ public class EntityShadowDome extends Entity {
         this.lifeTicks = Math.max(20, lifeTicks);
     }
 
+    public void configure(float radius, int durationTicks) {
+        setRadius(radius);
+        setLifeTicks(durationTicks);
+    }
+
     @Override
     public boolean isPickable() {
         return false;

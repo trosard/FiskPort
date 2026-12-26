@@ -37,22 +37,31 @@ public class BulletPressBlockEntity extends BlockEntity implements MenuProvider 
         @Override
         public void setChanged() {
             super.setChanged();
-            syncResolvedFromSlots();
-            BulletPressBlockEntity.this.setChanged();
+            if (!loading) {
+                syncResolvedFromSlots();
+                BulletPressBlockEntity.this.setChanged();
+            }
         }
     };
 
     private int tipIdx = 0;
     private int casingIdx = 0;
     private int propellantIdx = 0;
+    @Nullable
+    private BulletRegistry.Tip lastSlotTip = null;
+    @Nullable
+    private BulletRegistry.Casing lastSlotCasing = null;
+    @Nullable
+    private BulletRegistry.Propellant lastSlotPropellant = null;
+    private boolean loading = false;
 
     public final ContainerData dataAccess = new ContainerData() {
         @Override
         public int get(int index) {
             return switch (index) {
-                case 0 -> getEffectiveTip().id;
-                case 1 -> getEffectiveCasing().id;
-                case 2 -> getEffectivePropellant().id;
+                case 0 -> tipIdx;
+                case 1 -> casingIdx;
+                case 2 -> propellantIdx;
                 default -> 0;
             };
         }
@@ -85,27 +94,33 @@ public class BulletPressBlockEntity extends BlockEntity implements MenuProvider 
     public int getPropellantIdx() { return getEffectivePropellant().id; }
 
     public BulletRegistry.Tip getEffectiveTip() {
-        BulletRegistry.Tip matched = matchTip(inventory.getItem(SLOT_TIP));
-        return matched != null ? matched : BulletRegistry.Tip.byId(tipIdx);
+        return BulletRegistry.Tip.byId(tipIdx);
     }
 
     public BulletRegistry.Casing getEffectiveCasing() {
-        BulletRegistry.Casing matched = matchCasing(inventory.getItem(SLOT_CASING));
-        return matched != null ? matched : BulletRegistry.Casing.byId(casingIdx);
+        return BulletRegistry.Casing.byId(casingIdx);
     }
 
     public BulletRegistry.Propellant getEffectivePropellant() {
-        BulletRegistry.Propellant matched = matchPropellant(inventory.getItem(SLOT_PROPELLANT));
-        return matched != null ? matched : BulletRegistry.Propellant.byId(propellantIdx);
+        return BulletRegistry.Propellant.byId(propellantIdx);
     }
 
     private void syncResolvedFromSlots() {
         BulletRegistry.Tip t = matchTip(inventory.getItem(SLOT_TIP));
-        if (t != null) tipIdx = t.id;
+        if (t != lastSlotTip) {
+            lastSlotTip = t;
+            if (t != null) tipIdx = t.id;
+        }
         BulletRegistry.Casing c = matchCasing(inventory.getItem(SLOT_CASING));
-        if (c != null) casingIdx = c.id;
+        if (c != lastSlotCasing) {
+            lastSlotCasing = c;
+            if (c != null) casingIdx = c.id;
+        }
         BulletRegistry.Propellant p = matchPropellant(inventory.getItem(SLOT_PROPELLANT));
-        if (p != null) propellantIdx = p.id;
+        if (p != lastSlotPropellant) {
+            lastSlotPropellant = p;
+            if (p != null) propellantIdx = p.id;
+        }
     }
 
     public void cycleTip(int delta) {
@@ -280,13 +295,20 @@ public class BulletPressBlockEntity extends BlockEntity implements MenuProvider 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
-        NonNullList<ItemStack> items = NonNullList.withSize(TOTAL_SLOTS, ItemStack.EMPTY);
-        ContainerHelper.loadAllItems(tag, items, registries);
-        for (int i = 0; i < TOTAL_SLOTS; i++) inventory.setItem(i, items.get(i));
-        tipIdx = Math.floorMod(tag.getInt("TipIdx"), BulletRegistry.Tip.values().length);
-        casingIdx = Math.floorMod(tag.getInt("CasingIdx"), BulletRegistry.Casing.values().length);
-        propellantIdx = Math.floorMod(tag.getInt("PropellantIdx"), BulletRegistry.Propellant.values().length);
-        syncResolvedFromSlots();
+        loading = true;
+        try {
+            NonNullList<ItemStack> items = NonNullList.withSize(TOTAL_SLOTS, ItemStack.EMPTY);
+            ContainerHelper.loadAllItems(tag, items, registries);
+            for (int i = 0; i < TOTAL_SLOTS; i++) inventory.setItem(i, items.get(i));
+            tipIdx = Math.floorMod(tag.getInt("TipIdx"), BulletRegistry.Tip.values().length);
+            casingIdx = Math.floorMod(tag.getInt("CasingIdx"), BulletRegistry.Casing.values().length);
+            propellantIdx = Math.floorMod(tag.getInt("PropellantIdx"), BulletRegistry.Propellant.values().length);
+            lastSlotTip = matchTip(inventory.getItem(SLOT_TIP));
+            lastSlotCasing = matchCasing(inventory.getItem(SLOT_CASING));
+            lastSlotPropellant = matchPropellant(inventory.getItem(SLOT_PROPELLANT));
+        } finally {
+            loading = false;
+        }
     }
 
     @Override

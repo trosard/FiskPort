@@ -1,13 +1,14 @@
 package com.fiskmods.heroes.pack.accessor;
 
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.world.ModDimensions;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -72,11 +73,11 @@ public class JSWorld {
     }
 
     public int getBlockMetadata(int x, int y, int z) {
-        return 0;
+        return blockAt(x, y, z).metadata();
     }
 
     public int getBlockMetadata(JSVector3 vector) {
-        return 0;
+        return blockAt(vector).metadata();
     }
 
     public JSEntity getEntityById(int id) {
@@ -99,27 +100,96 @@ public class JSWorld {
     }
 
     public static class JSLocation {
+        private final Level level;
+        private final BlockPos pos;
         private final String biomeName;
         private final float temperature;
+        private final float rainfall;
+        private final boolean canRain;
+        private final boolean canSnow;
+        private final boolean highHumidity;
 
         public JSLocation(String biomeName, float temperature) {
+            this(null, null, biomeName, temperature, 0.5F, false, false, false);
+        }
+
+        public JSLocation(Level level, BlockPos pos, String biomeName, float temperature,
+                          float rainfall, boolean canRain, boolean canSnow, boolean highHumidity) {
+            this.level = level;
+            this.pos = pos;
             this.biomeName = biomeName != null ? biomeName : "unknown";
             this.temperature = temperature;
+            this.rainfall = rainfall;
+            this.canRain = canRain;
+            this.canSnow = canSnow;
+            this.highHumidity = highHumidity;
         }
 
         public String biome() { return biomeName; }
         public float getTemperature() { return temperature; }
+        public float getRainfall() { return rainfall; }
+        public boolean canRain() { return canRain; }
+        public boolean canSnow() { return canSnow; }
+        public boolean isHighHumidity() { return highHumidity; }
+
+        public String getStructure() {
+            if (level == null || pos == null) return "null";
+            try {
+                BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+                for (int dy = -2; dy <= 2; dy++) {
+                    for (int dx = -3; dx <= 3; dx++) {
+                        for (int dz = -3; dz <= 3; dz++) {
+                            cursor.set(pos.getX() + dx, pos.getY() + dy, pos.getZ() + dz);
+                            if (level.isLoaded(cursor) && isNexusBlock(level.getBlockState(cursor))) {
+                                return "eternity_nexus";
+                            }
+                        }
+                    }
+                }
+                for (int dy = -4; dy <= 4; dy += 2) {
+                    for (int dx = -12; dx <= 12; dx += 2) {
+                        for (int dz = -12; dz <= 12; dz += 2) {
+                            cursor.set(pos.getX() + dx, pos.getY() + dy, pos.getZ() + dz);
+                            if (level.isLoaded(cursor) && isNexusBlock(level.getBlockState(cursor))) {
+                                return "eternity_nexus";
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                return "null";
+            }
+            return "null";
+        }
+
+        private static boolean isNexusBlock(BlockState state) {
+            return state.is(ModBlocks.NEXUS_SOIL.get()) || state.is(ModBlocks.NEXUS_BRICKS.get());
+        }
     }
 
     public JSLocation getLocation(int x, int y, int z) {
         if (level == null) return new JSLocation("unknown", 0.5F);
         try {
-            var holder = level.getBiome(new BlockPos(x, y, z));
+            BlockPos pos = new BlockPos(x, y, z);
+            var holder = level.getBiome(pos);
             String biomeId = holder.unwrapKey()
                     .map(k -> k.location().toString())
                     .orElse("unknown");
             Biome b = holder.value();
-            return new JSLocation(biomeId, b != null ? b.getBaseTemperature() : 0.5F);
+            if (b == null) {
+                return new JSLocation(level, pos, biomeId, 0.5F, 0.5F, false, false, false);
+            }
+            float temp = b.getBaseTemperature();
+            float rainfall = 0.0F;
+            try {
+                rainfall = b.getModifiedClimateSettings().downfall();
+            } catch (Throwable ignored) {
+            }
+            Biome.Precipitation precip = b.getPrecipitationAt(pos);
+            boolean canRain = precip == Biome.Precipitation.RAIN;
+            boolean canSnow = precip == Biome.Precipitation.SNOW;
+            boolean highHumidity = rainfall > 0.85F;
+            return new JSLocation(level, pos, biomeId, temp, rainfall, canRain, canSnow, highHumidity);
         } catch (Throwable ignored) {
             return new JSLocation("unknown", 0.5F);
         }

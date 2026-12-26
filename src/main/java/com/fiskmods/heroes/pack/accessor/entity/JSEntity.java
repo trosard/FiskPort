@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.pack.accessor.entity;
 
+import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.data.DataVarRegistry;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
@@ -9,24 +10,36 @@ import com.fiskmods.heroes.pack.accessor.JSItem;
 import com.fiskmods.heroes.pack.accessor.JSVector2;
 import com.fiskmods.heroes.pack.accessor.JSVector3;
 import com.fiskmods.heroes.pack.accessor.JSWorld;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.EntityTypeTags;
-import net.minecraft.core.Holder;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 
 public class JSEntity {
     public static final JSEntity NULL = new JSEntity(null);
     private static final ThreadLocal<Float> PARTIAL_TICK = ThreadLocal.withInitial(() -> 1.0F);
+    private static final ThreadLocal<String> DISPLAY_TYPE = new ThreadLocal<>();
+    private static final Set<String> BUILTIN_ZERO_FLOAT_NON_RESET = Set.of(
+            "fiskheroes:swing_progress",
+            "fiskheroes:tachyon_charge",
+            "fiskheroes:vel9_convert"
+    );
     protected final Entity entity;
 
     public static void setRenderPartialTick(float pt) {
@@ -35,6 +48,22 @@ public class JSEntity {
 
     public static float getRenderPartialTick() {
         return PARTIAL_TICK.get();
+    }
+
+    public static void setDisplayType(String type) {
+        if (type == null || type.isEmpty()) {
+            DISPLAY_TYPE.remove();
+        } else {
+            DISPLAY_TYPE.set(type.toUpperCase(Locale.ROOT));
+        }
+    }
+
+    public static void clearDisplayType() {
+        DISPLAY_TYPE.remove();
+    }
+
+    public static String getCurrentDisplayType() {
+        return DISPLAY_TYPE.get();
     }
 
     protected JSEntity(Entity entity) {
@@ -52,7 +81,11 @@ public class JSEntity {
     }
 
     public boolean exists() { return entity != null; }
-    public String type() { return entity instanceof LivingEntity ? "LIVING" : "ENTITY"; }
+    public String type() {
+        if (entity == null && DISPLAY_TYPE.get() != null) return "DISPLAY";
+        if (entity instanceof Player) return "PLAYER";
+        return entity instanceof LivingEntity ? "LIVING" : "ENTITY";
+    }
 
     public boolean is(String type) {
         if (type == null) return false;
@@ -60,12 +93,23 @@ public class JSEntity {
         if ("ENTITY".equals(t)) return true;
         if ("LIVING".equals(t)) return entity instanceof LivingEntity;
         if ("PLAYER".equals(t)) return entity instanceof Player;
+        if ("DISPLAY".equals(t)) return entity == null || DISPLAY_TYPE.get() != null;
+        if ("OWNABLE".equals(t)) return entity instanceof OwnableEntity;
+        if ("TENTACLE".equals(t)) return false;
         return false;
     }
 
     public JSEntity as(String type) {
-        if (type != null && "PLAYER".equalsIgnoreCase(type)) {
+        if (type == null) return NULL;
+        String t = type.toUpperCase(Locale.ROOT);
+        if ("PLAYER".equals(t)) {
             return entity instanceof Player p ? new JSPlayer(p) : JSPlayer.NULL;
+        }
+        if ("DISPLAY".equals(t)) {
+            return is("DISPLAY") ? this : NULL;
+        }
+        if ("OWNABLE".equals(t)) {
+            return is("OWNABLE") ? this : NULL;
         }
         return is(type) ? this : NULL;
     }
@@ -125,11 +169,22 @@ public class JSEntity {
 
     public boolean hasStatusEffect(String key) {
         if (entity == null || key == null) return false;
-        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-        if ("fiskheroes:velocity_nine".equalsIgnoreCase(key) || "velocity_nine".equalsIgnoreCase(key)) {
-            return data.getVelocity9Ticks() > 0;
+        String norm = key.toLowerCase(Locale.ROOT);
+        if (norm.startsWith("fiskheroes:")) {
+            norm = norm.substring("fiskheroes:".length());
         }
-        return false;
+        return switch (norm) {
+            case "velocity_nine" -> {
+                HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+                yield data.getVelocity9Ticks() > 0
+                        || entity.getPersistentData().getInt("fiskheroes_effect_velocity_nine") > 0;
+            }
+            case "eternium" -> entity.getPersistentData().getInt("fiskheroes_effect_eternium") > 0
+                    || (entity instanceof LivingEntity living && living.hasEffect(MobEffects.WEAKNESS));
+            case "speed_sickness", "stealth", "phase_suppressant", "speed_dampener" ->
+                    entity.getPersistentData().getInt("fiskheroes_effect_" + norm) > 0;
+            default -> entity.getPersistentData().getInt("fiskheroes_effect_" + norm) > 0;
+        };
     }
 
     public double getHealth() { return entity instanceof LivingEntity l ? l.getHealth() : 0.0; }
@@ -148,10 +203,51 @@ public class JSEntity {
     public boolean isPunching() { return entity instanceof LivingEntity l && l.swinging; }
     public boolean isWearingFullSuit() { return entity instanceof LivingEntity l && HeroTracker.has(l); }
     public boolean isLivingEntity() { return entity instanceof LivingEntity; }
-    public boolean isDisplayStand() { return false; }
-    public boolean isStatic() { return false; }
-    public String getDisplayType() { return ""; }
-    public boolean isBookPlayer() { return false; }
+    public boolean isDisplayStand() {
+        return isStatic();
+    }
+
+    public boolean isStatic() {
+        String dt = DISPLAY_TYPE.get();
+        if (dt == null) return false;
+        return switch (dt) {
+            case "BOOK_PREVIEW", "HOLOGRAM" -> false;
+            case "DATABASE_PREVIEW", "DISPLAY_STAND", "FABRICATOR_PREVIEW",
+                 "FABRICATOR_RESULT", "ITERATOR_PREVIEW", "MINI_SUIT_ITEM" -> true;
+            default -> true;
+        };
+    }
+
+    public String getDisplayType() {
+        String dt = DISPLAY_TYPE.get();
+        return dt != null ? dt : "null";
+    }
+
+    public boolean isBookPlayer() {
+        return "BOOK_PREVIEW".equals(DISPLAY_TYPE.get());
+    }
+
+    public boolean isSkinShown() {
+        return "BOOK_PREVIEW".equals(DISPLAY_TYPE.get());
+    }
+
+    public boolean isInGui() {
+        String dt = DISPLAY_TYPE.get();
+        if (dt == null) return false;
+        return "BOOK_PREVIEW".equals(dt) || "DATABASE_PREVIEW".equals(dt)
+                || "FABRICATOR_PREVIEW".equals(dt) || "ITERATOR_PREVIEW".equals(dt);
+    }
+
+    public JSEntity getOwner() {
+        if (entity instanceof OwnableEntity ownable) {
+            return JSEntity.wrap(ownable.getOwner());
+        }
+        return JSEntity.NULL;
+    }
+
+    public JSEntity getCaster() {
+        return getOwner();
+    }
     public boolean isPlayer() { return entity instanceof Player; }
     public JSPlayer asPlayer() { return entity instanceof Player p ? new JSPlayer(p) : JSPlayer.NULL; }
     public boolean isArthropod() { return entity != null && entity.getType().is(EntityTypeTags.ARTHROPOD); }
@@ -169,8 +265,8 @@ public class JSEntity {
     public String getEntityName() {
         return entity != null ? BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString() : "null";
     }
-    public String team() {
-        return entity != null && entity.getTeam() != null ? entity.getTeam().getName() : "";
+    public JSTeam team() {
+        return entity != null ? JSTeam.wrap(entity.getTeam()) : JSTeam.NULL;
     }
     public int ticksExisted() { return entity != null ? entity.tickCount : 0; }
 
@@ -185,17 +281,46 @@ public class JSEntity {
     public double motionY() { return entity != null ? entity.getDeltaMovement().y : 0.0; }
     public double motionZ() { return entity != null ? entity.getDeltaMovement().z : 0.0; }
     public JSVector3 motion() { return entity != null ? JSVector3.wrap(entity.getDeltaMovement()) : JSVector3.ZERO; }
-    public JSVector3 motionInterpolated() { return motion(); }
+    public JSVector3 motionInterpolated() {
+        if (entity == null) return JSVector3.ZERO;
+        float pt = PARTIAL_TICK.get();
+        Vec3 cur = entity.getDeltaMovement();
+        Vec3 prev = new Vec3(entity.getX() - entity.xo, entity.getY() - entity.yo, entity.getZ() - entity.zo);
+        if (prev.lengthSqr() > 16.0) {
+            return JSVector3.wrap(cur);
+        }
+        return JSVector3.wrap(
+                Mth.lerp(pt, prev.x, cur.x),
+                Mth.lerp(pt, prev.y, cur.y),
+                Mth.lerp(pt, prev.z, cur.z)
+        );
+    }
 
     public double rotPitch() { return entity != null ? entity.getXRot() : 0.0; }
     public double rotYaw() { return entity != null ? entity.getYRot() : 0.0; }
     public double rotBodyYaw() { return entity instanceof LivingEntity l ? l.yBodyRot : rotYaw(); }
-    public double rotBodyYawInterpolated() { return rotBodyYaw(); }
+    public double rotBodyYawInterpolated() {
+        if (entity == null) return 0.0;
+        float pt = PARTIAL_TICK.get();
+        if (entity instanceof LivingEntity l) {
+            return Mth.rotLerp(pt, l.yBodyRotO, l.yBodyRot);
+        }
+        return Mth.rotLerp(pt, entity.yRotO, entity.getYRot());
+    }
     public JSVector2 rotation() { return JSVector2.wrap(rotPitch(), rotYaw()); }
-    public JSVector2 rotationInterpolated() { return rotation(); }
+    public JSVector2 rotationInterpolated() {
+        if (entity == null) return JSVector2.ZERO;
+        float pt = PARTIAL_TICK.get();
+        return JSVector2.wrap(
+                Mth.lerp(pt, entity.xRotO, entity.getXRot()),
+                Mth.rotLerp(pt, entity.yRotO, entity.getYRot())
+        );
+    }
     public JSVector3 getLookVector() { return entity != null ? JSVector3.wrap(entity.getLookAngle()) : JSVector3.ZERO; }
     public double getPunchTimer() { return entity instanceof LivingEntity l ? l.attackAnim : 0.0; }
-    public double getPunchTimerInterpolated() { return getPunchTimer(); }
+    public double getPunchTimerInterpolated() {
+        return entity instanceof LivingEntity l ? l.getAttackAnim(PARTIAL_TICK.get()) : 0.0;
+    }
 
     public Object getData(String key) {
         if (entity == null) return DataVarRegistry.getDefaultValue(key);
@@ -212,19 +337,45 @@ public class JSEntity {
         return raw;
     }
 
+    private static boolean isRegisteredKey(HeroEntityData data, String normKey) {
+        if (data.getAllValues().containsKey(normKey)) return true;
+        if (DataVarRegistry.getResetWithoutSuitKeys().contains(normKey)
+                || DataVarRegistry.getResetOnDeathKeys().contains(normKey)
+                || BUILTIN_ZERO_FLOAT_NON_RESET.contains(normKey)) {
+            return true;
+        }
+        Object def = DataVarRegistry.getDefaultValue(normKey);
+        return def != null && !(def instanceof Float f && f == 0.0F);
+    }
+
     public Object getDataOrDefault(String key, Object defVal) {
-        if (entity == null) return defVal;
-        Object val = entity.getData(ModAttachments.HERO_DATA).getRaw(key);
+        if (entity == null || key == null) return defVal;
+        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+        String norm = HeroEntityData.normalizeKey(key);
+        if (!isRegisteredKey(data, norm)) {
+            return defVal;
+        }
+        Object val = data.getRaw(norm);
         return val != null ? val : defVal;
     }
 
     public Object getInterpolatedDataOrDefault(String key, Object defVal) {
-        return getDataOrDefault(key, defVal);
+        if (entity == null || key == null) return defVal;
+        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+        String norm = HeroEntityData.normalizeKey(key);
+        if (!isRegisteredKey(data, norm)) {
+            return defVal;
+        }
+        Object raw = data.getRaw(norm);
+        if (raw instanceof Number) {
+            return data.getInterpolatedFloat(norm, PARTIAL_TICK.get());
+        }
+        return raw != null ? raw : defVal;
     }
 
     public double loop(double ticks) {
         if (entity == null || ticks <= 0) return 0.0;
-        return (entity.tickCount % ticks) / ticks;
+        return ((entity.tickCount + PARTIAL_TICK.get()) / ticks) % 1.0;
     }
 
     public void playSound(String sound, double volume, double pitch) {
@@ -233,20 +384,100 @@ public class JSEntity {
                 SoundSource.PLAYERS, (float) volume, (float) pitch);
     }
 
+    public void hurt(Object source, float amount) {
+        applyHurt(null, source != null ? String.valueOf(source) : null, null, amount, null);
+    }
+
     public void hurt(Object hero, String damageProfile, String deathMessage, float amount) {
-        if (entity != null && !entity.level().isClientSide) {
-            entity.hurt(entity.damageSources().generic(), amount);
-        }
+        applyHurt(hero, damageProfile, deathMessage, amount, null);
+    }
+
+    public void hurtByAttacker(Object hero, String source, float amount) {
+        applyHurt(hero, source, null, amount, null);
     }
 
     public void hurtByAttacker(Object hero, String damageProfile, String deathMessage, float amount, JSEntity attacker) {
-        if (entity != null && !entity.level().isClientSide) {
-            if (attacker != null && attacker.entity instanceof LivingEntity livingAttacker) {
-                entity.hurt(entity.damageSources().mobAttack(livingAttacker), amount);
-            } else {
-                entity.hurt(entity.damageSources().generic(), amount);
-            }
+        applyHurt(hero, damageProfile, deathMessage, amount, attacker);
+    }
+
+    private void applyHurt(Object hero, String damageProfile, String deathMessage, float amount, JSEntity attacker) {
+        if (entity == null || entity.level().isClientSide || amount <= 0.0F) return;
+        Entity attackerEntity = attacker != null ? attacker.entity : null;
+        DamageSource baseSource = resolveDamageSource(entity.damageSources(), damageProfile, attackerEntity);
+        DamageSource finalSource = (deathMessage != null && !deathMessage.isBlank())
+                ? wrapWithDeathMessage(baseSource, attackerEntity, deathMessage)
+                : baseSource;
+
+        DamageProfile profile = new DamageProfile(amount);
+        if (damageProfile != null && !damageProfile.isBlank()) {
+            profile.putType(damageProfile, 1.0F);
         }
+        if (hero != null) {
+            profile.putProperty("HERO", String.valueOf(hero));
+        }
+        DamageProfile.runWithTypes(profile, () -> entity.hurt(finalSource, amount));
+    }
+
+    private static DamageSource resolveDamageSource(DamageSources sources, String damageProfile, Entity attacker) {
+        String key = damageProfile != null ? damageProfile.toLowerCase(Locale.ROOT) : "";
+        if (key.contains("fire") || key.contains("burn") || key.contains("heat") || key.contains("thermal")
+                || key.contains("flame") || key.contains("lava")) {
+            return sources.onFire();
+        }
+        if (key.contains("cold") || key.contains("freeze") || key.contains("frost") || key.contains("cryo")
+                || key.contains("ice")) {
+            return sources.freeze();
+        }
+        if (key.contains("lightning") || key.contains("electric") || key.contains("shock")
+                || key.contains("speedforce") || key.contains("speed_force") || key.contains("volt")) {
+            return sources.lightningBolt();
+        }
+        if (key.contains("explosion") || key.contains("blast") || key.contains("boom")) {
+            return sources.explosion(attacker, attacker);
+        }
+        if (key.contains("fall")) {
+            return sources.fall();
+        }
+        if (key.contains("drown")) {
+            return sources.drown();
+        }
+        if (key.contains("void") || key.contains("out_of_world")) {
+            return sources.fellOutOfWorld();
+        }
+        if (key.contains("thorns") || key.contains("cactus")) {
+            return attacker != null ? sources.thorns(attacker) : sources.generic();
+        }
+        if (key.contains("sonic") || key.contains("sound")) {
+            return attacker != null ? sources.sonicBoom(attacker) : sources.magic();
+        }
+        if (key.contains("magic") || key.contains("arcane") || key.contains("spell") || key.contains("mystic")
+                || key.contains("eldritch") || key.contains("soul") || key.contains("eternium")
+                || key.contains("energy") || key.contains("laser") || key.contains("plasma")
+                || key.contains("repulsor") || key.contains("beam")) {
+            return attacker != null ? sources.indirectMagic(attacker, attacker) : sources.magic();
+        }
+        if (attacker instanceof Player p) {
+            return sources.playerAttack(p);
+        }
+        if (attacker instanceof LivingEntity livingAttacker) {
+            return sources.mobAttack(livingAttacker);
+        }
+        return sources.generic();
+    }
+
+    private static DamageSource wrapWithDeathMessage(DamageSource base, Entity attacker, String deathMessage) {
+        return new DamageSource(base.typeHolder(), base.getDirectEntity(), base.getEntity()) {
+            @Override
+            public Component getLocalizedDeathMessage(LivingEntity victim) {
+                String victimName = victim != null ? victim.getDisplayName().getString() : "";
+                String attackerName = attacker != null ? attacker.getDisplayName().getString() : "";
+                String formatted = deathMessage
+                        .replace("%1$s", victimName)
+                        .replace("%2$s", attackerName)
+                        .replace("%s", victimName);
+                return Component.literal(formatted);
+            }
+        };
     }
 
     @Override

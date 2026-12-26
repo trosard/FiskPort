@@ -1,20 +1,14 @@
 {
   "type": "minecraft:crafting_shaped",
   "pattern": [
-    "QEQ",
+    "OEO",
     "ESE",
-    "QEQ"
+    "OEO"
   ],
   "key": {
-    "Q": {
-      "item": "fiskheroes:quantum_matter"
-    },
-    "E": {
-      "item": "minecraft:ender_pearl"
-    },
-    "S": {
-      "item": "minecraft:soul_sand"
-    }
+    "O": { "item": "fiskheroes:eternium_shard" },
+    "E": { "item": "minecraft:ender_pearl" },
+    "S": { "item": "minecraft:soul_sand" }
   },
   "result": {
     "id": "fiskheroes:nexus_soil",

@@ -7,6 +7,9 @@ import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.FloatTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
@@ -16,6 +19,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -139,6 +143,25 @@ public enum JSDataManager {
             }
         }
 
+        public void setLong(String key, long val) {
+            if (backingTag != null) {
+                backingTag.putLong(key, val);
+                flush();
+            } else {
+                map.put(key, val);
+            }
+        }
+
+        public void setByteArray(String key, Object val) {
+            byte[] arr = toByteArray(val);
+            if (backingTag != null) {
+                backingTag.putByteArray(key, arr);
+                flush();
+            } else {
+                map.put(key, arr);
+            }
+        }
+
         public void setFloat(String key, double val) {
             if (backingTag != null) {
                 backingTag.putFloat(key, (float) val);
@@ -208,8 +231,10 @@ public enum JSDataManager {
             else if (val instanceof Byte b) setByte(key, b);
             else if (val instanceof Short s) setShort(key, s);
             else if (val instanceof Integer i) setInteger(key, i);
+            else if (val instanceof Long l) setLong(key, l);
             else if (val instanceof Float f) setFloat(key, f);
             else if (val instanceof Double d) setDouble(key, d);
+            else if (val instanceof byte[] ba) setByteArray(key, ba);
             else if (val instanceof String s) setString(key, s);
             else if (val instanceof JSCompoundTag || val instanceof CompoundTag) setCompoundTag(key, val);
             else if (val instanceof JSTagList || val instanceof ListTag) setTagList(key, val);
@@ -248,6 +273,16 @@ public enum JSDataManager {
         public int getInteger(String key) {
             if (backingTag != null) return backingTag.getInt(key);
             return map.get(key) instanceof Number n ? n.intValue() : 0;
+        }
+
+        public long getLong(String key) {
+            if (backingTag != null) return backingTag.getLong(key);
+            return map.get(key) instanceof Number n ? n.longValue() : 0L;
+        }
+
+        public byte[] getByteArray(String key) {
+            if (backingTag != null) return backingTag.getByteArray(key);
+            return map.get(key) instanceof byte[] ba ? ba : new byte[0];
         }
 
         public float getFloat(String key) {
@@ -295,7 +330,37 @@ public enum JSDataManager {
                     ListTag lt = backingTag.getList(key, Tag.TAG_STRING);
                     JSTagList out = new JSTagList();
                     for (int i = 0; i < lt.size(); i++) {
-                        out.appendTag(lt.getString(i));
+                        out.appendString(lt.getString(i));
+                    }
+                    return out;
+                }
+                return new JSTagList();
+            }
+            return map.get(key) instanceof JSTagList l ? l : new JSTagList();
+        }
+
+        public JSTagList getDoubleList(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_LIST)) {
+                    ListTag lt = backingTag.getList(key, Tag.TAG_DOUBLE);
+                    JSTagList out = new JSTagList();
+                    for (int i = 0; i < lt.size(); i++) {
+                        out.appendDouble(lt.getDouble(i));
+                    }
+                    return out;
+                }
+                return new JSTagList();
+            }
+            return map.get(key) instanceof JSTagList l ? l : new JSTagList();
+        }
+
+        public JSTagList getFloatList(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_LIST)) {
+                    ListTag lt = backingTag.getList(key, Tag.TAG_FLOAT);
+                    JSTagList out = new JSTagList();
+                    for (int i = 0; i < lt.size(); i++) {
+                        out.appendFloat(lt.getFloat(i));
                     }
                     return out;
                 }
@@ -322,8 +387,10 @@ public enum JSDataManager {
                 else if (v instanceof Byte b) ct.putByte(e.getKey(), b);
                 else if (v instanceof Short s) ct.putShort(e.getKey(), s);
                 else if (v instanceof Integer i) ct.putInt(e.getKey(), i);
+                else if (v instanceof Long l) ct.putLong(e.getKey(), l);
                 else if (v instanceof Float f) ct.putFloat(e.getKey(), f);
                 else if (v instanceof Double d) ct.putDouble(e.getKey(), d);
+                else if (v instanceof byte[] ba) ct.putByteArray(e.getKey(), ba);
                 else if (v instanceof String s) ct.putString(e.getKey(), s);
                 else if (v instanceof JSCompoundTag t) ct.put(e.getKey(), t.toCompoundTag());
                 else if (v instanceof JSTagList l) ct.put(e.getKey(), l.toListTag());
@@ -358,6 +425,12 @@ public enum JSDataManager {
                     out.list.add(new JSCompoundTag(ct, null, parentRoot));
                 } else if (el instanceof StringTag st) {
                     out.list.add(st.getAsString());
+                } else if (el instanceof DoubleTag dt) {
+                    out.list.add(dt.getAsDouble());
+                } else if (el instanceof FloatTag ft) {
+                    out.list.add(ft.getAsFloat());
+                } else if (el instanceof IntArrayTag ia) {
+                    out.list.add(ia.getAsIntArray());
                 } else {
                     out.list.add(el.getAsString());
                 }
@@ -368,8 +441,38 @@ public enum JSDataManager {
         private static Tag toTagElement(Object tag) {
             if (tag instanceof JSCompoundTag t) return t.toCompoundTag();
             if (tag instanceof CompoundTag ct) return ct.copy();
+            if (tag instanceof Double d) return DoubleTag.valueOf(d);
+            if (tag instanceof Float f) return FloatTag.valueOf(f);
+            if (tag instanceof int[] ia) return new IntArrayTag(ia.clone());
             if (tag instanceof Tag nbt) return nbt.copy();
             return StringTag.valueOf(String.valueOf(tag));
+        }
+
+        private static String typeNameForTagId(int id) {
+            return switch (id) {
+                case Tag.TAG_FLOAT -> "FLOAT";
+                case Tag.TAG_DOUBLE -> "DOUBLE";
+                case Tag.TAG_STRING -> "STRING";
+                case Tag.TAG_COMPOUND -> "COMPOUND";
+                case Tag.TAG_INT_ARRAY -> "INT_ARRAY";
+                default -> "EMPTY";
+            };
+        }
+
+        public String type() {
+            if (backingList != null && backingList.getElementType() != 0) {
+                return typeNameForTagId(backingList.getElementType());
+            }
+            if (list.isEmpty()) {
+                return "EMPTY";
+            }
+            Object first = list.get(0);
+            if (first instanceof Float || first instanceof FloatTag) return "FLOAT";
+            if (first instanceof Double || first instanceof DoubleTag) return "DOUBLE";
+            if (first instanceof String || first instanceof StringTag) return "STRING";
+            if (first instanceof JSCompoundTag || first instanceof CompoundTag) return "COMPOUND";
+            if (first instanceof int[] || first instanceof IntArrayTag) return "INT_ARRAY";
+            return "EMPTY";
         }
 
         public void appendTag(Object tag) {
@@ -379,6 +482,32 @@ public enum JSDataManager {
                     backingList.add(toTagElement(tag));
                     if (parentRoot != null) parentRoot.flush();
                 }
+            }
+        }
+
+        public void appendString(Object val) {
+            String s = val != null ? String.valueOf(val) : "";
+            list.add(s);
+            if (backingList != null) {
+                backingList.add(StringTag.valueOf(s));
+                if (parentRoot != null) parentRoot.flush();
+            }
+        }
+
+        public void appendFloat(double val) {
+            float f = (float) val;
+            list.add(f);
+            if (backingList != null) {
+                backingList.add(FloatTag.valueOf(f));
+                if (parentRoot != null) parentRoot.flush();
+            }
+        }
+
+        public void appendDouble(double val) {
+            list.add(val);
+            if (backingList != null) {
+                backingList.add(DoubleTag.valueOf(val));
+                if (parentRoot != null) parentRoot.flush();
             }
         }
 
@@ -421,18 +550,46 @@ public enum JSDataManager {
             return "";
         }
 
+        public double getDouble(int i) {
+            if (i >= 0 && i < list.size()) {
+                Object o = list.get(i);
+                if (o instanceof Number n) return n.doubleValue();
+                if (o instanceof DoubleTag dt) return dt.getAsDouble();
+                if (o instanceof FloatTag ft) return ft.getAsDouble();
+                if (o != null) {
+                    try {
+                        return Double.parseDouble(String.valueOf(o).trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            return 0.0;
+        }
+
+        public float getFloat(int i) {
+            if (i >= 0 && i < list.size()) {
+                Object o = list.get(i);
+                if (o instanceof Number n) return n.floatValue();
+                if (o instanceof FloatTag ft) return ft.getAsFloat();
+                if (o instanceof DoubleTag dt) return dt.getAsFloat();
+                if (o != null) {
+                    try {
+                        return Float.parseFloat(String.valueOf(o).trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            return 0.0F;
+        }
+
         public Object get(int i) { return (i >= 0 && i < list.size()) ? list.get(i) : null; }
         public boolean isEmpty() { return list.isEmpty(); }
 
         public ListTag toListTag() {
             ListTag lt = new ListTag();
             for (Object o : list) {
-                if (o instanceof JSCompoundTag t) {
-                    lt.add(t.toCompoundTag());
-                } else if (o instanceof CompoundTag ct) {
-                    lt.add(ct.copy());
-                } else if (o != null) {
-                    lt.add(StringTag.valueOf(String.valueOf(o)));
+                if (o != null) {
+                    lt.add(toTagElement(o));
                 }
             }
             return lt;
@@ -458,10 +615,14 @@ public enum JSDataManager {
         public int x() { return posX; }
         public int y() { return posY; }
         public int z() { return posZ; }
+        public int xCoord() { return posX; }
+        public int yCoord() { return posY; }
+        public int zCoord() { return posZ; }
         public int posX() { return posX; }
         public int posY() { return posY; }
         public int posZ() { return posZ; }
         public int dimension() { return dimension; }
+        public boolean isZero() { return posX == 0 && posY == 0 && posZ == 0 && dimension == 0; }
         public int[] toArray() { return new int[]{posX, posY, posZ}; }
     }
 
@@ -566,8 +727,56 @@ public enum JSDataManager {
         if (tag instanceof JSCompoundTag t) t.setShort(key, val);
     }
 
+    private static byte[] toByteArray(Object value) {
+        if (value instanceof byte[] ba) {
+            return ba.clone();
+        }
+        if (value instanceof Collection<?> col) {
+            List<Byte> bytes = new ArrayList<>();
+            for (Object item : col) {
+                if (item instanceof Number n) {
+                    bytes.add(n.byteValue());
+                }
+            }
+            byte[] out = new byte[bytes.size()];
+            for (int i = 0; i < out.length; i++) out[i] = bytes.get(i);
+            return out;
+        }
+        if (value instanceof Map<?, ?> m) {
+            List<Byte> bytes = new ArrayList<>();
+            for (Object item : m.values()) {
+                if (item instanceof Number n) {
+                    bytes.add(n.byteValue());
+                }
+            }
+            byte[] out = new byte[bytes.size()];
+            for (int i = 0; i < out.length; i++) out[i] = bytes.get(i);
+            return out;
+        }
+        if (value instanceof Object[] arr) {
+            List<Byte> bytes = new ArrayList<>();
+            for (Object item : arr) {
+                if (item instanceof Number n) {
+                    bytes.add(n.byteValue());
+                }
+            }
+            byte[] out = new byte[bytes.size()];
+            for (int i = 0; i < out.length; i++) out[i] = bytes.get(i);
+            return out;
+        }
+        return new byte[0];
+    }
+
     public void setInteger(Object tag, String key, int val) {
         if (tag instanceof JSCompoundTag t) t.setInteger(key, val);
+    }
+
+    public void setLong(Object tag, String key, long val) {
+        if (tag instanceof JSCompoundTag t) t.setLong(key, val);
+    }
+
+    public void setByteArray(Object tag, String key, Object val) {
+        if (tag instanceof JSCompoundTag t) t.setByteArray(key, val);
     }
 
     public void setFloat(Object tag, String key, double val) {
@@ -592,6 +801,18 @@ public enum JSDataManager {
 
     public void appendTag(Object list, Object tag) {
         if (list instanceof JSTagList l) l.appendTag(tag);
+    }
+
+    public void appendString(Object list, Object val) {
+        if (list instanceof JSTagList l) l.appendString(val);
+    }
+
+    public void appendFloat(Object list, double val) {
+        if (list instanceof JSTagList l) l.appendFloat(val);
+    }
+
+    public void appendDouble(Object list, double val) {
+        if (list instanceof JSTagList l) l.appendDouble(val);
     }
 
     public void removeTag(Object tagOrList, Object keyOrIdx) {

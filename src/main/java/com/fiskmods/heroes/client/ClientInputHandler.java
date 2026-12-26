@@ -47,6 +47,7 @@ public class ClientInputHandler {
     private boolean prevRightClickBlocking = false;
     private boolean prevBeltDown = false;
     private boolean beltScrolledDuringHold = false;
+    private boolean prevLeftClickAbilityDown = false;
 
     @SubscribeEvent
     public void onClientTick(ClientTickEvent.Post event) {
@@ -62,6 +63,7 @@ public class ClientInputHandler {
             prevRightClickBlocking = false;
             prevBeltDown = false;
             beltScrolledDuringHold = false;
+            prevLeftClickAbilityDown = false;
             resetBarrelRollState();
             UtilityBeltWheelHud.setHeld(false);
             return;
@@ -138,22 +140,32 @@ public class ClientInputHandler {
         if (jumpDown && !prevJumpDown) {
             if (data.getInt("fiskheroes:web_rope_id") >= 0 && !player.onGround()) {
                 PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_WEB_RELEASE, 0, true));
-            } else if (hasFlight) {
-                if (jumpTapTicks > 0 && !player.onGround()) {
-                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_FLIGHT, 0, true));
-                    jumpTapTicks = 0;
+            } else {
+                boolean isFlying = data.getBool("fiskheroes:flying") || player.getAbilities().flying;
+                if (hasFlight && !player.getAbilities().mayfly) {
+                    if (jumpTapTicks > 0 && !player.onGround()) {
+                        PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_FLIGHT, 0, true));
+                        jumpTapTicks = 0;
+                    } else {
+                        jumpTapTicks = 8;
+                        if (hasGlide && !player.onGround() && !isFlying) {
+                            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
+                        }
+                    }
                 } else {
-                    jumpTapTicks = 8;
+                    jumpTapTicks = 0;
+                    if (hasGlide && !player.onGround() && !isFlying) {
+                        PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
+                    }
                 }
-            } else if (hasGlide && !player.onGround() && !data.getBool("fiskheroes:flying")) {
-                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
             }
         }
         prevJumpDown = jumpDown;
 
-        // Double-tap Left / Right triggers Controlled Flight Barrel Roll
+        // Double-tap Left / Right triggers Controlled Flight Barrel Roll while sprinting/boosting
         boolean controlledFlying = data.getBool("fiskheroes:flying")
-                && hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT);
+                && hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
+                && (player.isSprinting() || data.getFloat("fiskheroes:flight_boost_timer") > 0.1F);
         boolean leftDown = mc.options.keyLeft.isDown();
         boolean rightDown = mc.options.keyRight.isDown();
         if (leftTapTicks > 0) leftTapTicks--;
@@ -221,6 +233,18 @@ public class ClientInputHandler {
                 PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, down));
             }
         }
+
+        // Poll Left-Click (keyAttack) when hero binds slot -1 (e.g. "AIM")
+        if (!hero.getKeyBindsMatching(-1).isEmpty()) {
+            boolean lmbDown = mc.options.keyAttack.isDown();
+            if (lmbDown != prevLeftClickAbilityDown) {
+                prevLeftClickAbilityDown = lmbDown;
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, -1, lmbDown));
+            }
+        } else if (prevLeftClickAbilityDown) {
+            prevLeftClickAbilityDown = false;
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, -1, false));
+        }
     }
 
     @SubscribeEvent
@@ -236,12 +260,12 @@ public class ClientInputHandler {
         // Edge-triggered Gun Reload on R (unless an active hero ability key is rebound to R)
         if (event.getAction() == GLFW.GLFW_PRESS
                 && event.getKey() == GLFW.GLFW_KEY_R
-                && isHoldingReloadableWeapon(player)
+                && isHoldingRangedGun(player)
                 && !hasActiveHeroAbilityOnKey(hero, GLFW.GLFW_KEY_R)) {
-            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_GUN_RELOAD, 0, true));
+            int handParam = isRangedGunStack(player.getMainHandItem()) ? 0 : 1;
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_GUN_RELOAD, handParam, true));
             // Avoid double-triggering SHKeyBinds.MASK (also bound to R by default) while reloading a firearm
-            if (isHoldingRangedGun(player)
-                    && SHKeyBinds.MASK.getKey().getType() == InputConstants.Type.KEYSYM
+            if (SHKeyBinds.MASK.getKey().getType() == InputConstants.Type.KEYSYM
                     && SHKeyBinds.MASK.getKey().getValue() == GLFW.GLFW_KEY_R) {
                 while (SHKeyBinds.MASK.consumeClick()) {
                     // consumed in favor of weapon reload
@@ -267,12 +291,15 @@ public class ClientInputHandler {
 
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
         boolean aiming = data.getBool("fiskheroes:aiming");
+        boolean speedVortex = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)
+                && data.getBool("fiskheroes:speeding")
+                && player.isShiftKeyDown();
         boolean webSwinging = data.getBool("fiskheroes:web_swinging") && hero.hasEnabledModifier(player, Modifier.WEB_SWINGING);
         boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT) && data.getByte("fiskheroes:utility_belt_type") >= 0;
         boolean groundSmash = (hero.hasEnabledModifier(player, Modifier.GROUND_SMASH) && isKeyForIdHeld(hero, "GROUND_SMASH"))
                 || (hero.hasEnabledModifier(player, Modifier.EARTHQUAKE) && isKeyForIdHeld(hero, "EARTHQUAKE"));
 
-        if (aiming || webSwinging || hasBelt || groundSmash) {
+        if (aiming || speedVortex || webSwinging || hasBelt || groundSmash) {
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_RIGHT_CLICK, 0, true));
             event.setSwingHand(false);
             event.setCanceled(true);
@@ -297,6 +324,8 @@ public class ClientInputHandler {
                 && isKeyForIdHeld(hero, "GRAVITY_MANIPULATION");
         boolean adjustTentacleGrab = hero.hasEnabledModifier(player, Modifier.TENTACLES)
                 && data.getInt("fiskheroes:grab_id") >= 0;
+        boolean adjustTelekinesis = hero.hasEnabledModifier(player, Modifier.TELEKINESIS)
+                && data.getBool("fiskheroes:telekinesis");
         boolean adjustBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                 && !HeroSpellEquipment.getEquipment(player, hero).isEmpty()
                 && isKeyForIdHeld(hero, "UTILITY_BELT");
@@ -317,7 +346,7 @@ public class ClientInputHandler {
             data.setByte("fiskheroes:utility_belt_type", (byte) next);
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SELECT_BELT, next, true));
             event.setCanceled(true);
-        } else if (adjustSpeed || adjustSize || adjustGravity || adjustTentacleGrab) {
+        } else if (adjustSpeed || adjustSize || adjustGravity || adjustTentacleGrab || adjustTelekinesis) {
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SCROLL_ABILITY, delta, true));
             event.setCanceled(true);
         }
@@ -334,6 +363,10 @@ public class ClientInputHandler {
             prevRightClickBlocking = false;
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SHIELD_BLOCK, 0, false));
         }
+        if (prevLeftClickAbilityDown) {
+            prevLeftClickAbilityDown = false;
+            PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, -1, false));
+        }
         prevBeltDown = false;
         beltScrolledDuringHold = false;
         resetBarrelRollState();
@@ -345,15 +378,6 @@ public class ClientInputHandler {
         prevRightDown = false;
         leftTapTicks = 0;
         rightTapTicks = 0;
-    }
-
-    private static boolean isHoldingReloadableWeapon(Player player) {
-        ItemStack main = player.getMainHandItem();
-        if (main.getItem() instanceof ItemFirearm || main.getItem() instanceof ItemFiskTagWeapon) {
-            return true;
-        }
-        ItemStack off = player.getOffhandItem();
-        return off.getItem() instanceof ItemFirearm || off.getItem() instanceof ItemFiskTagWeapon;
     }
 
     private static boolean isHoldingRangedGun(Player player) {

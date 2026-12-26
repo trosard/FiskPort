@@ -1,0 +1,25 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "components":  {
+                                               "fiskheroes:variant":  0
+                                           },
+                            "items":  "fiskheroes:trick_arrow",
+                            "type":  "neoforge:components"
+                        },
+                        {
+                            "item":  "minecraft:spider_eye"
+                        },
+                        {
+                            "item":  "minecraft:spider_eye"
+                        }
+                    ],
+    "result":  {
+                   "id":  "fiskheroes:trick_arrow",
+                   "count":  1,
+                   "components":  {
+                                      "fiskheroes:variant":  22
+                                  }
+               }
+}

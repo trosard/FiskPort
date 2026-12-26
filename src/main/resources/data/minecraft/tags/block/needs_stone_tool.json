@@ -1,0 +1,11 @@
+{
+  "replace": false,
+  "values": [
+    "fiskheroes:olivine_ore",
+    "fiskheroes:lunar_olivine_ore",
+    "fiskheroes:olivine_block",
+    "fiskheroes:packed_olivine",
+    "fiskheroes:lunar_iron_ore",
+    "fiskheroes:lunar_redstone_ore"
+  ]
+}

@@ -5,14 +5,17 @@ import com.fiskmods.heroes.pack.accessor.JSDataManager;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.util.Mth;
 import net.neoforged.neoforge.common.util.INBTSerializable;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Per-entity superhero data container replacing 1.7.10 SHEntityData / SHPlayerData / DataContainer.
@@ -47,6 +50,10 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
         String k = normalizeKey(key);
         Object val = values.get(k);
         if (val != null) return val;
+        String baseKey = DataVarRegistry.stripPrevPrefix(k);
+        if (baseKey != null) {
+            return getPrevRaw(baseKey);
+        }
         return DataVarRegistry.getDefaultValue(k);
     }
 
@@ -247,10 +254,14 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
     public CompoundTag toTag() {
         CompoundTag root = new CompoundTag();
         CompoundTag varsTag = new CompoundTag();
+        ListTag boolKeys = new ListTag();
         for (Map.Entry<String, Object> e : values.entrySet()) {
             String k = e.getKey();
             Object v = e.getValue();
-            if (v instanceof Boolean b) varsTag.putBoolean(k, b);
+            if (v instanceof Boolean b) {
+                varsTag.putBoolean(k, b);
+                boolKeys.add(StringTag.valueOf(k));
+            }
             else if (v instanceof Byte b) varsTag.putByte(k, b);
             else if (v instanceof Short s) varsTag.putShort(k, s);
             else if (v instanceof Integer i) varsTag.putInt(k, i);
@@ -271,6 +282,9 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             }
         }
         root.put("Vars", varsTag);
+        if (!boolKeys.isEmpty()) {
+            root.put("__boolKeys", boolKeys);
+        }
         root.putInt("Velocity9Ticks", velocity9Ticks);
         return root;
     }
@@ -290,13 +304,21 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
         values.put("fiskheroes:scale", 1.0F);
         prevValues.putIfAbsent("fiskheroes:scale", 1.0F);
 
+        Set<String> boolKeys = new HashSet<>();
+        if (root.contains("__boolKeys", Tag.TAG_LIST)) {
+            ListTag bk = root.getList("__boolKeys", Tag.TAG_STRING);
+            for (int i = 0; i < bk.size(); i++) {
+                boolKeys.add(bk.getString(i));
+            }
+        }
+
         if (root.contains("Vars", Tag.TAG_COMPOUND)) {
             CompoundTag varsTag = root.getCompound("Vars");
             for (String k : varsTag.getAllKeys()) {
                 byte type = varsTag.getTagType(k);
                 switch (type) {
                     case Tag.TAG_BYTE -> {
-                        if (DataVarRegistry.isBooleanKey(k)) {
+                        if (DataVarRegistry.isBooleanKey(k) || boolKeys.contains(k)) {
                             values.put(k, varsTag.getBoolean(k));
                         } else {
                             values.put(k, varsTag.getByte(k));
@@ -328,5 +350,16 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             }
         }
         velocity9Ticks = root.getInt("Velocity9Ticks");
+
+        // Guard against 1-tick 360-degree backward snap when barrel_roll_timer starts (0 -> +/-1) or flips sign
+        Object curBr = values.get("fiskheroes:barrel_roll_timer");
+        Object prevBr = prevValues.get("fiskheroes:barrel_roll_timer");
+        if (curBr instanceof Number cn) {
+            float curF = cn.floatValue();
+            float prevF = prevBr instanceof Number pn ? pn.floatValue() : curF;
+            if ((Math.abs(prevF) < 1e-4F && Math.abs(curF) >= 0.5F) || (prevF * curF < 0.0F) || Math.abs(curF - prevF) > 0.85F) {
+                prevValues.put("fiskheroes:barrel_roll_timer", curF);
+            }
+        }
     }
 }

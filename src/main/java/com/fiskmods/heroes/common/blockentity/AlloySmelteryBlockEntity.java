@@ -8,9 +8,12 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -39,6 +42,7 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
 
     private int fuelAmount;
     private int burnTime;
+    private float storedXp;
 
     public final ContainerData dataAccess = new ContainerData() {
         @Override
@@ -108,6 +112,7 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
                 } else {
                     out.grow(produced.getCount());
                 }
+                be.storedXp += recipe.xp();
                 be.fuelAmount--;
             }
         } else if (be.burnTime > 0) {
@@ -126,6 +131,22 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
         }
     }
 
+    public void awardStoredExperience(Player player, ItemStack takenStack) {
+        if (level instanceof ServerLevel serverLevel && storedXp > 0.0F) {
+            float xp = storedXp;
+            storedXp = 0.0F;
+            setChanged();
+            int whole = Mth.floor(xp);
+            float frac = Mth.frac(xp);
+            if (frac != 0.0F && Math.random() < (double) frac) {
+                whole++;
+            }
+            if (whole > 0) {
+                ExperienceOrb.award(serverLevel, player.position(), whole);
+            }
+        }
+    }
+
     private static boolean canAcceptOutput(ItemStack current, ItemStack produced) {
         if (current.isEmpty()) return true;
         if (!ItemStack.isSameItemSameComponents(current, produced)) return false;
@@ -140,6 +161,7 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
         ContainerHelper.saveAllItems(tag, items, registries);
         tag.putInt("FuelAmount", fuelAmount);
         tag.putInt("BurnTime", burnTime);
+        tag.putFloat("StoredXp", storedXp);
     }
 
     @Override
@@ -150,6 +172,7 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
         for (int i = 0; i < 4; i++) inventory.setItem(i, items.get(i));
         fuelAmount = tag.getInt("FuelAmount");
         burnTime = tag.getInt("BurnTime");
+        storedXp = Math.max(0.0F, tag.getFloat("StoredXp"));
     }
 
     @Override

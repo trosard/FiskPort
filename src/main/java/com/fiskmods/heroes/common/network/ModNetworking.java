@@ -111,14 +111,12 @@ public class ModNetworking {
     public static boolean dispatchHeroSound(LivingEntity entity, Hero hero, String trigger) {
         if (entity == null || entity.level().isClientSide || hero == null || trigger == null) return false;
         Hero.SoundOverrideProfile override = getActiveSoundOverride(entity, hero);
-        if (override != null) {
+        if (override != null && override.hasSuitSoundOverride(trigger)) {
             Set<String> overridden = override.getSuitSounds(trigger);
-            if (!overridden.isEmpty()) {
-                for (String ev : overridden) {
-                    playHeroSound(entity, ev, false);
-                }
-                return true;
+            for (String ev : overridden) {
+                playHeroSound(entity, ev, false);
             }
+            return true;
         }
         Set<String> events = hero.getSoundEvents(trigger);
         if (events.isEmpty()) return false;
@@ -132,19 +130,18 @@ public class ModNetworking {
         if (entity == null || entity.level().isClientSide || entry == null || trigger == null) return false;
         Hero hero = HeroTracker.get(entity);
         Hero.SoundOverrideProfile override = getActiveSoundOverride(entity, hero);
-        if (override != null && entry.getPower() != null) {
+        if (override != null && entry.getPower() != null
+                && override.hasModifierSoundOverride(entry.getPower().getName(), entry.modifier.getName(), entry.id, trigger)) {
             Set<String> overridden = override.getModifierSounds(
                     entry.getPower().getName(),
                     entry.modifier.getName(),
                     entry.id,
                     trigger
             );
-            if (!overridden.isEmpty()) {
-                for (String ev : overridden) {
-                    playHeroSound(entity, ev, isBeam);
-                }
-                return true;
+            for (String ev : overridden) {
+                playHeroSound(entity, ev, isBeam);
             }
+            return true;
         }
         List<String> events = entry.getSoundEvents(trigger);
         if (events.isEmpty()) return false;

@@ -79,7 +79,7 @@ public abstract class Hero implements Comparable<Hero> {
             Map<String, Set<String>> sCopy = new LinkedHashMap<>();
             if (suitSounds != null) {
                 for (Map.Entry<String, Set<String>> e : suitSounds.entrySet()) {
-                    if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                    if (e.getKey() != null && e.getValue() != null) {
                         sCopy.put(e.getKey().toUpperCase(Locale.ROOT), Collections.unmodifiableSet(new LinkedHashSet<>(e.getValue())));
                     }
                 }
@@ -92,7 +92,7 @@ public abstract class Hero implements Comparable<Hero> {
                     if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
                     Map<String, Set<String>> trigCopy = new LinkedHashMap<>();
                     for (Map.Entry<String, Set<String>> te : e.getValue().entrySet()) {
-                        if (te.getKey() != null && te.getValue() != null && !te.getValue().isEmpty()) {
+                        if (te.getKey() != null && te.getValue() != null) {
                             trigCopy.put(te.getKey().toUpperCase(Locale.ROOT), Collections.unmodifiableSet(new LinkedHashSet<>(te.getValue())));
                         }
                     }
@@ -112,13 +112,17 @@ public abstract class Hero implements Comparable<Hero> {
             return powerSounds;
         }
 
+        public boolean hasSuitSoundOverride(String trigger) {
+            return trigger != null && suitSounds.containsKey(trigger.toUpperCase(Locale.ROOT));
+        }
+
         public Set<String> getSuitSounds(String trigger) {
             if (trigger == null) return Collections.emptySet();
             return suitSounds.getOrDefault(trigger.toUpperCase(Locale.ROOT), Collections.emptySet());
         }
 
-        public Set<String> getModifierSounds(String powerId, String modifierId, String entryId, String trigger) {
-            if (powerId == null || modifierId == null || trigger == null) return Collections.emptySet();
+        private Set<String> lookupModifierSounds(String powerId, String modifierId, String entryId, String trigger) {
+            if (powerId == null || modifierId == null || trigger == null) return null;
             String normPower = com.fiskmods.heroes.FiskHeroes.namespace(powerId.toLowerCase(Locale.ROOT));
             String normMod = com.fiskmods.heroes.FiskHeroes.namespace(modifierId.toLowerCase(Locale.ROOT));
             String normId = entryId != null ? entryId.toLowerCase(Locale.ROOT) : null;
@@ -129,19 +133,28 @@ public abstract class Hero implements Comparable<Hero> {
             if (exact != null && exact.containsKey(normTrig)) {
                 return exact.get(normTrig);
             }
-            // 2. Fallback to wildcard entry (power, modifier, null)
+            // 2. Fallback when entryId matches modifier name (e.g. "fiskheroes:super_speed")
+            Map<String, Set<String>> selfId = powerSounds.get(new ModifierTarget(normPower, normMod, normMod));
+            if (selfId != null && selfId.containsKey(normTrig) && (normId == null || normId.equals(normMod))) {
+                return selfId.get(normTrig);
+            }
+            // 3. Explicit wildcard entry (power, modifier, null)
             if (normId != null) {
                 Map<String, Set<String>> wild = powerSounds.get(new ModifierTarget(normPower, normMod, null));
                 if (wild != null && wild.containsKey(normTrig)) {
                     return wild.get(normTrig);
                 }
             }
-            // 3. Fallback when entryId matches modifier name (e.g. "fiskheroes:super_speed")
-            Map<String, Set<String>> selfId = powerSounds.get(new ModifierTarget(normPower, normMod, normMod));
-            if (selfId != null && selfId.containsKey(normTrig)) {
-                return selfId.get(normTrig);
-            }
-            return Collections.emptySet();
+            return null;
+        }
+
+        public boolean hasModifierSoundOverride(String powerId, String modifierId, String entryId, String trigger) {
+            return lookupModifierSounds(powerId, modifierId, entryId, trigger) != null;
+        }
+
+        public Set<String> getModifierSounds(String powerId, String modifierId, String entryId, String trigger) {
+            Set<String> found = lookupModifierSounds(powerId, modifierId, entryId, trigger);
+            return found != null ? found : Collections.emptySet();
         }
 
         public boolean isEmpty() {
@@ -320,7 +333,7 @@ public abstract class Hero implements Comparable<Hero> {
     }
 
     public boolean hasKeyBinding(String keyId) {
-        return keyId != null && getKeyBinding(keyId) > 0;
+        return keyId != null && getKeyBinding(keyId) != 0;
     }
 
     public List<WeaponEntry> getWeaponEntries() {

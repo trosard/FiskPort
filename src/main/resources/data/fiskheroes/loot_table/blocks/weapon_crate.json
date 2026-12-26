@@ -4,7 +4,51 @@
     {
       "rolls": 1,
       "entries": [
-        { "type": "minecraft:item", "name": "fiskheroes:weapon_crate" }
+        { "type": "minecraft:item", "name": "fiskheroes:tactical_tonfa", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:bo_staff", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:captain_americas_shield", "weight": 3 },
+        { "type": "minecraft:item", "name": "fiskheroes:chronos_rifle", "weight": 1 },
+        { "type": "minecraft:item", "name": "fiskheroes:cold_gun", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:compound_bow", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:katana", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:chokuto", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:scimitar", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:grappling_gun", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:heat_gun", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:quiver", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:rip_hunters_gun", "weight": 2 },
+        { "type": "minecraft:item", "name": "fiskheroes:ruptures_scythe", "weight": 3 },
+        { "type": "minecraft:item", "name": "fiskheroes:desert_eagle", "weight": 6 },
+        { "type": "minecraft:item", "name": "fiskheroes:beretta_93r", "weight": 6 },
+        { "type": "minecraft:item", "name": "fiskheroes:gun_base", "weight": 4 },
+        { "type": "minecraft:item", "name": "fiskheroes:handle", "weight": 8 },
+        {
+          "type": "minecraft:item",
+          "name": "fiskheroes:sword_blade",
+          "weight": 4,
+          "functions": [
+            {
+              "function": "minecraft:set_components",
+              "components": {
+                "fiskheroes:variant": 0
+              }
+            }
+          ]
+        },
+        {
+          "type": "minecraft:item",
+          "name": "fiskheroes:sword_blade",
+          "weight": 4,
+          "functions": [
+            {
+              "function": "minecraft:set_components",
+              "components": {
+                "fiskheroes:variant": 1
+              }
+            }
+          ]
+        },
+        { "type": "minecraft:item", "name": "fiskheroes:rifle_base", "weight": 3 }
       ],
       "conditions": [
         { "condition": "minecraft:survives_explosion" }

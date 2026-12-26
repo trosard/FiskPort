@@ -35,10 +35,10 @@ public class EntityWebRope extends ThrowableProjectile {
     private static final EntityDataAccessor<Float> ROPE_LENGTH = SynchedEntityData.defineId(EntityWebRope.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Boolean> IS_PULL_WEB = SynchedEntityData.defineId(EntityWebRope.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> RAPPEL_DIR = SynchedEntityData.defineId(EntityWebRope.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> HOOKED_ENTITY_ID = SynchedEntityData.defineId(EntityWebRope.class, EntityDataSerializers.INT);
 
     private int pullTicks = 0;
     private boolean released = false;
-    private int hookedEntityId = -1;
     private int maxLifetimeTicks = 600;
 
     public EntityWebRope(EntityType<? extends EntityWebRope> type, Level level) {
@@ -87,6 +87,27 @@ public class EntityWebRope extends ThrowableProjectile {
         builder.define(ROPE_LENGTH, -1.0F);
         builder.define(IS_PULL_WEB, false);
         builder.define(RAPPEL_DIR, 0);
+        builder.define(HOOKED_ENTITY_ID, -1);
+    }
+
+    public int getHookedEntityId() {
+        return this.entityData.get(HOOKED_ENTITY_ID);
+    }
+
+    private void setHookedEntityId(int id) {
+        this.entityData.set(HOOKED_ENTITY_ID, id);
+    }
+
+    private double getMaxWebRange(Player owner) {
+        Hero hero = HeroTracker.get(owner);
+        if (hero != null) {
+            Modifier mod = isPullWeb() ? Modifier.WEB_ZIP : Modifier.WEB_SWINGING;
+            ModifierEntry entry = hero.getEnabledModifier(owner, mod);
+            if (entry != null) {
+                return Math.max(12.0, entry.getFloat("range", isPullWeb() ? 32.0F : 56.0F));
+            }
+        }
+        return isPullWeb() ? 32.0 : 56.0;
     }
 
     @Override
@@ -211,17 +232,13 @@ public class EntityWebRope extends ThrowableProjectile {
         Player owner = resolveOwnerPlayer();
         if (hit == owner) return;
 
-        if (this.isPullWeb()) {
-            this.hookedEntityId = hit.getId();
-            this.entityData.set(ATTACHED, true);
-            this.setDeltaMovement(Vec3.ZERO);
-        } else {
-            this.entityData.set(ATTACHED, true);
-            this.setDeltaMovement(Vec3.ZERO);
-            if (owner != null) {
-                float len = (float) Math.max(2.0, owner.distanceTo(this));
-                this.entityData.set(ROPE_LENGTH, len);
-            }
+        setHookedEntityId(hit.getId());
+        this.entityData.set(ATTACHED, true);
+        this.setDeltaMovement(Vec3.ZERO);
+        this.setPos(hit.getX(), hit.getY() + hit.getBbHeight() * 0.5, hit.getZ());
+        if (!this.isPullWeb() && owner != null) {
+            float len = (float) Math.max(2.0, owner.distanceTo(this));
+            this.entityData.set(ROPE_LENGTH, len);
         }
     }
 
@@ -237,15 +254,24 @@ public class EntityWebRope extends ThrowableProjectile {
             return;
         }
 
+        double maxRange = getMaxWebRange(owner);
         if (!this.isAttached()) {
             super.tick();
-            if (this.distanceToSqr(owner) > 56.0 * 56.0) {
+            if (this.distanceToSqr(owner) > maxRange * maxRange) {
                 disconnect(false);
             }
             return;
         }
 
-        // Attached state: keep anchor still and run physics
+        // Attached state: track moving hooked entity if any, otherwise stay anchored
+        int hookedId = getHookedEntityId();
+        Entity hooked = hookedId >= 0 ? level().getEntity(hookedId) : null;
+        if (hooked != null && hooked.isAlive()) {
+            this.setPos(hooked.getX(), hooked.getY() + hooked.getBbHeight() * 0.5, hooked.getZ());
+        } else if (hookedId >= 0) {
+            disconnect(false);
+            return;
+        }
         this.setDeltaMovement(Vec3.ZERO);
 
         if (this.isPullWeb()) {
@@ -255,16 +281,20 @@ public class EntityWebRope extends ThrowableProjectile {
                 return;
             }
             Vec3 ownerCenter = owner.position().add(0, owner.getBbHeight() * 0.5, 0);
-            Entity hooked = hookedEntityId >= 0 ? level().getEntity(hookedEntityId) : null;
             if (hooked != null && hooked.isAlive()) {
-                Vec3 dir = ownerCenter.subtract(hooked.position().add(0, hooked.getBbHeight() * 0.5, 0)).normalize().scale(0.6);
-                hooked.setDeltaMovement(hooked.getDeltaMovement().add(dir));
-                hooked.hurtMarked = true;
+                Vec3 dir = ownerCenter.subtract(hooked.position().add(0, hooked.getBbHeight() * 0.5, 0));
+                if (dir.lengthSqr() > 1e-4) {
+                    hooked.setDeltaMovement(hooked.getDeltaMovement().add(dir.normalize().scale(0.6)));
+                    hooked.hurtMarked = true;
+                }
             } else if (applyToPlayerNow(owner)) {
-                Vec3 dir = this.position().subtract(ownerCenter).normalize().scale(0.55);
-                owner.setDeltaMovement(owner.getDeltaMovement().add(dir.x, dir.y + 0.14, dir.z));
-                owner.hurtMarked = true;
-                owner.resetFallDistance();
+                Vec3 dir = this.position().subtract(ownerCenter);
+                if (dir.lengthSqr() > 1e-4) {
+                    Vec3 norm = dir.normalize().scale(0.55);
+                    owner.setDeltaMovement(owner.getDeltaMovement().add(norm.x, norm.y + 0.14, norm.z));
+                    owner.hurtMarked = true;
+                    owner.resetFallDistance();
+                }
             }
             return;
         }
@@ -274,7 +304,8 @@ public class EntityWebRope extends ThrowableProjectile {
             int rappel = this.getRappelDir();
             if (rappel != 0) {
                 float len = this.getRopeLength();
-                float nextLen = Mth.clamp(len - rappel * 0.65F, 2.0F, 52.0F);
+                float maxRopeLen = (float) Math.max(8.0, maxRange);
+                float nextLen = Mth.clamp(len - rappel * 0.65F, 2.0F, maxRopeLen);
                 this.entityData.set(ROPE_LENGTH, nextLen);
                 this.entityData.set(RAPPEL_DIR, 0);
             }
@@ -287,7 +318,8 @@ public class EntityWebRope extends ThrowableProjectile {
         }
 
         // Distance cutoff
-        if (this.distanceToSqr(owner) > 64.0 * 64.0) {
+        double cutoff = Math.max(maxRange + 8.0, 24.0);
+        if (this.distanceToSqr(owner) > cutoff * cutoff) {
             disconnect(false);
             return;
         }
@@ -339,7 +371,10 @@ public class EntityWebRope extends ThrowableProjectile {
             }
 
             player.setDeltaMovement(nextVel);
-            player.hurtMarked = true;
+            // Avoid spamming ClientboundSetEntityMotionPacket every tick (causes rubber-banding while client also simulates pendulum)
+            if (level().isClientSide || (this.tickCount % 10 == 0 && nextVel.distanceToSqr(vel) > 0.04)) {
+                player.hurtMarked = true;
+            }
             if (nextVel.y >= -0.05 || v.y >= 0.0) {
                 player.resetFallDistance();
             }

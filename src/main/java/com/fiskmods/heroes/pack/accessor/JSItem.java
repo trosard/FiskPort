@@ -4,10 +4,20 @@ import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
+import com.fiskmods.heroes.common.item.weapon.ItemCapsShield;
+import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
+import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
+import com.fiskmods.heroes.common.item.weapon.ItemHeatGun;
+import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 
 public class JSItem {
     public static final JSItem EMPTY = new JSItem(ItemStack.EMPTY);
@@ -46,8 +56,19 @@ public class JSItem {
     public boolean isWeapon() {
         if (isEmpty()) return false;
         Item i = stack.getItem();
-        if (i instanceof ItemFiskTagWeapon) return true;
-        return i instanceof SwordItem || i instanceof AxeItem || i instanceof TridentItem || i instanceof BowItem;
+        if (i instanceof ItemFiskTagWeapon
+                || i instanceof ItemCapsShield
+                || i instanceof ItemFirearm
+                || i instanceof ItemColdGun
+                || i instanceof ItemHeatGun
+                || i instanceof ItemLaserGun) {
+            return true;
+        }
+        return i instanceof SwordItem
+                || i instanceof AxeItem
+                || i instanceof TridentItem
+                || i instanceof BowItem
+                || i instanceof CrossbowItem;
     }
 
     public boolean isRifle() {
@@ -94,11 +115,53 @@ public class JSItem {
     }
 
     public int getEnchantmentLevel(int id) {
+        if (isEmpty()) return 0;
+        ResourceKey<Enchantment> key = legacyEnchantmentKey(id);
+        if (key == null) return 0;
+        ItemEnchantments enchantments = stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        if (enchantments.isEmpty()) return 0;
+        for (var entry : enchantments.entrySet()) {
+            Holder<Enchantment> holder = entry.getKey();
+            if (holder.is(key)) {
+                return entry.getIntValue();
+            }
+        }
         return 0;
     }
 
     public boolean hasEnchantment(int id) {
-        return false;
+        return getEnchantmentLevel(id) > 0;
+    }
+
+    private static ResourceKey<Enchantment> legacyEnchantmentKey(int id) {
+        return switch (id) {
+            case 0 -> Enchantments.PROTECTION;
+            case 1 -> Enchantments.FIRE_PROTECTION;
+            case 2 -> Enchantments.FEATHER_FALLING;
+            case 3 -> Enchantments.BLAST_PROTECTION;
+            case 4 -> Enchantments.PROJECTILE_PROTECTION;
+            case 5 -> Enchantments.RESPIRATION;
+            case 6 -> Enchantments.AQUA_AFFINITY;
+            case 7 -> Enchantments.THORNS;
+            case 8 -> Enchantments.DEPTH_STRIDER;
+            case 16 -> Enchantments.SHARPNESS;
+            case 17 -> Enchantments.SMITE;
+            case 18 -> Enchantments.BANE_OF_ARTHROPODS;
+            case 19 -> Enchantments.KNOCKBACK;
+            case 20 -> Enchantments.FIRE_ASPECT;
+            case 21 -> Enchantments.LOOTING;
+            case 32 -> Enchantments.EFFICIENCY;
+            case 33 -> Enchantments.SILK_TOUCH;
+            case 34 -> Enchantments.UNBREAKING;
+            case 35 -> Enchantments.FORTUNE;
+            case 48 -> Enchantments.POWER;
+            case 49 -> Enchantments.PUNCH;
+            case 50 -> Enchantments.FLAME;
+            case 51 -> Enchantments.INFINITY;
+            case 61 -> Enchantments.LUCK_OF_THE_SEA;
+            case 62 -> Enchantments.LURE;
+            default -> null;
+        };
     }
 
     public String suitType() {

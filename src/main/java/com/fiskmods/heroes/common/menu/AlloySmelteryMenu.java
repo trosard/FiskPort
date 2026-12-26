@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.menu;
 
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.blockentity.AlloySmelteryBlockEntity;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.Container;
@@ -8,15 +9,22 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.EventHooks;
+import org.jetbrains.annotations.Nullable;
 
 public class AlloySmelteryMenu extends AbstractContainerMenu {
     private final Container container;
     private final ContainerData data;
+    @Nullable
+    private final AlloySmelteryBlockEntity blockEntity;
+    private final ContainerLevelAccess access;
 
     public AlloySmelteryMenu(int id, Inventory playerInv, FriendlyByteBuf extraData) {
         this(id, playerInv, getBe(playerInv, extraData), new SimpleContainerData(4));
@@ -29,8 +37,12 @@ public class AlloySmelteryMenu extends AbstractContainerMenu {
 
     public AlloySmelteryMenu(int id, Inventory playerInv, AlloySmelteryBlockEntity be, ContainerData data) {
         super(ModMenus.ALLOY_SMELTERY.get(), id);
+        this.blockEntity = be;
         this.container = be != null ? be.getInventory() : new SimpleContainer(4);
         this.data = data;
+        this.access = be != null && be.getLevel() != null
+                ? ContainerLevelAccess.create(be.getLevel(), be.getBlockPos())
+                : ContainerLevelAccess.NULL;
 
         // Exact original ContainerAlloySmeltery.java coordinates on 176x161 alloy_smeltery.png:
         addSlot(new Slot(container, 0, 67, 19));
@@ -38,6 +50,12 @@ public class AlloySmelteryMenu extends AbstractContainerMenu {
         addSlot(new Slot(container, 2, 116, 34) {
             @Override
             public boolean mayPlace(ItemStack stack) { return false; }
+
+            @Override
+            public void onTake(Player player, ItemStack stack) {
+                handleOutputTaken(player, stack);
+                super.onTake(player, stack);
+            }
         });
         addSlot(new Slot(container, 3, 39, 39) {
             @Override
@@ -46,6 +64,15 @@ public class AlloySmelteryMenu extends AbstractContainerMenu {
 
         addPlayerSlots(playerInv, 8, 79);
         addDataSlots(data);
+    }
+
+    private void handleOutputTaken(Player player, ItemStack taken) {
+        if (!player.level().isClientSide && !taken.isEmpty()) {
+            EventHooks.firePlayerSmeltedEvent(player, taken);
+            if (blockEntity != null) {
+                blockEntity.awardStoredExperience(player, taken);
+            }
+        }
     }
 
     private void addPlayerSlots(Inventory inv, int startX, int startY) {
@@ -66,7 +93,13 @@ public class AlloySmelteryMenu extends AbstractContainerMenu {
 
     @Override
     public boolean stillValid(Player player) {
-        return container.stillValid(player);
+        if (blockEntity == null || blockEntity.isRemoved()) {
+            return false;
+        }
+        return access.evaluate((level, pos) ->
+                level.getBlockEntity(pos) == blockEntity
+                        && level.getBlockState(pos).is(ModBlocks.ALLOY_SMELTERY.get())
+                        && player.distanceToSqr(Vec3.atCenterOf(pos)) <= 64.0, false);
     }
 
     @Override
@@ -87,6 +120,12 @@ public class AlloySmelteryMenu extends AbstractContainerMenu {
             }
             if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
             else slot.setChanged();
+            if (stack.getCount() == empty.getCount()) return ItemStack.EMPTY;
+            if (index == AlloySmelteryBlockEntity.SLOT_OUTPUT) {
+                ItemStack taken = empty.copyWithCount(empty.getCount() - stack.getCount());
+                slot.onQuickCraft(stack, empty);
+                handleOutputTaken(player, taken);
+            }
         }
         return empty;
     }

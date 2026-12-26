@@ -15,6 +15,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -128,6 +129,32 @@ public class ItemFiskTagWeapon extends Item {
                 .build();
     }
 
+    private static boolean isHoldingAnyScopingWeapon(Player player) {
+        return isScopingCapable(player.getMainHandItem()) || isScopingCapable(player.getOffhandItem());
+    }
+
+    private static boolean isScopingCapable(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        if (stack.is(ModItems.CHRONOS_RIFLE.get())) return true;
+        if (stack.getItem() instanceof ItemFiskTagWeapon) {
+            FiskTagWeaponRegistry.WeaponDef def = getWeaponDef(stack);
+            return def != null && def.canScope();
+        }
+        return false;
+    }
+
+    @Override
+    public void inventoryTick(ItemStack stack, Level level, Entity entity, int slotId, boolean isSelected) {
+        super.inventoryTick(stack, level, entity, slotId, isSelected);
+        if (!level.isClientSide && entity instanceof Player player) {
+            HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+            if (data.getBool("fiskheroes:scoping") && !isHoldingAnyScopingWeapon(player)) {
+                data.setBool("fiskheroes:scoping", false);
+                ModNetworking.syncToTracking(player);
+            }
+        }
+    }
+
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
         return super.hurtEnemy(stack, target, attacker);
@@ -196,10 +223,6 @@ public class ItemFiskTagWeapon extends Item {
     public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         FiskTagWeaponRegistry.WeaponDef def = getWeaponDef(stack);
         if (def != null) {
-            if (!def.hasProjectiles() || def.meleeAttackDamage() > 4.0F) {
-                tooltip.add(Component.literal(String.format(java.util.Locale.ROOT, "+%.1f Attack Damage", def.meleeAttackDamage()))
-                        .withStyle(ChatFormatting.BLUE));
-            }
             if (def.hasProjectiles()) {
                 int ammo = getAmmo(stack, def);
                 tooltip.add(Component.literal("Ammo: " + ammo + " / " + def.maxAmmo()).withStyle(ChatFormatting.YELLOW));

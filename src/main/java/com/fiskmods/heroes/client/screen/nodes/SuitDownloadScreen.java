@@ -41,6 +41,7 @@ public class SuitDownloadScreen extends Screen {
     private EditBox searchBox;
     private int unlockedScroll;
     private int storedScroll;
+    private boolean stateSent = false;
 
     public SuitDownloadScreen(BlockPos databasePos, boolean mainHand) {
         super(Component.literal("Suit Data Drive"));
@@ -51,8 +52,9 @@ public class SuitDownloadScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        if (databasePos != null) {
+        if (databasePos != null && !stateSent) {
             PacketDistributor.sendToServer(new SuitDatabaseStatePayload(databasePos, true));
+            stateSent = true;
         }
 
         Player player = Minecraft.getInstance().player;
@@ -111,8 +113,9 @@ public class SuitDownloadScreen extends Screen {
     @Override
     public void removed() {
         super.removed();
-        if (databasePos != null) {
+        if (databasePos != null && stateSent) {
             PacketDistributor.sendToServer(new SuitDatabaseStatePayload(databasePos, false));
+            stateSent = false;
         }
     }
 

@@ -1,18 +1,25 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityThrownShield;
+import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -27,13 +34,39 @@ public class ItemCapsShield extends ShieldItem {
     }
 
     @Override
+    public ItemAttributeModifiers getDefaultAttributeModifiers(ItemStack stack) {
+        return ItemAttributeModifiers.builder()
+                .add(Attributes.ATTACK_DAMAGE,
+                        new AttributeModifier(Item.BASE_ATTACK_DAMAGE_ID, Math.max(0.0, SHConstants.DMG_CPT_AMERICA_SHIELD - 1.0), AttributeModifier.Operation.ADD_VALUE),
+                        EquipmentSlotGroup.MAINHAND)
+                .add(Attributes.ATTACK_SPEED,
+                        new AttributeModifier(Item.BASE_ATTACK_SPEED_ID, -2.6, AttributeModifier.Operation.ADD_VALUE),
+                        EquipmentSlotGroup.MAINHAND)
+                .build();
+    }
+
+    @Override
+    public boolean isValidRepairItem(ItemStack toRepair, ItemStack repair) {
+        return repair.is(ModItems.VIBRANIUM_INGOT.get());
+    }
+
+    @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide) {
                 ItemStack thrownCopy = stack.copy();
                 thrownCopy.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand));
+                if (thrownCopy.isEmpty()) {
+                    if (!player.getAbilities().instabuild) {
+                        player.setItemInHand(hand, ItemStack.EMPTY);
+                    }
+                    return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);
+                }
                 EntityThrownShield shield = new EntityThrownShield(level, player, thrownCopy);
+                if (player.getAbilities().instabuild) {
+                    shield.getPersistentData().putBoolean("CreativeThrown", true);
+                }
                 shield.setPos(player.getX(), player.getEyeY() - 0.15, player.getZ());
                 shield.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.9F, 0.5F);
                 level.addFreshEntity(shield);

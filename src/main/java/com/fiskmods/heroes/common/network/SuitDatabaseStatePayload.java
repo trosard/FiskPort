@@ -30,9 +30,18 @@ public record SuitDatabaseStatePayload(BlockPos pos, boolean open) implements Cu
     public static void handleServer(SuitDatabaseStatePayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
+            if (!sp.level().isLoaded(payload.pos())) return;
             if (sp.level().getBlockEntity(payload.pos()) instanceof SuitDatabaseBlockEntity be) {
-                if (payload.open()) be.addUser();
-                else be.removeUser();
+                if (payload.open()) {
+                    double cx = payload.pos().getX() + 0.5;
+                    double cy = payload.pos().getY() + 0.5;
+                    double cz = payload.pos().getZ() + 0.5;
+                    if (sp.distanceToSqr(cx, cy, cz) <= 100.0) {
+                        be.addUser(sp.getUUID());
+                    }
+                } else {
+                    be.removeUser(sp.getUUID());
+                }
             }
         });
     }

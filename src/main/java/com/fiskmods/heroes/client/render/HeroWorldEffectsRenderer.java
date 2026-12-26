@@ -72,15 +72,17 @@ public class HeroWorldEffectsRenderer {
         if (mc.player == null || mc.level == null || mc.isPaused()) return;
         HeroIteration iter = HeroTracker.iter(mc.player);
         if (iter == null) return;
+        float pt = (float) event.getPartialTick();
+        JSEntity.setRenderPartialTick(pt);
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
         float shake = spec != null ? spec.resolveCameraShake(mc.player) : 0.0F;
         HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
-        float beamTimer = data.getFloat("fiskheroes:beam_shooting_timer");
+        float beamTimer = data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", pt);
         if (beamTimer > 0.05F) {
             shake = Math.max(shake, beamTimer * 0.22F);
         }
         if (shake > 0.001F) {
-            float t = mc.player.tickCount + (float) event.getPartialTick();
+            float t = mc.player.tickCount + pt;
             float clamped = Math.min(shake, 1.5F);
             event.setYaw(event.getYaw() + Mth.sin(t * 2.9F) * clamped * 1.4F);
             event.setPitch(event.getPitch() + Mth.cos(t * 3.4F) * clamped * 1.1F);
@@ -88,7 +90,7 @@ public class HeroWorldEffectsRenderer {
         }
 
         // Smooth 360-degree controlled flight barrel roll camera tilt
-        float rollTimer = data.getFloat("fiskheroes:flight_roll_timer");
+        float rollTimer = data.getInterpolatedFloat("fiskheroes:flight_roll_timer", pt);
         int rollDir = data.getByte("fiskheroes:flight_roll_dir");
         if (rollTimer > 0.001F) {
             event.setRoll(event.getRoll() + (rollDir == 0 ? 1 : rollDir) * (1.0F - rollTimer) * 360.0F);
@@ -106,8 +108,10 @@ public class HeroWorldEffectsRenderer {
             if (data.getBool("fiskheroes:scoping")) {
                 com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry.WeaponDef def =
                         ItemFiskTagWeapon.getWeaponDef(mc.player.getMainHandItem());
-                double zoom = (def != null && def.scopeZoom() > 0.05F && def.scopeZoom() < 1.0F) ? def.scopeZoom() : 0.32D;
-                event.setFOV(event.getFOV() * zoom);
+                if (def != null && def.canScope()) {
+                    double zoom = (def.scopeZoom() > 0.05F && def.scopeZoom() < 1.0F) ? def.scopeZoom() : 0.32D;
+                    event.setFOV(event.getFOV() * zoom);
+                }
             }
         }
     }
@@ -186,6 +190,8 @@ public class HeroWorldEffectsRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return;
         if (HeroTracker.get(mc.player) == null) return;
+        // Only apply FSK first-person arm poses when holding an empty hand (never bend held blocks/items/weapons)
+        if (!mc.player.getMainHandItem().isEmpty()) return;
         FskModelRunner.applyFirstPersonTransforms(mc.player, event.getPoseStack(), event.getPartialTick());
     }
 
@@ -248,51 +254,75 @@ public class HeroWorldEffectsRenderer {
                         ? eyePos.add(look.scale(0.35)).add(up.scale(-0.22))
                         : eyePos.add(look.scale(0.28)).add(up.scale(-0.35));
 
-                List<HeroRendererSpec.BeamOriginSpec> constellation = spec != null
-                        ? spec.getBeamConstellation("fiskheroes:charged_beam")
+                List<HeroRendererSpec.BeamOriginSpecEx> constellationEx = spec != null
+                        ? spec.getBeamConstellationEx("fiskheroes:charged_beam")
                         : List.of();
-                boolean useMk85Fallback = constellation.isEmpty()
+                String cbAnchor = spec != null ? spec.getBeamAnchor("fiskheroes:charged_beam", "body") : "body";
+                boolean isBodyAnchor = "body".equalsIgnoreCase(cbAnchor);
+                boolean useMk85Fallback = constellationEx.isEmpty()
                         && (heroName.contains("iron_man_mk85") || heroName.contains("mark85"));
 
-                if (constellation.size() > 1 || useMk85Fallback) {
-                    // Data-driven converging beam constellation -> central focus -> main beam
-                    float yawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
-                    Vec3 bodyRight = new Vec3(Math.cos(yawRad), 0, Math.sin(yawRad));
-                    Vec3 bodyBack = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
-                    Vec3 bodyBase = new Vec3(
-                            Mth.lerp(partialTick, player.xo, player.getX()),
-                            Mth.lerp(partialTick, player.yo, player.getY()) + 1.25,
-                            Mth.lerp(partialTick, player.zo, player.getZ())
-                    );
+                float yawRadCb = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
+                Vec3 bodyRightCb = new Vec3(-Math.cos(yawRadCb), 0, -Math.sin(yawRadCb));
+                Vec3 bodyBackCb = new Vec3(Math.sin(yawRadCb), 0, -Math.cos(yawRadCb));
+                Vec3 bodyBaseCb = new Vec3(
+                        Mth.lerp(partialTick, player.xo, player.getX()),
+                        Mth.lerp(partialTick, player.yo, player.getY()) + 1.25,
+                        Mth.lerp(partialTick, player.zo, player.getZ())
+                );
+
+                if (useMk85Fallback || (isBodyAnchor && constellationEx.size() > 1)) {
+                    // Data-driven converging body beam constellation -> central focus -> main beam (e.g. MK85 back pods)
                     Vec3 focus = eyePos.add(look.scale(isFirstPerson ? 0.95 : 1.05)).add(up.scale(isFirstPerson ? -0.14 : -0.22));
-                    if (!constellation.isEmpty()) {
-                        for (HeroRendererSpec.BeamOriginSpec pod : constellation) {
-                            Vec3 podPos = isFirstPerson
-                                    ? eyePos.add(right.scale(pod.x() * 0.85)).add(up.scale(pod.y() * 0.45 - 0.15)).add(look.scale(0.05))
-                                    : bodyBase.add(bodyRight.scale(pod.x())).add(0, pod.y() * 0.65, 0).add(bodyBack.scale(pod.z()));
+                    if (!constellationEx.isEmpty()) {
+                        for (HeroRendererSpec.BeamOriginSpecEx pod : constellationEx) {
+                            Vec3 podPos;
+                            if (isFirstPerson) {
+                                double fx = pod.hasFirstPerson() ? pod.fpX() : pod.x() * 0.85;
+                                double fy = pod.hasFirstPerson() ? -pod.fpY() : -pod.y() * 0.45 - 0.15;
+                                double fz = pod.hasFirstPerson() ? -pod.fpZ() : 0.05;
+                                podPos = eyePos.add(right.scale(fx)).add(up.scale(fy)).add(look.scale(fz));
+                            } else {
+                                // Model-space +Y is down, so negate Y for world-space up
+                                podPos = bodyBaseCb.add(bodyRightCb.scale(pod.x())).add(0, -pod.y() * 0.65, 0).add(bodyBackCb.scale(pod.z()));
+                            }
                             drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * pulse * strength, pod.color(), 190);
                             drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, pod.radius() * 0.4F * strength, 0xFFFFFF, 255);
                         }
                     } else {
                         for (float[] off : MK85_POD_OFFSETS) {
                             Vec3 podPos = isFirstPerson
-                                    ? eyePos.add(right.scale(off[0] * 0.85)).add(up.scale(off[1] * 0.45 - 0.15)).add(look.scale(0.05))
-                                    : bodyBase.add(bodyRight.scale(off[0])).add(0, off[1] * 0.65, 0).add(bodyBack.scale(off[2]));
+                                    ? eyePos.add(right.scale(off[0] * 0.85)).add(up.scale(-off[1] * 0.45 - 0.15)).add(look.scale(0.05))
+                                    : bodyBaseCb.add(bodyRightCb.scale(off[0])).add(0, -off[1] * 0.65, 0).add(bodyBackCb.scale(off[2]));
                             drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.055F * pulse * strength, rgb, 190);
                             drawRibbonBeam(beamBuf, mat, camPos, podPos, focus, 0.022F * strength, 0xFFFFFF, 255);
                         }
                     }
                     origin = focus;
+                } else if (!constellationEx.isEmpty()) {
+                    // Head-anchored (e.g. Black Manta eye beams) or single/multi non-converging beams
+                    for (HeroRendererSpec.BeamOriginSpecEx b : constellationEx) {
+                        String anc = b.anchor() != null ? b.anchor() : cbAnchor;
+                        Vec3 bOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bodyBaseCb, bodyRightCb, bodyBackCb);
+                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.06F, b.radius() * 1.4F) * pulse * strength, b.color(), 175);
+                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.025F, b.radius() * 0.6F) * pulse * strength, 0xFFF7E0, 255);
+                    }
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.42F * pulse * strength, rgb, 210);
+                    hasBeamVerts = true;
+                    // Skip duplicate single center beam below
+                    origin = null;
                 }
 
-                // Main outer glow + inner bright core + impact flare
-                drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.18F * pulse * strength, rgb, 165);
-                drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.075F * pulse * strength, 0xFFF7E0, 255);
-                drawImpactFlare(beamBuf, mat, target, camPos, 0.42F * pulse * strength, rgb, 210);
-                hasBeamVerts = true;
+                if (origin != null) {
+                    // Main outer glow + inner bright core + impact flare
+                    drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.18F * pulse * strength, rgb, 165);
+                    drawRibbonBeam(beamBuf, mat, camPos, origin, target, 0.075F * pulse * strength, 0xFFF7E0, 255);
+                    drawImpactFlare(beamBuf, mat, target, camPos, 0.42F * pulse * strength, rgb, 210);
+                    hasBeamVerts = true;
+                }
             }
 
-            // 2. Heat Vision (dual eye lasers converging on target)
+            // 2. Heat Vision (data-driven constellation or dual eye lasers converging on target)
             float hv = data.getBool("fiskheroes:heat_vision")
                     ? Math.max(0.25F, data.getInterpolatedFloat("fiskheroes:heat_vision_timer", partialTick))
                     : data.getInterpolatedFloat("fiskheroes:heat_vision_timer", partialTick);
@@ -301,18 +331,39 @@ public class HeroWorldEffectsRenderer {
                 double range = hvMod != null ? hvMod.getFloat("range", 28.0F) : 28.0F;
                 Vec3 target = raycastEnd(mc, player, eyePos, look, range);
                 int rgb = spec != null ? spec.getBeamColor("fiskheroes:heat_vision", 0xFF3311) : 0xFF3311;
-                float eyeYOff = isFirstPerson ? -0.08F : -0.02F;
                 float pulse = 1.0F + 0.12F * Mth.sin(ageInTicks * 1.4F);
-                for (float side : new float[]{-0.11F, 0.11F}) {
-                    Vec3 eyeOrigin = eyePos.add(right.scale(side)).add(up.scale(eyeYOff)).add(look.scale(0.18));
-                    drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.042F * pulse * hv, rgb, 210);
-                    drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.018F * hv, 0xFFF0DD, 255);
+                List<HeroRendererSpec.BeamOriginSpecEx> hvConst = spec != null
+                        ? spec.getBeamConstellationEx("fiskheroes:heat_vision")
+                        : List.of();
+                if (!hvConst.isEmpty()) {
+                    String hvAnchor = spec.getBeamAnchor("fiskheroes:heat_vision", "head");
+                    float yawRadHv = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
+                    Vec3 bRight = new Vec3(-Math.cos(yawRadHv), 0, -Math.sin(yawRadHv));
+                    Vec3 bBack = new Vec3(Math.sin(yawRadHv), 0, -Math.cos(yawRadHv));
+                    Vec3 bBase = new Vec3(
+                            Mth.lerp(partialTick, player.xo, player.getX()),
+                            Mth.lerp(partialTick, player.yo, player.getY()) + 1.25,
+                            Mth.lerp(partialTick, player.zo, player.getZ())
+                    );
+                    for (HeroRendererSpec.BeamOriginSpecEx b : hvConst) {
+                        String anc = b.anchor() != null ? b.anchor() : hvAnchor;
+                        Vec3 eyeOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bBase, bRight, bBack);
+                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, Math.max(0.032F, b.radius() * 0.9F) * pulse * hv, b.color(), 210);
+                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, Math.max(0.015F, b.radius() * 0.4F) * hv, 0xFFF0DD, 255);
+                    }
+                } else {
+                    float eyeYOff = isFirstPerson ? -0.08F : -0.02F;
+                    for (float side : new float[]{-0.11F, 0.11F}) {
+                        Vec3 eyeOrigin = eyePos.add(right.scale(side)).add(up.scale(eyeYOff)).add(look.scale(0.18));
+                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.042F * pulse * hv, rgb, 210);
+                        drawRibbonBeam(beamBuf, mat, camPos, eyeOrigin, target, 0.018F * hv, 0xFFF0DD, 255);
+                    }
                 }
                 drawImpactFlare(beamBuf, mat, target, camPos, 0.25F * hv, rgb, 220);
                 hasBeamVerts = true;
             }
 
-            // 3. Energy Projection (twin hand beams)
+            // 3. Energy Projection (data-driven constellation: e.g. Anti-Monitor chest beam, Mysterio per-beam left/right arm)
             float ep = data.getBool("fiskheroes:energy_projection")
                     ? Math.max(0.25F, data.getInterpolatedFloat("fiskheroes:energy_projection_timer", partialTick))
                     : data.getInterpolatedFloat("fiskheroes:energy_projection_timer", partialTick);
@@ -322,10 +373,31 @@ public class HeroWorldEffectsRenderer {
                 Vec3 target = raycastEnd(mc, player, eyePos, look, range);
                 int rgb = spec != null ? spec.getBeamColor("fiskheroes:energy_projection", 0x33D2FF) : 0x33D2FF;
                 float pulse = 1.0F + 0.15F * Mth.sin(ageInTicks * 1.2F);
-                for (float side : new float[]{-0.32F, 0.32F}) {
-                    Vec3 hand = eyePos.add(right.scale(side)).add(up.scale(isFirstPerson ? -0.22 : -0.32)).add(look.scale(0.45));
-                    drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.085F * pulse * ep, rgb, 185);
-                    drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.036F * ep, 0xFFFFFF, 255);
+                List<HeroRendererSpec.BeamOriginSpecEx> epConst = spec != null
+                        ? spec.getBeamConstellationEx("fiskheroes:energy_projection")
+                        : List.of();
+                if (!epConst.isEmpty()) {
+                    String epAnchor = spec.getBeamAnchor("fiskheroes:energy_projection", "rightArm");
+                    float yawRadEp = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
+                    Vec3 bRight = new Vec3(-Math.cos(yawRadEp), 0, -Math.sin(yawRadEp));
+                    Vec3 bBack = new Vec3(Math.sin(yawRadEp), 0, -Math.cos(yawRadEp));
+                    Vec3 bBase = new Vec3(
+                            Mth.lerp(partialTick, player.xo, player.getX()),
+                            Mth.lerp(partialTick, player.yo, player.getY()) + 1.25,
+                            Mth.lerp(partialTick, player.zo, player.getZ())
+                    );
+                    for (HeroRendererSpec.BeamOriginSpecEx b : epConst) {
+                        String anc = b.anchor() != null ? b.anchor() : epAnchor;
+                        Vec3 bOrigin = resolveBeamOrigin(anc, b, isFirstPerson, eyePos, right, up, look, bBase, bRight, bBack);
+                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.065F, b.radius() * 1.5F) * pulse * ep, b.color(), 185);
+                        drawRibbonBeam(beamBuf, mat, camPos, bOrigin, target, Math.max(0.028F, b.radius() * 0.65F) * ep, 0xFFFFFF, 255);
+                    }
+                } else {
+                    for (float side : new float[]{-0.32F, 0.32F}) {
+                        Vec3 hand = eyePos.add(right.scale(side)).add(up.scale(isFirstPerson ? -0.22 : -0.32)).add(look.scale(0.45));
+                        drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.085F * pulse * ep, rgb, 185);
+                        drawRibbonBeam(beamBuf, mat, camPos, hand, target, 0.036F * ep, 0xFFFFFF, 255);
+                    }
                 }
                 drawImpactFlare(beamBuf, mat, target, camPos, 0.30F * ep, rgb, 210);
                 hasBeamVerts = true;
@@ -356,18 +428,40 @@ public class HeroWorldEffectsRenderer {
                 hasBeamVerts = true;
             }
 
-            // 6. Geodesic additive forcefield sphere
+            // 6. Geodesic additive forcefield sphere (smooth opacity fade + offset/scale/shape parity)
             if (spec != null && spec.hasForcefield(player)) {
-                int ffRgb = spec.resolveForcefieldColor(player, 0x88CCFF);
-                float ffOp = Math.max(0.18F, Math.min(0.65F, spec.resolveForcefieldOpacity(player) * 2.2F));
-                int ffAlpha = Math.round(ffOp * 255.0F);
-                Vec3 center = new Vec3(
-                        Mth.lerp(partialTick, player.xo, player.getX()),
-                        Mth.lerp(partialTick, player.yo, player.getY()) + player.getBbHeight() * 0.55,
-                        Mth.lerp(partialTick, player.zo, player.getZ())
-                );
-                drawForcefieldSphere(beamBuf, mat, center, 1.32F, ffRgb, ffAlpha, ageInTicks);
-                hasBeamVerts = true;
+                float ffOpRaw = spec.resolveForcefieldOpacity(player);
+                if (ffOpRaw > 0.004F) {
+                    int ffRgb = spec.resolveForcefieldColor(player, 0x88CCFF);
+                    float ffOp = Math.min(0.65F, ffOpRaw * 2.2F);
+                    int ffAlpha = Math.round(ffOp * 255.0F);
+                    JSRendererProxies.JSProperty ffProp = spec.getForcefieldProperty();
+                    float offX = ffProp != null ? (float) (ffProp.offsetX / 16.0) : 0.0F;
+                    float offY = ffProp != null ? (float) (ffProp.offsetY / 16.0) : 0.0F;
+                    float offZ = ffProp != null ? (float) (ffProp.offsetZ / 16.0) : 0.0F;
+                    float ffScale = (ffProp != null && ffProp.scale > 0.01) ? (float) ffProp.scale : 1.0F;
+                    int slices = 14;
+                    int stacks = 8;
+                    if (ffProp != null && ffProp.shapeKey != null && ffProp.shapeKey.startsWith("sphere:")) {
+                        String dims = ffProp.shapeKey.substring("sphere:".length());
+                        int xIdx = dims.indexOf('x');
+                        try {
+                            if (xIdx > 0) {
+                                slices = Mth.clamp(Integer.parseInt(dims.substring(0, xIdx)), 6, 36);
+                                stacks = Mth.clamp(Integer.parseInt(dims.substring(xIdx + 1)), 4, 24);
+                            } else {
+                                slices = Mth.clamp(Integer.parseInt(dims), 6, 36);
+                            }
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    Vec3 center = new Vec3(
+                            Mth.lerp(partialTick, player.xo, player.getX()) + offX,
+                            Mth.lerp(partialTick, player.yo, player.getY()) + player.getBbHeight() * 0.55 - offY * 0.5,
+                            Mth.lerp(partialTick, player.zo, player.getZ()) + offZ
+                    );
+                    drawForcefieldSphere(beamBuf, mat, center, 1.32F * ffScale, ffRgb, ffAlpha, ageInTicks, stacks, slices);
+                    hasBeamVerts = true;
+                }
             }
         }
 
@@ -463,9 +557,9 @@ public class HeroWorldEffectsRenderer {
             HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
             float ageInTicks = player.tickCount + partialTick;
             float yawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
-            Vec3 bodyRight = new Vec3(Math.cos(yawRad), 0, Math.sin(yawRad));
-            Vec3 bodyBack = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
-            Vec3 bodyFwd = bodyBack.scale(-1.0);
+            Vec3 bodyRight = new Vec3(-Math.cos(yawRad), 0, -Math.sin(yawRad));
+            Vec3 bodyBack = new Vec3(Math.sin(yawRad), 0, -Math.cos(yawRad));
+            Vec3 bodyFwd = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
             Vec3 anchorBase = new Vec3(
                     Mth.lerp(partialTick, player.xo, player.getX()),
                     Mth.lerp(partialTick, player.yo, player.getY()) + 1.35,
@@ -616,11 +710,36 @@ public class HeroWorldEffectsRenderer {
         }
     }
 
+    private static Vec3 resolveBeamOrigin(String anchor, HeroRendererSpec.BeamOriginSpecEx b,
+                                          boolean isFirstPerson, Vec3 eyePos, Vec3 right, Vec3 up, Vec3 look,
+                                          Vec3 bodyBase, Vec3 bodyRight, Vec3 bodyBack) {
+        if (isFirstPerson) {
+            if (b.hasFirstPerson()) {
+                return eyePos.add(right.scale(-b.fpX())).add(up.scale(-b.fpY())).add(look.scale(-b.fpZ()));
+            }
+            if ("leftArm".equalsIgnoreCase(anchor)) {
+                return eyePos.add(right.scale(-0.30 + b.x())).add(up.scale(-0.22 - b.y() * 0.25)).add(look.scale(0.35 - b.z()));
+            } else if ("rightArm".equalsIgnoreCase(anchor)) {
+                return eyePos.add(right.scale(0.30 + b.x())).add(up.scale(-0.22 - b.y() * 0.25)).add(look.scale(0.35 - b.z()));
+            } else if ("body".equalsIgnoreCase(anchor)) {
+                return eyePos.add(right.scale(b.x())).add(up.scale(-0.35 - b.y() * 0.25)).add(look.scale(0.28 - b.z()));
+            }
+            return eyePos.add(right.scale(-b.x())).add(up.scale(-b.y() * 0.35)).add(look.scale(0.20 - b.z()));
+        }
+        if ("leftArm".equalsIgnoreCase(anchor)) {
+            return bodyBase.add(bodyRight.scale(-0.32 - b.x())).add(0, 0.1 - b.y() * 0.45, 0).add(bodyBack.scale(-0.35 + b.z()));
+        } else if ("rightArm".equalsIgnoreCase(anchor)) {
+            return bodyBase.add(bodyRight.scale(0.32 - b.x())).add(0, 0.1 - b.y() * 0.45, 0).add(bodyBack.scale(-0.35 + b.z()));
+        } else if ("head".equalsIgnoreCase(anchor) || "headwear".equalsIgnoreCase(anchor)) {
+            return eyePos.add(right.scale(-b.x())).add(up.scale(-b.y())).add(look.scale(-b.z()));
+        }
+        return bodyBase.add(bodyRight.scale(-b.x())).add(0, -b.y() * 0.65, 0).add(bodyBack.scale(b.z()));
+    }
+
     private static void drawForcefieldSphere(BufferBuilder buf, Matrix4f mat, Vec3 center,
-                                             float radius, int rgb, int alpha, float ageInTicks) {
+                                             float radius, int rgb, int alpha, float ageInTicks,
+                                             int stacks, int slices) {
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int stacks = 8;
-        int slices = 14;
         float pulse = 1.0F + 0.02F * Mth.sin(ageInTicks * 0.25F);
         float rad = radius * pulse;
         for (int i = 0; i < stacks; i++) {

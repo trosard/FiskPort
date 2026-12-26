@@ -10,10 +10,15 @@ import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTextureResolver;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.common.item.ItemDisplayStand;
+import com.fiskmods.heroes.common.item.ItemQuiver;
+import com.fiskmods.heroes.common.item.weapon.ItemCapsShield;
+import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
@@ -27,12 +32,21 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.entity.ItemRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.util.FastColor;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.ArmorMaterial;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.DyedItemColor;
+import net.minecraft.world.phys.AABB;
 
 import java.util.Locale;
 import java.util.Map;
@@ -68,12 +82,22 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
     private final ModelPart mannequinModel;
     private final HeroSuitModel innerSuitModel;
     private final HeroSuitModel outerSuitModel;
+    private final HumanoidModel<LivingEntity> vanillaInnerArmorModel;
+    private final HumanoidModel<LivingEntity> vanillaOuterArmorModel;
 
     public DisplayStandBlockEntityRenderer(BlockEntityRendererProvider.Context context) {
         this.itemRenderer = context.getItemRenderer();
         this.mannequinModel = createMannequinModel();
         this.innerSuitModel = new HeroSuitModel(0.14F, 0.50F);
         this.outerSuitModel = new HeroSuitModel(0.22F, 0.60F);
+        this.vanillaInnerArmorModel = new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR));
+        this.vanillaOuterArmorModel = new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR));
+    }
+
+    @Override
+    public AABB getRenderBoundingBox(DisplayStandBlockEntity be) {
+        BlockPos p = be.getBlockPos();
+        return new AABB(p.getX() - 0.5, p.getY(), p.getZ() - 0.5, p.getX() + 1.5, p.getY() + 3.0, p.getZ() + 1.5);
     }
 
     private static ModelPart createMannequinModel() {
@@ -157,6 +181,47 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
         model.leftPants.setRotation(0, 0, 0);
     }
 
+    private static void resetVanillaArmorPose(HumanoidModel<LivingEntity> model, int slotIdx) {
+        model.head.setPos(0.0F, 0.0F, 0.0F);
+        model.hat.setPos(0.0F, 0.0F, 0.0F);
+        model.body.setPos(0.0F, 0.0F, 0.0F);
+        model.rightArm.setPos(-5.0F, 2.0F, 0.0F);
+        model.leftArm.setPos(5.0F, 2.0F, 0.0F);
+        model.rightLeg.setPos(-1.9F, 12.0F, 0.0F);
+        model.leftLeg.setPos(1.9F, 12.0F, 0.0F);
+
+        model.head.setRotation(0, 0, 0);
+        model.hat.setRotation(0, 0, 0);
+        model.body.setRotation(0, 0, 0);
+        model.rightArm.setRotation(0, 0, 0);
+        model.leftArm.setRotation(0, 0, 0);
+        model.rightLeg.setRotation(0, 0, 0);
+        model.leftLeg.setRotation(0, 0, 0);
+
+        model.setAllVisible(false);
+        switch (slotIdx) {
+            case 0 -> {
+                model.head.visible = true;
+                model.hat.visible = true;
+            }
+            case 1 -> {
+                model.body.visible = true;
+                model.rightArm.visible = true;
+                model.leftArm.visible = true;
+            }
+            case 2 -> {
+                model.body.visible = true;
+                model.rightLeg.visible = true;
+                model.leftLeg.visible = true;
+            }
+            case 3 -> {
+                model.rightLeg.visible = true;
+                model.leftLeg.visible = true;
+            }
+            default -> {}
+        }
+    }
+
     @Override
     public void render(DisplayStandBlockEntity be, float partialTick, PoseStack poseStack,
                        MultiBufferSource buffer, int packedLight, int packedOverlay) {
@@ -180,12 +245,17 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
         };
 
         poseStack.pushPose();
-        // Stand upright above the block plinth using standard player model scale (15/16)
-        poseStack.translate(0.5F, 2.40625F, 0.5F);
+        // Stand upright above the plinth using standard player model scale (15/16).
+        // Feet sit at model y=24 (1.40625 scaled blocks below origin):
+        // - Standard 16px block plinth top (1.0): 1.0 + 1.40625 = 2.40625F
+        // - Holographic 2px pad top (2/16 = 0.125): 0.125 + 1.40625 = 1.53125F
+        float standY = isHolographic ? 1.53125F : 2.40625F;
+        poseStack.translate(0.5F, standY, 0.5F);
         poseStack.scale(0.9375F, -0.9375F, -0.9375F);
         poseStack.mulPose(Axis.YP.rotationDegrees(yRot));
 
-        // 1. Render mannequin base
+        // 1. Render mannequin base (hide extra base slab on holographic pads so it doesn't clip below y=0)
+        mannequinModel.getChild("base").visible = !isHolographic;
         int mannequinColor = isHolographic ? 0xAA5CEBFF : 0xFFFFFFFF;
         int mannequinLight = isHolographic ? LightTexture.FULL_BRIGHT : packedLight;
         RenderType mannequinRt = translucent[0]
@@ -194,50 +264,82 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
         VertexConsumer mvc = buffer.getBuffer(mannequinRt);
         mannequinModel.render(poseStack, mvc, mannequinLight, OverlayTexture.NO_OVERLAY, mannequinColor);
 
-        // 2. Render full 64x64 HeroSuitModel armor for slots 0..3 (base + emissive lights)
-        for (int slotIdx : RENDER_SLOT_ORDER) {
-            ItemStack stack = be.getInventory().getItem(slotIdx);
-            if (stack.isEmpty() || !(stack.getItem() instanceof ItemHeroArmor)) continue;
-            HeroIteration iter = ItemHeroArmor.get(stack);
-            if (iter == null) continue;
+        // 2. Render armor in slots 0..3 (HeroSuitModel for ItemHeroArmor, vanilla HumanoidModel for ArmorItem)
+        JSEntity.setDisplayType("DISPLAY_STAND");
+        try {
+            for (int slotIdx : RENDER_SLOT_ORDER) {
+                ItemStack stack = be.getInventory().getItem(slotIdx);
+                if (stack.isEmpty()) continue;
 
-            HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-            ResourceLocation baseTex = null;
-            ResourceLocation lightsTex = null;
-            if (spec != null) {
-                try {
-                    baseTex = spec.resolveBaseTexture(null, slotIdx);
-                } catch (Throwable ignored) {}
-                if (baseTex == null) {
-                    try {
-                        baseTex = spec.resolveTextureKey(slotIdx == 2 ? "layer2" : "layer1", null);
-                    } catch (Throwable ignored) {}
+                if (stack.getItem() instanceof ItemHeroArmor) {
+                    HeroIteration iter = ItemHeroArmor.get(stack);
+                    if (iter == null) continue;
+
+                    HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                    ResourceLocation baseTex = null;
+                    ResourceLocation lightsTex = null;
+                    if (spec != null) {
+                        try {
+                            baseTex = spec.resolveBaseTexture(null, slotIdx);
+                        } catch (Throwable ignored) {}
+                        if (baseTex == null) {
+                            try {
+                                baseTex = spec.resolveTextureKey(slotIdx == 2 ? "layer2" : "layer1", null);
+                            } catch (Throwable ignored) {}
+                        }
+                        try {
+                            lightsTex = spec.resolveLightsTexture(null, slotIdx);
+                        } catch (Throwable ignored) {}
+                    }
+                    if (baseTex == null) {
+                        baseTex = HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                    }
+                    if (lightsTex == null && spec == null) {
+                        lightsTex = HeroTextureResolver.resolveEmissiveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
+                    }
+
+                    boolean[] visibility = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
+                    HeroSuitModel model = (slotIdx == 2) ? innerSuitModel : outerSuitModel;
+                    resetStandingPose(model);
+                    model.applyVisibility(visibility);
+
+                    if (baseTex != null) {
+                        int armorColor = isHolographic ? 0xCCFFFFFF : 0xFFFFFFFF;
+                        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
+                        model.renderToBuffer(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, armorColor);
+                    }
+                    if (lightsTex != null) {
+                        VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
+                        model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                    }
+                } else if (stack.getItem() instanceof ArmorItem armorItem) {
+                    boolean isLeggings = slotIdx == 2;
+                    HumanoidModel<LivingEntity> vModel = isLeggings ? vanillaInnerArmorModel : vanillaOuterArmorModel;
+                    resetVanillaArmorPose(vModel, slotIdx);
+                    Holder<ArmorMaterial> matHolder = armorItem.getMaterial();
+                    int dyeColor = stack.is(ItemTags.DYEABLE)
+                            ? DyedItemColor.getOrDefault(stack, 0xFFA06540)
+                            : 0xFFFFFFFF;
+                    for (ArmorMaterial.Layer layer : matHolder.value().layers()) {
+                        ResourceLocation tex = layer.texture(isLeggings);
+                        int color = layer.dyeable() ? FastColor.ARGB32.opaque(dyeColor) : 0xFFFFFFFF;
+                        if (isHolographic) {
+                            color = FastColor.ARGB32.color(0xCC,
+                                    FastColor.ARGB32.red(color),
+                                    FastColor.ARGB32.green(color),
+                                    FastColor.ARGB32.blue(color));
+                        }
+                        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(tex));
+                        vModel.renderToBuffer(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, color);
+                    }
+                    if (stack.hasFoil()) {
+                        VertexConsumer gvc = buffer.getBuffer(RenderType.armorEntityGlint());
+                        vModel.renderToBuffer(poseStack, gvc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                    }
                 }
-                try {
-                    lightsTex = spec.resolveLightsTexture(null, slotIdx);
-                } catch (Throwable ignored) {}
             }
-            if (baseTex == null) {
-                baseTex = HeroTextureResolver.resolveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
-            }
-            if (lightsTex == null && spec == null) {
-                lightsTex = HeroTextureResolver.resolveEmissiveArmorTexture(iter, EQUIP_SLOTS[slotIdx]);
-            }
-
-            boolean[] visibility = spec != null ? spec.showModel[slotIdx] : DEFAULT_SHOW[slotIdx];
-            HeroSuitModel model = (slotIdx == 2) ? innerSuitModel : outerSuitModel;
-            resetStandingPose(model);
-            model.applyVisibility(visibility);
-
-            if (baseTex != null) {
-                int armorColor = isHolographic ? 0xCCFFFFFF : 0xFFFFFFFF;
-                VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
-                model.renderToBuffer(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, armorColor);
-            }
-            if (lightsTex != null) {
-                VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
-                model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            }
+        } finally {
+            JSEntity.clearDisplayType();
         }
 
         // 3. Render held item in slot 4 via ItemRenderer.renderStatic
@@ -258,6 +360,35 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
                     buffer,
                     be.getLevel(),
                     (int) be.getBlockPos().asLong()
+            );
+            poseStack.popPose();
+        }
+
+        // 4. Render back/case equipment in slot 5 (e.g. shield, quiver, weapon)
+        ItemStack back = be.getInventory().getItem(5);
+        if (!back.isEmpty()) {
+            poseStack.pushPose();
+            poseStack.translate(0.0F, 0.35F, 0.19F);
+            if (back.getItem() instanceof ItemCapsShield) {
+                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                poseStack.scale(0.9F, 0.9F, 0.9F);
+            } else if (back.getItem() instanceof ItemQuiver) {
+                poseStack.mulPose(Axis.ZP.rotationDegrees(-25.0F));
+                poseStack.scale(0.75F, 0.75F, 0.75F);
+            } else {
+                poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
+                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                poseStack.scale(0.75F, 0.75F, 0.75F);
+            }
+            itemRenderer.renderStatic(
+                    back,
+                    ItemDisplayContext.FIXED,
+                    packedLight,
+                    packedOverlay,
+                    poseStack,
+                    buffer,
+                    be.getLevel(),
+                    (int) be.getBlockPos().asLong() + 5
             );
             poseStack.popPose();
         }

@@ -16,9 +16,11 @@ import com.fiskmods.heroes.common.hero.ModifierEntry;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ItemQuiver;
 import com.fiskmods.heroes.common.item.ModItems;
+import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
 import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
 import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
 import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
+import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -55,16 +57,19 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
 
         // Full-screen scope & non-suit weapon/archery/treadmill HUDs render regardless of worn suit
-        boolean scopingChronos = ItemLaserGun.isScopingChronos(player);
+        boolean scopingChronos = ItemLaserGun.isScopingChronos(player) || isScopingFiskTagWeapon(player, data);
         if (scopingChronos) {
             renderChronosScope(gui, screenW, screenH);
         }
-        renderWeaponHud(gui, font, player, screenW, screenH);
+        renderWeaponHud(gui, font, player, data, screenW, screenH);
         renderQuiverHud(gui, font, player, screenW, screenH);
         renderTreadmillHud(gui, font, player, data, screenW, screenH);
 
         HeroIteration iter = HeroTracker.iter(player);
-        if (iter == null) return;
+        if (iter == null) {
+            renderStatusEffects(gui, font, player, null, data, 8, 8);
+            return;
+        }
 
         Hero hero = iter.hero;
         int x = 8;
@@ -79,14 +84,30 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
 
         int shownKeyCount = 0;
-        // Deduplicate ability slots 1..5 matching 1.7.10 KeyBindTranslator (last active mapping wins per slot)
+        // Deduplicate ability slots -1 (LMB) and 1..5 matching 1.7.10 KeyBindTranslator (last active mapping wins per slot)
+        String leftClickKeyId = null;
         String[] activeKeyForSlot = new String[6];
         for (Map.Entry<String, Integer> entry : hero.getKeyBindings().entrySet()) {
             int slot = entry.getValue();
-            if (slot < 1 || slot > 5) continue;
+            if (slot != -1 && (slot < 1 || slot > 5)) continue;
             String keyId = entry.getKey();
             if (!hero.isKeyBindActive(player, keyId)) continue;
-            activeKeyForSlot[slot] = keyId;
+            if (slot == -1) {
+                leftClickKeyId = keyId;
+            } else {
+                activeKeyForSlot[slot] = keyId;
+            }
+        }
+        if (leftClickKeyId != null) {
+            String lmb = Component.translatable("key.desc.lmb").getString();
+            if (lmb.equals("key.desc.lmb")) {
+                lmb = "LMB";
+            }
+            String label = Component.translatable(hero.getKeyName(leftClickKeyId)).getString();
+            String row = "[" + lmb + "] " + label;
+            gui.drawString(font, row, x, y, 0xFFEEEEEE, true);
+            y += 10;
+            shownKeyCount++;
         }
         for (int slot = 1; slot <= 5; slot++) {
             String keyId = activeKeyForSlot[slot];
@@ -223,35 +244,64 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         boolean shieldActive = data.getBool("fiskheroes:shield");
         boolean blocking = data.getBool("fiskheroes:shield_blocking");
         float damage = Mth.clamp(data.getFloat("fiskheroes:shield_damage"), 0.0F, 1.0F);
-        if (!shieldActive && !blocking && damage <= 0.005F) return;
+        int cooldown = Math.max(0, data.getInt("fiskheroes:shield_cooldown"));
+        if (!shieldActive && !blocking && damage <= 0.005F && cooldown <= 0) return;
 
         float integrity = Mth.clamp(1.0F - damage, 0.0F, 1.0F);
+        boolean onCooldown = cooldown > 0;
+        float flash = onCooldown ? (0.55F + 0.45F * Mth.sin(cooldown * (float) Math.PI / 8.0F)) : 1.0F;
+        int alphaByte = Math.round(Mth.clamp(flash, 0.25F, 1.0F) * 255.0F);
+        int alphaMask = alphaByte << 24;
+
         boolean hasEquipment = hero.hasEnabledModifier(player, Modifier.EQUIPMENT);
         int barW = 58;
         int bx = screenW / 2 - barW / 2;
         int by = screenH / 2 + (hasEquipment ? 42 : 22);
 
         gui.fill(bx - 1, by - 1, bx + barW + 1, by + 5, 0xBB000000);
-        gui.fill(bx, by, bx + barW, by + 4, 0xAA162238);
-        int fillW = Math.round(barW * integrity);
+        gui.fill(bx, by, bx + barW, by + 4, onCooldown ? 0xAA3A1111 : 0xAA162238);
+        int fillW = onCooldown ? barW : Math.round(barW * integrity);
         if (fillW > 0) {
-            int barCol = blocking ? 0xFFFFD15C : 0xFF4CA8FF;
-            int hiCol = blocking ? 0xFFFFF0A8 : 0xFF9AD4FF;
+            int barCol;
+            int hiCol;
+            if (onCooldown) {
+                barCol = alphaMask | 0xE04038;
+                hiCol = alphaMask | 0xFF8C7A;
+            } else if (blocking) {
+                barCol = 0xFFFFD15C;
+                hiCol = 0xFFFFF0A8;
+            } else {
+                barCol = 0xFF4CA8FF;
+                hiCol = 0xFF9AD4FF;
+            }
             gui.fill(bx, by, bx + fillW, by + 4, barCol);
             gui.fill(bx, by, bx + fillW, by + 1, hiCol);
         }
 
-        // Gold border trim
-        gui.fill(bx - 1, by - 1, bx + barW + 1, by, 0xFFD9A93E);
-        gui.fill(bx - 1, by + 4, bx + barW + 1, by + 5, 0xFFD9A93E);
+        // Gold/red border trim
+        int trimCol = onCooldown ? (alphaMask | 0xFF6644) : 0xFFD9A93E;
+        gui.fill(bx - 1, by - 1, bx + barW + 1, by, trimCol);
+        gui.fill(bx - 1, by + 4, bx + barW + 1, by + 5, trimCol);
 
-        String label = blocking ? "SHIELD BLOCK" : "SHIELD";
+        String label;
+        int textCol;
+        if (onCooldown) {
+            int secs = Math.max(1, (cooldown + 19) / 20);
+            label = "SHIELD (" + secs + "s)";
+            textCol = alphaMask | 0xFF9988;
+        } else if (blocking) {
+            label = "SHIELD BLOCK";
+            textCol = 0xFFFFE082;
+        } else {
+            label = "SHIELD";
+            textCol = 0xFFAAD8FF;
+        }
         gui.pose().pushPose();
         float scale = 0.65F;
         int lw = font.width(label);
         gui.pose().translate(screenW * 0.5F - lw * scale * 0.5F, by + 6.5F, 0.0F);
         gui.pose().scale(scale, scale, 1.0F);
-        gui.drawString(font, label, 0, 0, blocking ? 0xFFFFE082 : 0xFFAAD8FF, true);
+        gui.drawString(font, label, 0, 0, textCol, true);
         gui.pose().popPose();
     }
 
@@ -320,24 +370,89 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
     }
 
-    private void renderWeaponHud(GuiGraphics gui, Font font, Player player, int screenW, int screenH) {
+    private static boolean isScopingFiskTagWeapon(Player player, HeroEntityData data) {
+        if (!data.getBool("fiskheroes:scoping")) return false;
+        ItemStack stack = findHeldMatching(player, ItemFiskTagWeapon.class);
+        if (stack.isEmpty()) return false;
+        FiskTagWeaponRegistry.WeaponDef def = ItemFiskTagWeapon.getWeaponDef(stack);
+        return def != null && def.canScope();
+    }
+
+    private void renderWeaponHud(GuiGraphics gui, Font font, Player player, HeroEntityData data, int screenW, int screenH) {
         ItemStack held = findHeldMatching(player, ItemFirearm.class);
         if (!held.isEmpty()) {
             int bagBullets = ItemAmmoBag.countTotalBullets(player);
             int invBullets = countLooseBullets(player);
             int totalBullets = bagBullets + invBullets;
-            String mode = ItemFirearm.getFireModeName(held);
             String line1 = "AMMO: " + totalBullets;
-            String line2 = "MODE: " + mode;
+            boolean hasFireMode = held.is(ModItems.BERETTA_93R.get());
 
-            int boxW = Math.max(font.width(line1), font.width(line2)) + 12;
-            int bx = screenW - boxW - 10;
-            int by = screenH - 36;
-            gui.fill(bx, by, bx + boxW, by + 26, 0xAA000000);
-            gui.fill(bx, by, bx + 2, by + 26, totalBullets > 0 ? 0xFFFFC44D : 0xFFFF4D4D);
-            gui.drawString(font, line1, bx + 6, by + 4, totalBullets > 0 ? 0xFFFFFFFF : 0xFFFF7777, true);
-            gui.drawString(font, line2, bx + 6, by + 14, 0xFFFFD877, true);
+            if (hasFireMode) {
+                String line2 = "MODE: " + ItemFirearm.getFireModeName(held);
+                int boxW = Math.max(font.width(line1), font.width(line2)) + 12;
+                int bx = screenW - boxW - 10;
+                int by = screenH - 36;
+                gui.fill(bx, by, bx + boxW, by + 26, 0xAA000000);
+                gui.fill(bx, by, bx + 2, by + 26, totalBullets > 0 ? 0xFFFFC44D : 0xFFFF4D4D);
+                gui.drawString(font, line1, bx + 6, by + 4, totalBullets > 0 ? 0xFFFFFFFF : 0xFFFF7777, true);
+                gui.drawString(font, line2, bx + 6, by + 14, 0xFFFFD877, true);
+            } else {
+                int boxW = font.width(line1) + 12;
+                int bx = screenW - boxW - 10;
+                int by = screenH - 28;
+                gui.fill(bx, by, bx + boxW, by + 18, 0xAA000000);
+                gui.fill(bx, by, bx + 2, by + 18, totalBullets > 0 ? 0xFFFFC44D : 0xFFFF4D4D);
+                gui.drawString(font, line1, bx + 6, by + 5, totalBullets > 0 ? 0xFFFFFFFF : 0xFFFF7777, true);
+            }
             return;
+        }
+
+        ItemStack fiskTag = findHeldMatching(player, ItemFiskTagWeapon.class);
+        if (!fiskTag.isEmpty()) {
+            FiskTagWeaponRegistry.WeaponDef def = ItemFiskTagWeapon.getWeaponDef(fiskTag);
+            if (def != null && (def.hasProjectiles()
+                    || "DOUBLE".equalsIgnoreCase(def.holdingPose())
+                    || "DUAL".equalsIgnoreCase(def.holdingPose()))) {
+                int ammo = ItemFiskTagWeapon.getAmmo(fiskTag, def);
+                int maxAmmo = Math.max(1, def.maxAmmo());
+                boolean reloading = data.getFloat("fiskheroes:reload_timer") > 0.01F
+                        && player.getCooldowns().isOnCooldown(fiskTag.getItem());
+                String line1;
+                int line1Color;
+                int accentColor;
+                if (reloading) {
+                    line1 = "RELOADING...";
+                    line1Color = 0xFFFFE57F;
+                    accentColor = 0xFFFFD54F;
+                } else if (ammo <= 0 && !player.getAbilities().instabuild) {
+                    line1 = "AMMO: 0 / " + maxAmmo + " [R]";
+                    line1Color = 0xFFFF7777;
+                    accentColor = 0xFFFF4D4D;
+                } else {
+                    line1 = "AMMO: " + ammo + " / " + maxAmmo;
+                    line1Color = 0xFFFFFFFF;
+                    accentColor = 0xFFFFC44D;
+                }
+                boolean showScope = def.canScope() && data.getBool("fiskheroes:scoping");
+                if (showScope) {
+                    String line2 = "SCOPE: ON";
+                    int boxW = Math.max(font.width(line1), font.width(line2)) + 12;
+                    int bx = screenW - boxW - 10;
+                    int by = screenH - 36;
+                    gui.fill(bx, by, bx + boxW, by + 26, 0xAA000000);
+                    gui.fill(bx, by, bx + 2, by + 26, 0xFF55EEFF);
+                    gui.drawString(font, line1, bx + 6, by + 4, line1Color, true);
+                    gui.drawString(font, line2, bx + 6, by + 14, 0xFFAAFFFF, true);
+                } else {
+                    int boxW = font.width(line1) + 12;
+                    int bx = screenW - boxW - 10;
+                    int by = screenH - 28;
+                    gui.fill(bx, by, bx + boxW, by + 18, 0xAA000000);
+                    gui.fill(bx, by, bx + 2, by + 18, accentColor);
+                    gui.drawString(font, line1, bx + 6, by + 5, line1Color, true);
+                }
+                return;
+            }
         }
 
         ItemStack coldGun = findHeldMatching(player, ItemColdGun.class);
@@ -392,14 +507,14 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             gui.fill(x, y, x + boxW, y + 16, 0xAA000000);
             gui.fill(x, y, x + 2, y + 16, 0xFF55EEFF);
             gui.drawString(font, label, x + 6, y + 3, 0xFFAAFFFF, true);
-            float frac = Mth.clamp(vel9 / 2400.0F, 0.0F, 1.0F);
+            float frac = Mth.clamp(vel9 / 1200.0F, 0.0F, 1.0F);
             int barW = boxW - 8;
             gui.fill(x + 5, y + 12, x + 5 + barW, y + 14, 0x88222222);
             gui.fill(x + 5, y + 12, x + 5 + Math.round(barW * frac), y + 14, 0xFF55EEFF);
             y += 20;
         }
 
-        if (player.hasEffect(MobEffects.WEAKNESS) && hero.hasEnabledModifier(player, Modifier.ETERNIUM_WEAKNESS)) {
+        if (hero != null && player.hasEffect(MobEffects.WEAKNESS) && hero.hasEnabledModifier(player, Modifier.ETERNIUM_WEAKNESS)) {
             String label = "Eternium Weakness";
             int boxW = font.width(label) + 10;
             gui.fill(x, y, x + boxW, y + 14, 0xBB1A0505);

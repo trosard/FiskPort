@@ -1,0 +1,6 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": "#minecraft:is_overworld",
+  "features": "fiskheroes:weapon_crate",
+  "step": "surface_structures"
+}

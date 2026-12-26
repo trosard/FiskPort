@@ -1,8 +1,8 @@
 package com.fiskmods.heroes.common.entity;
 
-import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.TrickArrowType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -18,11 +18,15 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -33,7 +37,7 @@ public class EntityTrickArrow extends AbstractArrow {
         EXPLOSIVE("Explosive", TrickArrowType.EXPLOSIVE),
         FIREBALL("Fireball", TrickArrowType.FIREBALL),
         ENDER_PEARL("Ender Pearl", TrickArrowType.ENDER_PEARL),
-        FREEZE("Freeze", TrickArrowType.GLITCH),
+        FREEZE("Freeze", TrickArrowType.NORMAL),
         SMOKE_BOMB("Smoke Bomb", TrickArrowType.SMOKE_BOMB),
         TORCH("Torch", TrickArrowType.TORCH),
         LIGHTNING("Pulse Lightning", TrickArrowType.PULSE);
@@ -62,18 +66,26 @@ public class EntityTrickArrow extends AbstractArrow {
     }
 
     public EntityTrickArrow(Level level, LivingEntity shooter, ItemStack pickupStack, Mode mode) {
-        super(ModEntities.TRICK_ARROW.get(), shooter, level, pickupStack, null);
-        setMode(mode);
+        this(level, shooter, pickupStack, null, mode);
+    }
+
+    public EntityTrickArrow(Level level, LivingEntity shooter, ItemStack pickupStack, ItemStack weaponStack, Mode mode) {
+        super(ModEntities.TRICK_ARROW.get(), shooter, level, pickupStack, weaponStack);
         setArrowType(mode.arrowType);
+        setMode(mode);
     }
 
     public EntityTrickArrow(Level level, LivingEntity shooter, ItemStack pickupStack, TrickArrowType type) {
-        super(ModEntities.TRICK_ARROW.get(), shooter, level, pickupStack, null);
+        this(level, shooter, pickupStack, null, type);
+    }
+
+    public EntityTrickArrow(Level level, LivingEntity shooter, ItemStack pickupStack, ItemStack weaponStack, TrickArrowType type) {
+        super(ModEntities.TRICK_ARROW.get(), shooter, level, pickupStack, weaponStack);
         setArrowType(type);
         setMode(mapTypeToMode(type));
     }
 
-    private static Mode mapTypeToMode(TrickArrowType type) {
+    public static Mode mapTypeToMode(TrickArrowType type) {
         return switch (type) {
             case EXPLOSIVE, TRIPLE_EXPLOSIVE, DETONATOR -> Mode.EXPLOSIVE;
             case FIREBALL, FIRE_CHARGE, BLAZE -> Mode.FIREBALL;
@@ -83,6 +95,11 @@ public class EntityTrickArrow extends AbstractArrow {
             case PULSE -> Mode.LIGHTNING;
             default -> Mode.NORMAL;
         };
+    }
+
+    @Override
+    protected double getDefaultGravity() {
+        return getArrowType().gravity;
     }
 
     @Override
@@ -116,7 +133,7 @@ public class EntityTrickArrow extends AbstractArrow {
     @Override
     protected void onHitEntity(EntityHitResult result) {
         super.onHitEntity(result);
-        triggerEffect(result.getEntity(), result.getEntity().blockPosition());
+        triggerEffect(result.getEntity(), result.getEntity().blockPosition(), null);
     }
 
     @Override
@@ -133,18 +150,35 @@ public class EntityTrickArrow extends AbstractArrow {
             return;
         }
         super.onHitBlock(result);
-        triggerEffect(null, result.getBlockPos().relative(result.getDirection()));
+        Direction face = result.getDirection();
+        triggerEffect(null, result.getBlockPos().relative(face), face);
     }
 
-    private void triggerEffect(Entity hitEntity, BlockPos impactPos) {
+    private void triggerEffect(Entity hitEntity, BlockPos impactPos, Direction hitFace) {
         if (triggered || level().isClientSide) return;
         triggered = true;
         TrickArrowType type = getArrowType();
         Mode mode = getMode();
 
+        if (mode == Mode.FREEZE && type == TrickArrowType.NORMAL) {
+            if (level() instanceof ServerLevel sl) {
+                sl.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY(), getZ(), 35, 1.4, 0.9, 1.4, 0.05);
+            }
+            for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(3.5))) {
+                if (e != getOwner()) {
+                    e.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 4));
+                    e.setTicksFrozen(260);
+                }
+            }
+            discard();
+            return;
+        }
+
         switch (type) {
             case EXPLOSIVE, TRIPLE_EXPLOSIVE, DETONATOR -> {
-                level().explode(this, getX(), getY(), getZ(), type == TrickArrowType.DETONATOR ? 2.8F : 2.2F, Level.ExplosionInteraction.NONE);
+                float radius = type == TrickArrowType.DETONATOR ? 2.8F
+                        : type == TrickArrowType.TRIPLE_EXPLOSIVE ? 1.8F : 2.2F;
+                level().explode(this, getX(), getY(), getZ(), radius, Level.ExplosionInteraction.NONE);
                 discard();
                 return;
             }
@@ -159,6 +193,62 @@ public class EntityTrickArrow extends AbstractArrow {
                     le.addEffect(new MobEffectInstance(MobEffects.POISON, 160, 1));
                     le.addEffect(new MobEffectInstance(MobEffects.CONFUSION, 100, 0));
                 }
+                return;
+            }
+            case CARROT -> {
+                if (hitEntity instanceof Animal animal) {
+                    animal.heal(4.0F);
+                    if (level() instanceof ServerLevel sl) {
+                        sl.sendParticles(ParticleTypes.HEART, animal.getX(), animal.getY() + animal.getBbHeight() * 0.8, animal.getZ(), 5, 0.3, 0.3, 0.3, 0.02);
+                    }
+                } else if (hitEntity instanceof Player player) {
+                    player.getFoodData().eat(2, 0.2F);
+                } else if (level() instanceof ServerLevel sl) {
+                    sl.sendParticles(ParticleTypes.HAPPY_VILLAGER, getX(), getY(), getZ(), 8, 0.3, 0.3, 0.3, 0.05);
+                }
+                return;
+            }
+            case VIBRANIUM -> {
+                if (hitEntity instanceof LivingEntity le) {
+                    le.hurt(damageSources().indirectMagic(this, getOwner()), 4.0F);
+                    Vec3 dir = getDeltaMovement();
+                    if (dir.lengthSqr() > 1e-4) {
+                        Vec3 norm = dir.normalize();
+                        le.push(norm.x * 1.4, 0.35, norm.z * 1.4);
+                        le.hurtMarked = true;
+                    }
+                }
+                if (level() instanceof ServerLevel sl) {
+                    sl.sendParticles(ParticleTypes.CRIT, getX(), getY(), getZ(), 18, 0.3, 0.3, 0.3, 0.12);
+                }
+                level().playSound(null, blockPosition(), SoundEvents.ANVIL_PLACE, SoundSource.NEUTRAL, 0.55F, 1.8F);
+                return;
+            }
+            case TUTRIDIUM -> {
+                if (hitEntity instanceof LivingEntity le) {
+                    le.addEffect(new MobEffectInstance(MobEffects.POISON, 100, 1));
+                    le.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 100, 1));
+                    le.hurt(damageSources().magic(), 3.0F);
+                }
+                if (level() instanceof ServerLevel sl) {
+                    sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, getX(), getY(), getZ(), 16, 0.4, 0.4, 0.4, 0.08);
+                }
+                return;
+            }
+            case EXCESSIVE -> {
+                if (hitEntity instanceof LivingEntity le) {
+                    le.hurt(damageSources().thrown(this, getOwner()), 6.0F);
+                    Vec3 dir = getDeltaMovement();
+                    if (dir.lengthSqr() > 1e-4) {
+                        Vec3 norm = dir.normalize();
+                        le.push(norm.x * 2.4, 0.55, norm.z * 2.4);
+                        le.hurtMarked = true;
+                    }
+                }
+                if (level() instanceof ServerLevel sl) {
+                    sl.sendParticles(ParticleTypes.EXPLOSION, getX(), getY(), getZ(), 3, 0.4, 0.4, 0.4, 0.05);
+                }
+                level().playSound(null, blockPosition(), SoundEvents.ANVIL_LAND, SoundSource.NEUTRAL, 0.8F, 0.9F);
                 return;
             }
             case FIREBALL, FIRE_CHARGE, BLAZE -> {
@@ -193,9 +283,21 @@ public class EntityTrickArrow extends AbstractArrow {
                 return;
             }
             case TORCH -> {
-                if (level().isEmptyBlock(impactPos) && Blocks.TORCH.defaultBlockState().canSurvive(level(), impactPos)) {
-                    level().setBlockAndUpdate(impactPos, Blocks.TORCH.defaultBlockState());
-                    discard();
+                if (level().isEmptyBlock(impactPos)) {
+                    BlockState torchState = null;
+                    if (hitFace != null && hitFace.getAxis().isHorizontal()) {
+                        BlockState wallTorch = Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, hitFace);
+                        if (wallTorch.canSurvive(level(), impactPos)) {
+                            torchState = wallTorch;
+                        }
+                    }
+                    if (torchState == null && Blocks.TORCH.defaultBlockState().canSurvive(level(), impactPos)) {
+                        torchState = Blocks.TORCH.defaultBlockState();
+                    }
+                    if (torchState != null) {
+                        level().setBlockAndUpdate(impactPos, torchState);
+                        discard();
+                    }
                 }
                 return;
             }
@@ -222,10 +324,13 @@ public class EntityTrickArrow extends AbstractArrow {
             }
             case BOXING_GLOVE, CACTUS -> {
                 if (hitEntity instanceof LivingEntity le) {
-                    Vec3 dir = getDeltaMovement().normalize();
-                    double kb = type == TrickArrowType.BOXING_GLOVE ? 2.2 : 1.0;
-                    le.push(dir.x * kb, 0.45, dir.z * kb);
-                    le.hurtMarked = true;
+                    Vec3 dir = getDeltaMovement();
+                    if (dir.lengthSqr() > 1e-4) {
+                        Vec3 norm = dir.normalize();
+                        double kb = type == TrickArrowType.BOXING_GLOVE ? 2.2 : 1.0;
+                        le.push(norm.x * kb, 0.45, norm.z * kb);
+                        le.hurtMarked = true;
+                    }
                 }
                 return;
             }
@@ -271,19 +376,6 @@ public class EntityTrickArrow extends AbstractArrow {
                 return;
             }
             default -> {}
-        }
-
-        if (mode == Mode.FREEZE) {
-            if (level() instanceof ServerLevel sl) {
-                sl.sendParticles(ParticleTypes.SNOWFLAKE, getX(), getY(), getZ(), 30, 1.2, 0.8, 1.2, 0.05);
-            }
-            for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(3.5))) {
-                if (e != getOwner()) {
-                    e.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 4));
-                    e.setTicksFrozen(260);
-                }
-            }
-            discard();
         }
     }
 

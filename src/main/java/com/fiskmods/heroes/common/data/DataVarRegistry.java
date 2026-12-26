@@ -93,6 +93,8 @@ public class DataVarRegistry {
         reg("prev_on_ground", VarType.BOOLEAN, false, false);
         reg("is_swing_in_progress", VarType.BOOLEAN, false, false);
         reg("wall_crawling", VarType.BOOLEAN, false, true);
+        reg("penetrate_martian_invis", VarType.BOOLEAN, false, false);
+        reg("spodermen", VarType.BOOLEAN, false, false);
 
         // Numeric / state vars
         reg("size_state", VarType.BYTE, (byte) 0, true);
@@ -105,6 +107,10 @@ public class DataVarRegistry {
         reg("flight_animation", VarType.BYTE, (byte) 0, true);
         reg("tonfa_state", VarType.BYTE, (byte) 0, false);
         reg("aim_sprint_cooldown", VarType.BYTE, (byte) 0, true);
+        reg("swing_progress_int", VarType.BYTE, (byte) 0, false);
+        reg("equipped_quiver_slot", VarType.BYTE, (byte) -1, false);
+        reg("equipped_ammo_bag", VarType.BYTE, (byte) -1, false);
+        reg("equipped_tachyon_device_slot", VarType.BYTE, (byte) -1, false);
         reg("shield_cooldown", VarType.SHORT, (short) 0, true);
         reg("flight_roll_dir", VarType.BYTE, (byte) 0, true);
         reg("metal_heat_cooldown", VarType.SHORT, (short) 0, true);
@@ -118,6 +124,16 @@ public class DataVarRegistry {
         reg("grabbed_by", VarType.INTEGER, -1, true);
         reg("lightsout_id", VarType.INTEGER, -1, true);
         reg("web_rope_id", VarType.INTEGER, -1, true);
+        reg("prev_weapon_cooldown", VarType.INTEGER, 0, false);
+
+        // Nullable object / collection / coords vars (default null so JS != null works accurately)
+        reg("tentacles", VarType.TAG_LIST, null, true);
+        reg("equipped_quiver", VarType.COMPOUND_TAG, null, false);
+        reg("teleport_dest", VarType.COORDS, null, true);
+        reg("qr_origin", VarType.COORDS, null, false);
+        reg("ability_cooldowns", VarType.COMPOUND_TAG, null, false);
+        reg("current_arrow", VarType.COMPOUND_TAG, null, false);
+        reg("player_animation", VarType.STRING, null, false);
 
         // Float / interpolated timer vars
         reg("scale", VarType.FLOAT_INTERP, 1.0F, true);
@@ -126,7 +142,7 @@ public class DataVarRegistry {
         reg("grab_distance", VarType.FLOAT, 0.0F, true);
         reg("gravity_amount", VarType.FLOAT, 0.0F, true);
         reg("shield_damage", VarType.FLOAT, 0.0F, true);
-        reg("flight_roll_timer", VarType.FLOAT, 0.0F, true);
+        reg("flight_roll_timer", VarType.FLOAT_INTERP, 0.0F, true);
         reg("qr_timer", VarType.FLOAT, 0.0F, true);
         reg("shape_shift_timer", VarType.FLOAT, 0.0F, true);
         reg("heat_vision_length", VarType.DOUBLE_INTERP, 0.0, true);
@@ -162,7 +178,11 @@ public class DataVarRegistry {
         reg("tachyon_charge", VarType.FLOAT_INTERP, 0.0F, false);
         reg("teleport_timer", VarType.FLOAT_INTERP, 0.0F, true);
         reg("tentacle_extend_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("treadmill_limb_factor", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("treadmill_limb_progress", VarType.FLOAT_INTERP, 0.0F, false);
         reg("vel9_convert", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("weapon_animation_spin_timer", VarType.FLOAT_INTERP, 0.0F, false);
+        reg("weapon_animation_timer", VarType.FLOAT_INTERP, 0.0F, true);
         reg("web_aim_left_timer", VarType.FLOAT_INTERP, 0.0F, true);
         reg("web_aim_right_timer", VarType.FLOAT_INTERP, 0.0F, true);
         reg("web_rappel_timer", VarType.FLOAT_INTERP, 0.0F, true);
@@ -250,9 +270,44 @@ public class DataVarRegistry {
         };
     }
 
+    public static String stripPrevPrefix(String normalizedKey) {
+        if (normalizedKey == null || VARS.containsKey(normalizedKey)) return null;
+        int colon = normalizedKey.indexOf(':');
+        if (colon < 0) return null;
+        String ns = normalizedKey.substring(0, colon);
+        String path = normalizedKey.substring(colon + 1);
+        String candidate = null;
+        if (path.startsWith("dyn/prev_")) {
+            candidate = ns + ":dyn/" + path.substring("dyn/prev_".length());
+        } else if (path.startsWith("prev_")) {
+            candidate = ns + ":" + path.substring("prev_".length());
+        }
+        if (candidate != null) {
+            VarDef base = VARS.get(candidate);
+            if (base != null && (base.type() == VarType.FLOAT_INTERP || base.type() == VarType.DOUBLE_INTERP)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    public static boolean isRegisteredKey(String key) {
+        String norm = FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
+        return VARS.containsKey(norm) || stripPrevPrefix(norm) != null;
+    }
+
     public static Object getDefaultValue(String key) {
-        VarDef def = VARS.get(FiskHeroes.namespace(key.toLowerCase(Locale.ROOT)));
-        return def != null ? def.defaultValue() : 0.0F;
+        String norm = FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
+        VarDef def = VARS.get(norm);
+        if (def != null) {
+            return def.defaultValue();
+        }
+        String baseKey = stripPrevPrefix(norm);
+        if (baseKey != null) {
+            VarDef base = VARS.get(baseKey);
+            return base != null ? base.defaultValue() : 0.0F;
+        }
+        return 0.0F;
     }
 
     public static boolean isBooleanKey(String key) {

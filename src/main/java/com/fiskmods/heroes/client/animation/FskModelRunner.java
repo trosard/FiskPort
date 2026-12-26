@@ -71,6 +71,9 @@ public final class FskModelRunner {
         if (iter == null) return;
         JSEntity.setRenderPartialTick(partialTick);
 
+        HeroEntityData hData = entity.getData(ModAttachments.HERO_DATA);
+        float entityScale = Math.max(0.0625F, hData.getInterpolatedFloat("fiskheroes:scale", partialTick));
+
         List<OutCmd> animOps = new ArrayList<>();
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
         if (spec != null && !spec.getSortedAnimations().isEmpty()) {
@@ -83,20 +86,19 @@ public final class FskModelRunner {
                 if (!evalData(anim, jsEnt, animData)) continue;
                 animOps.clear();
                 runForOutputsOnly(anim.key, entity, yBodyRot, partialTick, animData, animOps);
-                applyOps(poseStack, animOps);
+                applyOps(poseStack, animOps, entityScale);
             }
         } else {
             // Fallback for packs without JS renderers
-            HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-            float flight = data.getInterpolatedFloat("fiskheroes:flight_timer", partialTick);
+            float flight = hData.getInterpolatedFloat("fiskheroes:flight_timer", partialTick);
             if (flight > 0.01F) {
                 JSRendererProxies.AnimationData d = ANIM_DATA_TL.get();
                 d.reset();
                 d.load(0, flight);
-                d.load(1, data.getInterpolatedFloat("fiskheroes:flight_boost_timer", partialTick));
+                d.load(1, hData.getInterpolatedFloat("fiskheroes:flight_boost_timer", partialTick));
                 animOps.clear();
                 runForOutputsOnly("fiskheroes:flight/default.anim.json", entity, yBodyRot, partialTick, d, animOps);
-                applyOps(poseStack, animOps);
+                applyOps(poseStack, animOps, entityScale);
             }
         }
 
@@ -111,7 +113,7 @@ public final class FskModelRunner {
                     d.load(ea.progress(partialTick));
                     animOps.clear();
                     runForOutputsOnly(scriptId, entity, yBodyRot, partialTick, d, animOps);
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, entityScale);
                 }
             }
         }
@@ -141,7 +143,7 @@ public final class FskModelRunner {
                 animOps.clear();
                 runForOutputsOnly(anim.key, player, player.yBodyRot, partialTick, animData, animOps, true);
                 if (!animOps.isEmpty()) {
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, 1.0F);
                     appliedAny = true;
                 }
             }
@@ -158,7 +160,7 @@ public final class FskModelRunner {
                 animOps.clear();
                 runForOutputsOnly("fiskheroes:aiming", player, player.yBodyRot, partialTick, d, animOps, true);
                 if (!animOps.isEmpty()) {
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, 1.0F);
                     appliedAny = true;
                 }
             }
@@ -170,7 +172,7 @@ public final class FskModelRunner {
                 animOps.clear();
                 runForOutputsOnly("fiskheroes:blocking", player, player.yBodyRot, partialTick, d, animOps, true);
                 if (!animOps.isEmpty()) {
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, 1.0F);
                     appliedAny = true;
                 }
             }
@@ -185,7 +187,7 @@ public final class FskModelRunner {
                 animOps.clear();
                 runForOutputsOnly("fiskheroes:dual_hand_beam", player, player.yBodyRot, partialTick, d, animOps, true);
                 if (!animOps.isEmpty()) {
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, 1.0F);
                     appliedAny = true;
                 }
             }
@@ -197,7 +199,7 @@ public final class FskModelRunner {
                 animOps.clear();
                 runForOutputsOnly("fiskheroes:web_aim_right", player, player.yBodyRot, partialTick, d, animOps, true);
                 if (!animOps.isEmpty()) {
-                    applyOps(poseStack, animOps);
+                    applyOps(poseStack, animOps, 1.0F);
                     appliedAny = true;
                 }
             }
@@ -206,9 +208,10 @@ public final class FskModelRunner {
     }
 
     /**
-     * Exact 1:1 port of 1.7.10 BodyAnimation.java pivot/rotate/translate math with per-animation pivot scope.
+     * Exact 1:1 port of 1.7.10 BodyAnimation.java pivot/rotate/translate math with per-animation pivot scope
+     * scaled by entity {@code fiskheroes:scale} so Ant-Man / Giant-Man / Anti-Monitor stay anchored to their hitbox.
      */
-    private static void applyOps(PoseStack poseStack, List<OutCmd> ops) {
+    private static void applyOps(PoseStack poseStack, List<OutCmd> ops, float scale) {
         if (ops.isEmpty()) return;
         float pivotX = 0.0F, pivotY = 0.0F, pivotZ = 0.0F;
         boolean hasPivot = false;
@@ -216,9 +219,9 @@ public final class FskModelRunner {
             switch (op.channel) {
                 case "pivot" -> {
                     if (op.args.length >= 3) {
-                        pivotX = (float) op.args[0] * 0.6F;
-                        pivotY = (float) op.args[1] * 1.8F;
-                        pivotZ = (float) op.args[2] * 0.6F;
+                        pivotX = (float) op.args[0] * 0.6F * scale;
+                        pivotY = (float) op.args[1] * 1.8F * scale;
+                        pivotZ = (float) op.args[2] * 0.6F * scale;
                         hasPivot = true;
                     }
                 }
@@ -238,7 +241,7 @@ public final class FskModelRunner {
                 }
                 case "translate" -> {
                     if (op.args.length >= 3) {
-                        poseStack.translate((float) op.args[0], (float) op.args[1], (float) op.args[2]);
+                        poseStack.translate((float) op.args[0] * scale, (float) op.args[1] * scale, (float) op.args[2] * scale);
                     }
                 }
                 default -> {}
@@ -330,7 +333,14 @@ public final class FskModelRunner {
         if (anim.conditionFunc == null) return true;
         try {
             Object res = anim.conditionFunc.call(null, jsEnt);
-            return !(res instanceof Boolean b) || b;
+            if (res == null) return false;
+            if (res instanceof Boolean b) return b;
+            if (res instanceof Number n) {
+                double d = n.doubleValue();
+                return d != 0.0 && !Double.isNaN(d);
+            }
+            if (res instanceof String s) return !s.isEmpty();
+            return true;
         } catch (Throwable ignored) {
             return false;
         }
