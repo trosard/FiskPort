@@ -32,7 +32,7 @@ import java.nio.file.Path;
 public class FiskHeroes {
     public static final String MODID = "fiskheroes";
     public static final String NAME = "FiskPort";
-    public static final String VERSION = "2.4.0-r29";
+    public static final String VERSION = "2.4.0-r31";
     public static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
     public FiskHeroes(IEventBus modEventBus, ModContainer modContainer) {

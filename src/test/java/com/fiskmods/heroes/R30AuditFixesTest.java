@@ -185,4 +185,33 @@ public class R30AuditFixesTest {
         assertNotNull(worldCls.getMethod("getBlock", posCls));
         assertNotNull(worldCls.getMethod("getBlockMetadata", posCls));
     }
+
+    @Test
+    void testBiomeModifiersUseValidHolderSetSyntax() throws Exception {
+        Path bmDir = RES_ROOT.resolve("data/fiskheroes/neoforge/biome_modifier");
+        assertTrue(Files.isDirectory(bmDir), "Missing biome_modifier directory");
+        try (var stream = Files.list(bmDir)) {
+            List<Path> files = stream.filter(p -> p.toString().endsWith(".json")).toList();
+            assertFalse(files.isEmpty(), "Expected at least one biome_modifier json");
+            for (Path p : files) {
+                JsonObject obj = JsonParser.parseString(Files.readString(p, StandardCharsets.UTF_8)).getAsJsonObject();
+                assertTrue(obj.has("biomes"), "biome_modifier missing 'biomes': " + p.getFileName());
+                JsonElement biomes = obj.get("biomes");
+                if (biomes.isJsonArray()) {
+                    for (JsonElement el : biomes.getAsJsonArray()) {
+                        assertTrue(el.isJsonPrimitive() && !el.getAsString().startsWith("#"),
+                                "NeoForge 1.21.1 HolderSet<Biome> rejects '#tag' strings inside an array in " + p.getFileName() + ": " + el);
+                    }
+                } else {
+                    assertTrue(biomes.isJsonPrimitive() || biomes.isJsonObject(),
+                            "Invalid 'biomes' element in " + p.getFileName());
+                }
+            }
+        }
+
+        Path tagFile = RES_ROOT.resolve("data/fiskheroes/tags/worldgen/biome/has_heart_shaped_herb.json");
+        assertTrue(Files.exists(tagFile), "Missing has_heart_shaped_herb biome tag");
+        JsonObject tagObj = JsonParser.parseString(Files.readString(tagFile, StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(tagObj.has("values") && tagObj.get("values").isJsonArray(), "Invalid biome tag json");
+    }
 }
