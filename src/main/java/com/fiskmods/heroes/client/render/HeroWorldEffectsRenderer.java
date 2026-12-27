@@ -665,11 +665,25 @@ public class HeroWorldEffectsRenderer {
             }
         }
 
-        // Articulated 3D Tentacles (uses Tabula headModel/segmentModel if available, ribbon fallback otherwise)
-        BufferBuilder tentBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        boolean hasTentVerts = false;
-        MultiBufferSource.BufferSource tblBufSrc = null;
+        // Restore opaque/cutout 3D state before rendering real Tabula Tentacle models (exact 1.7.10 EffectTentacles port)
+        RenderSystem.depthMask(true);
+        RenderSystem.enableCull();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableBlend();
+
+        renderArticulatedTentacles(mc, poseStack, mat, camPos, partialTick);
+
+        // --- Pass 3: Speedster Volumetric Lightning Trails, Flicker Arcs, Blur Afterimages & Heart Particles ---
+        SpeedsterTrailRenderer.renderAll(poseStack, camPos, partialTick);
+
+        poseStack.popPose();
+    }
+
+    private static void renderArticulatedTentacles(Minecraft mc, PoseStack poseStack, Matrix4f mat, Vec3 camPos, float partialTick) {
+        MultiBufferSource.BufferSource tblBufSrc = mc.renderBuffers().bufferSource();
         boolean usedTblBuf = false;
+        BufferBuilder fallbackBuf = null;
+        boolean hasFallbackVerts = false;
 
         for (Player player : mc.level.players()) {
             if (!player.isAlive()) continue;
@@ -678,125 +692,274 @@ public class HeroWorldEffectsRenderer {
             Hero hero = iter.hero;
             if (!hero.hasEnabledModifier(player, Modifier.TENTACLES)) continue;
             HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
-            float extend = data.getInterpolatedFloat("fiskheroes:tentacle_extend_timer", partialTick);
-            if (extend <= 0.05F) continue;
+            Object rawList = data.getRaw("fiskheroes:tentacles");
+            if (!(rawList instanceof com.fiskmods.heroes.pack.accessor.JSDataManager.JSTagList idList) || idList.isEmpty()) continue;
+
+            float rawExtend = data.getInterpolatedFloat("fiskheroes:tentacle_extend_timer", partialTick);
+            float timer = (float) Math.sin(Mth.clamp(rawExtend, 0.0F, 1.0F) * (Math.PI * 0.5));
+            if (timer <= 0.01F) continue;
 
             HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-            float ageInTicks = player.tickCount + partialTick;
-            float yawRad = (float) Math.toRadians(Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot));
-            Vec3 bodyRight = new Vec3(-Math.cos(yawRad), 0, -Math.sin(yawRad));
-            Vec3 bodyBack = new Vec3(Math.sin(yawRad), 0, -Math.cos(yawRad));
-            Vec3 bodyFwd = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
-            Vec3 anchorBase = new Vec3(
-                    Mth.lerp(partialTick, player.xo, player.getX()),
-                    Mth.lerp(partialTick, player.yo, player.getY()) + 1.35,
-                    Mth.lerp(partialTick, player.zo, player.getZ())
-            );
-            Vec3 look = player.getViewVector(partialTick).normalize();
-            int count = DEFAULT_TENTACLE_OFFSETS.length;
-            List<JSRendererProxies.JSProperty> tProps = spec != null ? spec.getPropertiesByType("fiskheroes:tentacles") : List.of();
+            if (spec == null) continue;
+            List<JSRendererProxies.JSProperty> tProps = spec.getPropertiesByType("fiskheroes:tentacles");
             JSRendererProxies.JSProperty tProp = tProps.isEmpty() ? null : tProps.get(0);
-            if (tProp != null && !tProp.tentacles.isEmpty()) {
-                count = Math.min(6, tProp.tentacles.size());
-            }
+            if (tProp == null) continue;
 
-            TabulaModel headModel = (tProp != null && tProp.headModelKey != null)
-                    ? TabulaModelRegistry.INSTANCE.get(tProp.headModelKey) : null;
-            TabulaModel segModel = (tProp != null && tProp.segmentModelKey != null)
-                    ? TabulaModelRegistry.INSTANCE.get(tProp.segmentModelKey) : null;
-            ResourceLocation tentTex = null;
-            if (spec != null && (headModel != null || segModel != null)) {
-                if (tProp.texture.baseKey != null) {
-                    tentTex = spec.resolveTextureKey(tProp.texture.baseKey, player);
-                }
-                if (tentTex == null) tentTex = spec.resolveTextureKey("tentacles", player);
-                if (tentTex == null) tentTex = spec.resolveTextureKey("tentacle", player);
-            }
-            boolean useTabula = tentTex != null && (headModel != null || segModel != null);
-            if (useTabula && tblBufSrc == null) {
-                tblBufSrc = mc.renderBuffers().bufferSource();
-            }
+            JSRendererProxies.JSResource segRes = tProp.segmentModelResource;
+            JSRendererProxies.JSResource headRes = tProp.headModelResource;
+            String segKey = segRes != null ? segRes.key : tProp.segmentModelKey;
+            String headKey = headRes != null ? headRes.key : tProp.headModelKey;
+            TabulaModel segModel = segKey != null ? TabulaModelRegistry.INSTANCE.get(segKey) : null;
+            TabulaModel headModel = headKey != null ? TabulaModelRegistry.INSTANCE.get(headKey) : null;
 
-            for (int ti = 0; ti < count; ti++) {
-                float ox, oy, oz, dx, dy;
-                if (tProp != null && ti < tProp.tentacles.size()) {
-                    double[] td = tProp.tentacles.get(ti);
-                    ox = (float) (td[0] / 16.0);
-                    oy = (float) (-td[1] / 16.0);
-                    oz = (float) (-td[2] / 16.0);
-                    dx = (float) (td[3] / 12.0);
-                    dy = (float) (td[4] / 12.0);
+            ResourceLocation segTex = resolveTentacleTexture(spec, segRes, tProp, player, 0);
+            ResourceLocation segLights = resolveTentacleTexture(spec, segRes, tProp, player, 1);
+            ResourceLocation headTex = resolveTentacleTexture(spec, headRes, tProp, player, 0);
+            ResourceLocation headLights = resolveTentacleTexture(spec, headRes, tProp, player, 1);
+
+            boolean isFirstPerson = (player == mc.player && mc.options.getCameraType().isFirstPerson());
+            float entityScale = Math.max(0.05F, data.getInterpolatedFloat("fiskheroes:scale", partialTick));
+            float scale = (isFirstPerson ? 1.0F : entityScale) / 16.0F;
+            float yawDeg = isFirstPerson
+                    ? Mth.rotLerp(partialTick, player.yRotO, player.getYRot())
+                    : Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
+            float yawRad = (float) Math.toRadians(-yawDeg);
+
+            double px = Mth.lerp(partialTick, player.xo, player.getX());
+            double py = Mth.lerp(partialTick, player.yo, player.getY())
+                    + (isFirstPerson ? player.getEyeHeight() : player.getBbHeight() * 0.72)
+                    - (isFirstPerson ? 0.0 : 0.21 * entityScale);
+            double pz = Mth.lerp(partialTick, player.zo, player.getZ());
+            Vec3 playerOrigin = new Vec3(px, py, pz);
+
+            float segLength = (float) (tProp.segmentLength > 0.0 ? tProp.segmentLength : 1.8) / 16.0F;
+            int segments = Mth.clamp(tProp.segments > 0 ? tProp.segments : 16, 2, 32);
+            int light = mc.getEntityRenderDispatcher().getPackedLightCoords(player, partialTick);
+            boolean hasAnyTabula = (segModel != null && segTex != null) || (headModel != null && headTex != null);
+
+            JSEntity.setRenderPartialTick(partialTick);
+            for (int i = 0; i < idList.size(); i++) {
+                if (!(idList.get(i) instanceof Number n)) continue;
+                net.minecraft.world.entity.Entity e1 = mc.level.getEntity(n.intValue());
+                if (!(e1 instanceof com.fiskmods.heroes.common.entity.EntityTentacle tent)) continue;
+                if (tent.distanceToSqr(player) > 65536.0) continue;
+
+                int idx = tent.getIndex();
+                double ox, oy, oz, dx, dy, dz;
+                if (idx < tProp.tentacleSpecs.size()) {
+                    JSRendererProxies.JSProperty.TentacleSpec ts = tProp.tentacleSpecs.get(idx);
+                    double[] o = (isFirstPerson && ts.firstPerson != null) ? ts.firstPerson : ts.offset;
+                    ox = o[0]; oy = o[1]; oz = o[2];
+                    dx = ts.direction[0]; dy = ts.direction[1]; dz = ts.direction[2];
+                } else if (idx < tProp.tentacles.size()) {
+                    double[] td = tProp.tentacles.get(idx);
+                    ox = td[0]; oy = td[1]; oz = td[2];
+                    dx = td[3]; dy = td[4]; dz = td[5];
                 } else {
-                    float[] td = DEFAULT_TENTACLE_OFFSETS[ti % DEFAULT_TENTACLE_OFFSETS.length];
-                    ox = td[0]; oy = td[1]; oz = td[2]; dx = td[3]; dy = td[4];
+                    float[] td = DEFAULT_TENTACLE_OFFSETS[idx % DEFAULT_TENTACLE_OFFSETS.length];
+                    ox = td[0] * 16.0; oy = -td[1] * 16.0; oz = -td[2] * 16.0;
+                    dx = td[3] * 12.0; dy = td[4] * 12.0; dz = -10.0;
                 }
-                float swayX = Mth.sin(ageInTicks * 0.09F + ti * 1.7F) * 0.22F;
-                float swayY = Mth.cos(ageInTicks * 0.11F + ti * 1.3F) * 0.18F;
-                Vec3 start = anchorBase.add(bodyRight.scale(ox)).add(0, oy, 0).add(bodyBack.scale(0.18 - oz * 0.5));
-                Vec3 ctrl = start.add(bodyRight.scale(dx * 1.45 * extend)).add(0, dy * 1.1 * extend + swayY, 0).add(bodyBack.scale(0.55 * extend));
-                Vec3 end = anchorBase.add(bodyRight.scale(dx * 0.95 * extend + swayX))
-                        .add(0, dy * 0.45 * extend + swayY, 0)
-                        .add(look.scale(1.65 * extend)).add(bodyFwd.scale(0.4 * extend));
 
-                int segs = 10;
-                Vec3 prev = start;
-                for (int s = 1; s <= segs; s++) {
-                    float t = (float) s / segs;
-                    float inv = 1.0F - t;
-                    Vec3 cur = start.scale(inv * inv).add(ctrl.scale(2.0F * inv * t)).add(end.scale(t * t));
-                    if (useTabula) {
-                        TabulaModel modelToDraw = (s == segs && headModel != null) ? headModel : segModel;
-                        if (modelToDraw != null) {
-                            Vec3 dir = cur.subtract(prev);
-                            if (dir.lengthSqr() > 1e-6) {
-                                Vector3f dirN = new Vector3f((float) dir.x, (float) dir.y, (float) dir.z).normalize();
-                                Quaternionf orient = new Quaternionf().rotationTo(new Vector3f(0.0F, 0.0F, -1.0F), dirN);
-                                Vec3 mid = prev.add(cur).scale(0.5);
-                                poseStack.pushPose();
-                                poseStack.translate(mid.x, mid.y, mid.z);
-                                poseStack.mulPose(orient);
-                                VertexConsumer tvc = tblBufSrc.getBuffer(RenderType.entityCutoutNoCull(tentTex));
-                                int light = mc.getEntityRenderDispatcher().getPackedLightCoords(player, partialTick);
-                                modelToDraw.render(poseStack, tvc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-                                poseStack.popPose();
-                                usedTblBuf = true;
-                            }
-                        } else {
-                            float width = Mth.lerp(t, 0.068F, 0.036F);
-                            drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
-                            hasTentVerts = true;
-                        }
-                    } else {
-                        float width = Mth.lerp(t, 0.068F, 0.036F);
-                        drawRibbonBeam(tentBuf, mat, camPos, prev, cur, width, s == segs ? 0xD94520 : 0x3D424A, 250);
-                        hasTentVerts = true;
+                // 1.7.10 src offset (model-space +Y down -> negate Y for world-space +Y up)
+                Vec3 srcLocal = isFirstPerson
+                        ? new Vec3(ox * scale, oy * scale - 0.2, oz * scale - 0.2)
+                        : new Vec3(-ox * scale, -oy * scale + (player.isShiftKeyDown() ? -0.125 : 0.0), oz * scale);
+                Vec3 src = playerOrigin.add(srcLocal.yRot(yawRad));
+
+                Vec3 dst = new Vec3(
+                        Mth.lerp(partialTick, tent.xo, tent.getX()),
+                        Mth.lerp(partialTick, tent.yo, tent.getY()),
+                        Mth.lerp(partialTick, tent.zo, tent.getZ())
+                );
+                net.minecraft.world.entity.Entity hooked = tent.getHookedEntity();
+                float anchorTimer = Mth.lerp(partialTick, tent.prevAnchorTimer, tent.anchorTimer);
+                if (hooked != null) {
+                    float back = (Math.min(hooked.getBbWidth(), hooked.getBbHeight()) + tent.getBbWidth()) * 0.5F;
+                    Vec3 faceOff = new Vec3(0, 0, -back)
+                            .xRot((float) Math.toRadians(-player.getXRot()))
+                            .yRot((float) Math.toRadians(-player.getYRot()));
+                    dst = new Vec3(
+                            Mth.lerp(partialTick, hooked.xo, hooked.getX()),
+                            Mth.lerp(partialTick, hooked.yo, hooked.getY()) + hooked.getBbHeight() * 0.5,
+                            Mth.lerp(partialTick, hooked.zo, hooked.getZ())
+                    ).add(faceOff);
+                } else if (anchorTimer > 0.0F) {
+                    dst = dst.add(tent.anchorDir.scale(-3.0 * scale));
+                }
+
+                double dist = Math.max(0.05, src.distanceTo(dst));
+                double curveScale = Math.max(Math.log(dist * 2.5), 1.5);
+                Vec3 midLocal = new Vec3(dx * scale * curveScale, -dy * scale * curveScale, dz * scale * curveScale);
+                Vec3 mid = src.add(midLocal.yRot(yawRad));
+
+                if (timer < 1.0F) {
+                    dst = quadBez(src, mid, dst, timer);
+                    double mLerp = Math.min(timer * 1.25, 1.0);
+                    mid = new Vec3(
+                            Mth.lerp(mLerp, src.x, mid.x),
+                            Mth.lerp(mLerp, src.y, mid.y),
+                            Mth.lerp(mLerp, src.z, mid.z)
+                    );
+                }
+
+                if (!hasAnyTabula) {
+                    if (fallbackBuf == null) {
+                        RenderSystem.enableBlend();
+                        RenderSystem.defaultBlendFunc();
+                        RenderSystem.disableCull();
+                        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+                        fallbackBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
                     }
-                    prev = cur;
+                    Vec3 prev = src;
+                    for (int s = 1; s <= segments; s++) {
+                        float t = (float) s / segments;
+                        Vec3 cur = quadBez(src, mid, dst, t);
+                        float width = Mth.lerp(t, 0.068F, 0.036F);
+                        drawRibbonBeam(fallbackBuf, mat, camPos, prev, cur, width, s == segments ? 0xD94520 : 0x3D424A, 250);
+                        hasFallbackVerts = true;
+                        prev = cur;
+                    }
+                    continue;
+                }
+
+                // Animate segment & head Tabula models for this specific EntityTentacle (ock_claw.fsk!)
+                JSEntity jsTent = JSEntity.wrap(tent);
+                if (segModel != null && segTex != null) {
+                    applyTentacleModelAnimations(segModel, segRes, jsTent, tent, partialTick);
+                    Vec3 prev = src;
+                    for (int s = 1; s <= segments; s++) {
+                        Vec3 cur = quadBez(src, mid, dst, (float) s / segments);
+                        double segDist = prev.distanceTo(cur);
+                        if (segDist > 1e-4) {
+                            poseStack.pushPose();
+                            poseStack.translate(prev.x, prev.y, prev.z);
+                            applyFaceVec(poseStack, prev, cur);
+                            poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(-90.0F));
+                            renderTentacleTbl(segModel, poseStack, tblBufSrc, segTex, segLights, light);
+                            float f = 0.0F;
+                            while ((f += segLength) <= segDist) {
+                                poseStack.translate(0.0F, -Math.min(segLength, (float) segDist - f), 0.0F);
+                                renderTentacleTbl(segModel, poseStack, tblBufSrc, segTex, segLights, light);
+                            }
+                            poseStack.popPose();
+                            usedTblBuf = true;
+                        }
+                        prev = cur;
+                    }
+                }
+
+                if (headModel != null && headTex != null) {
+                    applyTentacleModelAnimations(headModel, headRes, jsTent, tent, partialTick);
+                    Vec3 v0 = mid;
+                    Vec3 v1 = dst;
+                    if (hooked != null) {
+                        v0 = playerOrigin;
+                    } else if (anchorTimer > 0.0F) {
+                        float f = anchorTimer * timer;
+                        v0 = mid.scale(1.0 - f);
+                        v1 = new Vec3(
+                                Mth.lerp(f, tent.anchorDir.x, dst.x),
+                                Mth.lerp(f, tent.anchorDir.y, dst.y),
+                                Mth.lerp(f, tent.anchorDir.z, dst.z)
+                        );
+                    }
+                    poseStack.pushPose();
+                    poseStack.translate(dst.x, dst.y, dst.z);
+                    applyFaceVec(poseStack, v0, v1);
+                    poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(-90.0F));
+                    renderTentacleTbl(headModel, poseStack, tblBufSrc, headTex, headLights, light);
+                    poseStack.popPose();
+                    usedTblBuf = true;
                 }
             }
         }
-        if (hasTentVerts) {
-            MeshData tentMesh = tentBuf.build();
-            if (tentMesh != null) {
-                BufferUploader.drawWithShader(tentMesh);
-            }
-        } else {
-            MeshData tentMesh = tentBuf.build();
-            if (tentMesh != null) tentMesh.close();
-        }
-        if (usedTblBuf && tblBufSrc != null) {
+
+        if (usedTblBuf) {
             tblBufSrc.endBatch();
         }
+        if (fallbackBuf != null) {
+            MeshData m = fallbackBuf.build();
+            if (hasFallbackVerts && m != null) {
+                BufferUploader.drawWithShader(m);
+            } else if (m != null) {
+                m.close();
+            }
+        }
+    }
 
-        RenderSystem.depthMask(true);
-        RenderSystem.enableCull();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableBlend();
+    private static Vec3 quadBez(Vec3 a, Vec3 b, Vec3 c, float t) {
+        float inv = 1.0F - t;
+        return new Vec3(
+                inv * inv * a.x + 2.0 * inv * t * b.x + t * t * c.x,
+                inv * inv * a.y + 2.0 * inv * t * b.y + t * t * c.y,
+                inv * inv * a.z + 2.0 * inv * t * b.z + t * t * c.z
+        );
+    }
 
-        // --- Pass 3: Speedster Volumetric Lightning Trails, Flicker Arcs, Blur Afterimages & Heart Particles ---
-        SpeedsterTrailRenderer.renderAll(poseStack, camPos, partialTick);
+    private static void applyFaceVec(PoseStack poseStack, Vec3 src, Vec3 dst) {
+        double x = dst.x - src.x;
+        double y = dst.y - src.y;
+        double z = dst.z - src.z;
+        double diff = Math.sqrt(x * x + z * z);
+        float yaw = (float) (Math.atan2(z, x) * 180.0 / Math.PI) - 90.0F;
+        float pitch = (float) (-(Math.atan2(y, diff) * 180.0 / Math.PI));
+        poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(-yaw));
+        poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(pitch));
+    }
 
-        poseStack.popPose();
+    private static ResourceLocation resolveTentacleTexture(HeroRendererSpec spec, JSRendererProxies.JSResource modelRes,
+                                                           JSRendererProxies.JSProperty prop, Player player, int layer) {
+        if (spec == null) return null;
+        String key = null;
+        if (modelRes != null && modelRes.texture != null) {
+            key = layer == 0 ? modelRes.texture.baseKey : modelRes.texture.lightsKey;
+        }
+        if (key == null && layer == 0 && prop != null && prop.texture != null) {
+            key = prop.texture.baseKey;
+        }
+        if (key == null && layer == 1 && prop != null && prop.texture != null) {
+            key = prop.texture.lightsKey;
+        }
+        if (key == null || key.isEmpty()) return null;
+        return spec.resolveTextureKey(key, player);
+    }
+
+    private static void applyTentacleModelAnimations(TabulaModel model, JSRendererProxies.JSResource modelRes,
+                                                     JSEntity jsTent, com.fiskmods.heroes.common.entity.EntityTentacle tent,
+                                                     float partialTick) {
+        model.resetPose();
+        if (modelRes == null || modelRes.boundAnimations.isEmpty()) return;
+        float ticks = tent.tickCount + partialTick;
+        for (JSRendererProxies.JSResource anim : modelRes.boundAnimations) {
+            if (anim == null || anim.key == null) continue;
+            if (anim.conditionFunc != null) {
+                try {
+                    Object res = anim.conditionFunc.call(null, jsTent);
+                    if (res instanceof Boolean b && !b) continue;
+                    if (res == null) continue;
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
+            JSRendererProxies.AnimationData animData = new JSRendererProxies.AnimationData();
+            if (anim.dataFunc != null) {
+                try {
+                    anim.dataFunc.call(null, jsTent, animData);
+                } catch (Throwable ignored) {}
+            }
+            model.applyFskAnimation(anim.key, animData.slots, animData.singleValue, ticks);
+        }
+    }
+
+    private static void renderTentacleTbl(TabulaModel model, PoseStack poseStack, MultiBufferSource.BufferSource bufSrc,
+                                          ResourceLocation baseTex, ResourceLocation lightsTex, int light) {
+        VertexConsumer vc = bufSrc.getBuffer(RenderType.entityCutoutNoCull(baseTex));
+        model.render(poseStack, vc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        if (lightsTex != null) {
+            VertexConsumer lvc = bufSrc.getBuffer(RenderType.eyes(lightsTex));
+            model.render(poseStack, lvc, net.minecraft.client.renderer.LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        }
     }
 
     private static BeamAspect resolveBeamAspect(HeroRendererSpec spec, String propName, BeamAspect fallback) {

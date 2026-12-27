@@ -130,8 +130,21 @@ public class ClientInputHandler {
 
         pollAbilityKeys(mc, player, hero, hasBelt);
 
-        // Double-tap Space toggles FiskHeroes Controlled Flight; single Space releases Web Rope or toggles Gliding
+        // Double-tap Space toggles FiskHeroes Controlled Flight or Tentacle Climbing Lift; single Space releases Web Rope or toggles Gliding
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        ModifierEntry tentMod = hero.getEnabledModifier(player, Modifier.TENTACLES);
+        float tentClimbRange = 0.0F;
+        float tentClimbSpeed = 0.1F;
+        int tentMinAnchors = 2;
+        if (tentMod != null && tentMod.getObject("climbing") != null) {
+            var cObj = tentMod.getObject("climbing");
+            tentClimbRange = cObj.has("range") && cObj.get("range").isJsonPrimitive() ? cObj.get("range").getAsFloat() : 0.0F;
+            tentClimbSpeed = cObj.has("speed") && cObj.get("speed").isJsonPrimitive() ? cObj.get("speed").getAsFloat() : 0.1F;
+            tentMinAnchors = cObj.has("minAnchorPoints") && cObj.get("minAnchorPoints").isJsonPrimitive() ? cObj.get("minAnchorPoints").getAsInt() : 2;
+        }
+        boolean hasDeployedTentacles = tentMod != null
+                && data.getRaw("fiskheroes:tentacles") instanceof com.fiskmods.heroes.pack.accessor.JSDataManager.JSTagList tl
+                && !tl.isEmpty();
         boolean hasFlight = hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
@@ -140,7 +153,10 @@ public class ClientInputHandler {
         boolean jumpDown = mc.options.keyJump.isDown();
         if (jumpTapTicks > 0) jumpTapTicks--;
         if (jumpDown && !prevJumpDown) {
-            if (data.getInt("fiskheroes:web_rope_id") >= 0 && !player.onGround()) {
+            if (hasDeployedTentacles && tentClimbRange > 0.0F && jumpTapTicks > 0) {
+                PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_TENTACLE_LIFT, 0, true));
+                jumpTapTicks = 0;
+            } else if (data.getInt("fiskheroes:web_rope_id") >= 0 && !player.onGround()) {
                 PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_WEB_RELEASE, 0, true));
             } else {
                 boolean isFlying = data.getBool("fiskheroes:flying") || player.getAbilities().flying;
@@ -155,7 +171,7 @@ public class ClientInputHandler {
                         }
                     }
                 } else {
-                    jumpTapTicks = 0;
+                    jumpTapTicks = hasDeployedTentacles && tentClimbRange > 0.0F ? 7 : 0;
                     if (hasGlide && !player.onGround() && !isFlying) {
                         PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
                     }
@@ -163,6 +179,44 @@ public class ClientInputHandler {
             }
         }
         prevJumpDown = jumpDown;
+
+        // 1:1 1.7.10 Tentacle climbing lift movement physics
+        if (hasDeployedTentacles && tentClimbRange > 0.0F
+                && data.getBool("fiskheroes:tentacle_lift")
+                && data.getFloat("fiskheroes:tentacle_extend_timer") >= 1.0F
+                && !player.getAbilities().flying) {
+            var idList = (com.fiskmods.heroes.pack.accessor.JSDataManager.JSTagList) data.getRaw("fiskheroes:tentacles");
+            int anchored = 0;
+            for (int i = 0; i < idList.size(); i++) {
+                if (idList.get(i) instanceof Number n
+                        && player.level().getEntity(n.intValue()) instanceof com.fiskmods.heroes.common.entity.EntityTentacle tent
+                        && tent.isAnchored()) {
+                    anchored++;
+                }
+            }
+            if (anchored >= tentMinAnchors) {
+                float speed = player.isInWater() ? tentClimbSpeed * 0.7F : tentClimbSpeed;
+                double antiGrav = player.isInWater() ? 0.02 : 0.078;
+                net.minecraft.world.phys.Vec3 dm = player.getDeltaMovement();
+                double vy = (dm.y + antiGrav) * 0.9;
+                if (jumpDown) vy += speed;
+                if (mc.options.keyShift.isDown()) vy -= speed;
+                if (player.isSprinting()) speed *= 1.2F;
+                float strafe = player.xxa;
+                float fwd = player.zza;
+                float yawRad = (float) Math.toRadians(player.getYRot());
+                double vx = dm.x * 0.9;
+                double vz = dm.z * 0.9;
+                double len = Math.sqrt(strafe * strafe + fwd * fwd);
+                if (len > 0.01) {
+                    float f = speed / (float) Math.max(1.0, len);
+                    vx += (strafe * Math.cos(yawRad) - fwd * Math.sin(yawRad)) * f;
+                    vz += (fwd * Math.cos(yawRad) + strafe * Math.sin(yawRad)) * f;
+                }
+                player.setDeltaMovement(vx, vy, vz);
+                player.resetFallDistance();
+            }
+        }
 
         // Double-tap Left / Right triggers Controlled Flight Barrel Roll while sprinting/boosting
         boolean controlledFlying = data.getBool("fiskheroes:flying")

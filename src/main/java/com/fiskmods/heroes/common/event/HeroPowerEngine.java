@@ -1069,46 +1069,65 @@ public class HeroPowerEngine {
             }
         }
 
-        // --- TENTACLES (Doc Ock / Iron Spider) ---
+        // --- TENTACLES (1:1 port of 1.7.10 ModifierTentacles) ---
         ModifierEntry tentMod = hero.getEnabledModifier(player, Modifier.TENTACLES);
         if (tentMod != null) {
-            boolean extended = data.getBool("fiskheroes:tentacle_lift");
-            data.setBool("fiskheroes:tentacles_retracting", !extended);
-            data.incrementFloat("fiskheroes:tentacle_extend_timer", 10.0F, 10.0F, extended, !extended);
-            if (extended) {
-                ensureTentaclesList(data);
-            } else if (data.getFloat("fiskheroes:tentacle_extend_timer") <= 0.0F && data.getBool("fiskheroes:tentacles_retracting")) {
-                if (data.getRaw("fiskheroes:tentacles") != null) {
-                    data.set("fiskheroes:tentacles", null);
-                }
-            }
-            if (extended && data.getFloat("fiskheroes:tentacle_extend_timer") >= 0.8F) {
-                if (player.horizontalCollision && !player.onGround()) {
-                    Vec3 m = player.getDeltaMovement();
-                    double ty = player.isShiftKeyDown() ? 0.0 : 0.25;
-                    player.setDeltaMovement(m.x, ty, m.z);
-                    player.resetFallDistance();
-                }
-                int tGrabId = data.getInt("fiskheroes:grab_id");
-                if (tGrabId >= 0) {
-                    Entity grabbed = level.getEntity(tGrabId);
-                    if (grabbed != null && grabbed.isAlive()) {
-                        float range = tentMod.getFloat("range", 8.0F);
-                        float d = Mth.lerp(Mth.clamp(data.getFloat("fiskheroes:grab_distance"), 0.0F, 1.0F), 2.0F, range);
-                        Vec3 target = player.getEyePosition().add(player.getLookAngle().scale(d));
-                        Vec3 diff = target.subtract(grabbed.position().add(0, grabbed.getBbHeight() * 0.5, 0));
-                        grabbed.setDeltaMovement(grabbed.getDeltaMovement().scale(0.2).add(diff.scale(0.22)));
-                        grabbed.hurtMarked = true;
-                        grabbed.resetFallDistance();
-                    } else {
-                        data.setInt("fiskheroes:grab_id", -1);
+            Object rawTent = data.getRaw("fiskheroes:tentacles");
+            boolean hasTentacles = rawTent instanceof JSDataManager.JSTagList tl && !tl.isEmpty();
+            boolean retracting = data.getBool("fiskheroes:tentacles_retracting");
+            if (hasTentacles) {
+                data.incrementFloat("fiskheroes:tentacle_extend_timer", 10.0F, 10.0F, !retracting, retracting);
+                if (retracting && data.getFloat("fiskheroes:tentacle_extend_timer") <= 0.0F) {
+                    discardOwnedTentacles(player, data);
+                } else {
+                    float extend = data.getFloat("fiskheroes:tentacle_extend_timer");
+                    float climbRange = 0.0F;
+                    int minAnchors = 2;
+                    JsonObject props = tentMod.getRawProperties();
+                    if (props != null && props.has("climbing") && props.get("climbing").isJsonObject()) {
+                        JsonObject c = props.getAsJsonObject("climbing");
+                        climbRange = c.has("range") && c.get("range").isJsonPrimitive() ? c.get("range").getAsFloat() : 0.0F;
+                        minAnchors = c.has("minAnchorPoints") && c.get("minAnchorPoints").isJsonPrimitive() ? c.get("minAnchorPoints").getAsInt() : 2;
+                    }
+                    int anchoredCount = 0;
+                    for (EntityTentacle t : getOwnedTentacles(player, data)) {
+                        if (t.isAnchored()) anchoredCount++;
+                    }
+                    boolean climbing = climbRange > 0.0F && extend >= 1.0F && anchoredCount >= minAnchors
+                            && !(player instanceof Player pl && pl.getAbilities().flying);
+                    if (data.getBool("fiskheroes:tentacle_lift") && climbing) {
+                        player.resetFallDistance();
+                    }
+                    int tGrabId = data.getInt("fiskheroes:grab_id");
+                    if (tGrabId >= 0) {
+                        Entity grabbed = level.getEntity(tGrabId);
+                        if (grabbed != null && grabbed.isAlive()) {
+                            float scale = Math.max(0.1F, data.getFloat("fiskheroes:scale"));
+                            float range = tentMod.getFloat("range", 8.0F);
+                            double d = (grabbed instanceof ItemEntity ? 1.0 : Mth.lerp(Mth.clamp(data.getFloat("fiskheroes:grab_distance"), 0.0F, 1.0F), 2.0F, range)) * scale;
+                            Vec3 target = player.getEyePosition().add(player.getLookAngle().scale(d));
+                            Vec3 center = grabbed.position().add(0, grabbed.getBbHeight() * 0.5, 0);
+                            Vec3 diff = target.subtract(center);
+                            grabbed.setDeltaMovement(grabbed.getDeltaMovement().scale(0.2).add(diff.scale(0.2)));
+                            grabbed.hurtMarked = true;
+                            grabbed.resetFallDistance();
+                        } else {
+                            for (EntityTentacle t : getOwnedTentacles(player, data)) {
+                                if (t.getHookedEntity() != null) t.hook(null);
+                            }
+                            data.setInt("fiskheroes:grab_id", -1);
+                        }
                     }
                 }
+            } else {
+                data.setFloat("fiskheroes:tentacle_extend_timer", 0.0F);
+                data.setBool("fiskheroes:tentacle_lift", false);
+                data.setBool("fiskheroes:tentacles_retracting", false);
             }
         } else {
             data.incrementFloat("fiskheroes:tentacle_extend_timer", 10.0F, 10.0F, false, true);
             if (data.getRaw("fiskheroes:tentacles") != null) {
-                data.set("fiskheroes:tentacles", null);
+                discardOwnedTentacles(player, data);
             }
         }
 
@@ -1645,6 +1664,18 @@ public class HeroPowerEngine {
                         } else {
                             ModNetworking.dispatchModifierSound(player, fm, "DISABLE", false);
                         }
+                    }
+                    ModNetworking.syncToTracking(player);
+                }
+            }
+            case AbilityActionPayload.ACTION_TOGGLE_TENTACLE_LIFT -> {
+                ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
+                if (tm != null && data.getRaw("fiskheroes:tentacles") instanceof JSDataManager.JSTagList tl && !tl.isEmpty()) {
+                    boolean next = !data.getBool("fiskheroes:tentacle_lift");
+                    data.setBool("fiskheroes:tentacle_lift", next);
+                    if (next && player.getAbilities().flying && !player.isSpectator()) {
+                        player.getAbilities().flying = false;
+                        player.onUpdateAbilities();
                     }
                     ModNetworking.syncToTracking(player);
                 }
@@ -2366,15 +2397,28 @@ public class HeroPowerEngine {
             case "TENTACLES" -> {
                 ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
                 if (pressed && tm != null) {
-                    boolean next = !data.getBool("fiskheroes:tentacle_lift");
-                    data.setBool("fiskheroes:tentacle_lift", next);
-                    data.setBool("fiskheroes:tentacles_retracting", !next);
-                    if (next) {
-                        ensureTentaclesList(data);
-                    } else {
+                    boolean hasTentacles = data.getRaw("fiskheroes:tentacles") instanceof JSDataManager.JSTagList tl && !tl.isEmpty();
+                    float extendTimer = data.getFloat("fiskheroes:tentacle_extend_timer");
+                    if (!hasTentacles && extendTimer <= 0.01F) {
+                        List<EntityTentacle> spawned = EntityTentacle.spawnForCaster(player.serverLevel(), player, tm);
+                        JSDataManager.JSTagList idList = new JSDataManager.JSTagList();
+                        for (EntityTentacle t : spawned) {
+                            idList.appendTag(t.getId());
+                        }
+                        data.set("fiskheroes:tentacles", idList);
+                        data.setBool("fiskheroes:tentacles_retracting", false);
+                        ModNetworking.dispatchModifierSound(player, tm, "ENABLE", false);
+                        ModNetworking.syncToTracking(player);
+                    } else if (hasTentacles && !data.getBool("fiskheroes:tentacles_retracting") && extendTimer >= 0.99F) {
+                        data.setBool("fiskheroes:tentacles_retracting", true);
+                        data.setBool("fiskheroes:tentacle_lift", false);
+                        for (EntityTentacle t : getOwnedTentacles(player, data)) {
+                            if (t.getHookedEntity() != null) t.hook(null);
+                        }
                         data.setInt("fiskheroes:grab_id", -1);
+                        ModNetworking.dispatchModifierSound(player, tm, "DISABLE", false);
+                        ModNetworking.syncToTracking(player);
                     }
-                    ModNetworking.dispatchModifierSound(player, tm, next ? "ENABLE" : "DISABLE", false);
                 }
             }
             case "TENTACLE_JAB" -> {
@@ -2388,8 +2432,16 @@ public class HeroPowerEngine {
                 }
             }
             case "TENTACLE_STRIKE" -> {
-                if (pressed && hero.hasEnabledModifier(player, Modifier.TENTACLES)) {
-                    triggerTentacleStrike(player, hero, data);
+                if (hero.hasEnabledModifier(player, Modifier.TENTACLES)) {
+                    if (pressed) {
+                        triggerTentacleStrike(player, hero, data);
+                    } else {
+                        for (EntityTentacle t : getOwnedTentacles(player, data)) {
+                            if (t.isStriking()) {
+                                t.finishStrike();
+                            }
+                        }
+                    }
                 }
             }
             case "SHAPE_SHIFT" -> {
@@ -3257,82 +3309,40 @@ public class HeroPowerEngine {
 
     private static void triggerTentacleJab(ServerPlayer player, Hero hero, HeroEntityData data) {
         ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
-        if (tm == null || data.getCooldown("tentacle_jab") > 0) return;
-        data.setCooldown("tentacle_jab", 8);
-        if (!data.getBool("fiskheroes:tentacle_lift")) {
-            data.setBool("fiskheroes:tentacle_lift", true);
-            data.setBool("fiskheroes:tentacles_retracting", false);
+        if (tm == null) return;
+        List<EntityTentacle> avail = getAvailableTentacles(player, data);
+        if (!avail.isEmpty()) {
+            avail.get(player.getRandom().nextInt(avail.size())).startJab(0);
         }
-        ensureTentaclesList(data);
-        ServerLevel level = player.serverLevel();
-        double range = tm.getFloat("range", 8.0F);
-        Vec3 start = player.getEyePosition();
-        Vec3 look = player.getLookAngle();
-        Vec3 end = start.add(look.scale(range));
-        DamageProfile profile = tm.getDamageProfile(7.0F);
-        LivingEntity best = null;
-        double bestDist = Double.MAX_VALUE;
-        for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.2), e -> e != player && e.isAlive())) {
-            var hit = cand.getBoundingBox().inflate(0.6).clip(start, end);
-            if (hit.isPresent()) {
-                double d = hit.get().distanceToSqr(start);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = cand;
-                }
-            }
-        }
-        if (best != null) {
-            profile.apply(best, player, player.damageSources().playerAttack(player), 1.0F);
-            best.push(look.x * 0.85, 0.35, look.z * 0.85);
-            best.hurtMarked = true;
-            level.sendParticles(ParticleTypes.SWEEP_ATTACK, best.getX(), best.getY() + best.getBbHeight() * 0.5, best.getZ(), 2, 0.2, 0.2, 0.2, 0.0);
-        }
-        level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_ATTACK_STRONG, SoundSource.PLAYERS, 0.9F, 0.85F);
     }
 
     private static void triggerTentacleGrab(ServerPlayer player, Hero hero, HeroEntityData data) {
         ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
         if (tm == null) return;
         if (data.getInt("fiskheroes:grab_id") >= 0) {
+            for (EntityTentacle t : getOwnedTentacles(player, data)) {
+                if (t.getHookedEntity() != null) t.hook(null);
+            }
             data.setInt("fiskheroes:grab_id", -1);
+            ModNetworking.syncToTracking(player);
             return;
         }
-        if (!data.getBool("fiskheroes:tentacle_lift")) {
-            data.setBool("fiskheroes:tentacle_lift", true);
-            data.setBool("fiskheroes:tentacles_retracting", false);
-        }
-        ensureTentaclesList(data);
-        ServerLevel level = player.serverLevel();
-        double range = tm.getFloat("range", 8.0F);
-        Vec3 start = player.getEyePosition();
-        Vec3 look = player.getLookAngle();
-        Vec3 end = start.add(look.scale(range));
-        for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(range)).inflate(1.2), e -> e != player && e.isAlive())) {
-            if (cand.getBoundingBox().inflate(0.7).clip(start, end).isPresent()) {
-                data.setInt("fiskheroes:grab_id", cand.getId());
-                data.setFloat("fiskheroes:grab_distance", Mth.clamp((float) ((start.distanceTo(cand.position()) - 2.0) / Math.max(1.0, range - 2.0)), 0.0F, 1.0F));
-                level.playSound(null, player.blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE, SoundSource.PLAYERS, 0.9F, 0.8F);
-                break;
-            }
+        List<EntityTentacle> avail = getAvailableTentacles(player, data);
+        if (!avail.isEmpty()) {
+            avail.get(player.getRandom().nextInt(avail.size())).startJab(EntityTentacle.TYPE_GRAB);
         }
     }
 
     private static void triggerTentacleStrike(ServerPlayer player, Hero hero, HeroEntityData data) {
         ModifierEntry tm = hero.getEnabledModifier(player, Modifier.TENTACLES);
-        if (tm == null || data.getCooldown("tentacle_strike") > 0) return;
-        data.setCooldown("tentacle_strike", 25);
-        ServerLevel level = player.serverLevel();
-        float radius = Math.max(3.5F, tm.getFloat("range", 8.0F) * 0.75F);
-        float dmg = Math.max(10.0F, tm.getDamageProfile(10.0F).getDamage() * 1.4F);
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius), e -> e != player && e.isAlive())) {
-            target.hurt(player.damageSources().playerAttack(player), dmg);
-            Vec3 dir = target.position().subtract(player.position()).normalize();
-            target.push(dir.x * 1.1, 0.55, dir.z * 1.1);
-            target.hurtMarked = true;
+        if (tm == null) return;
+        for (EntityTentacle t : getOwnedTentacles(player, data)) {
+            if (t.isStriking()) return;
         }
-        level.sendParticles(ParticleTypes.EXPLOSION, player.getX(), player.getY() + 0.5, player.getZ(), 4, radius * 0.3, 0.3, radius * 0.3, 0.0);
-        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.9F, 1.2F);
+        List<EntityTentacle> avail = getAvailableTentacles(player, data);
+        if (!avail.isEmpty()) {
+            avail.get(player.getRandom().nextInt(avail.size())).startJab(EntityTentacle.TYPE_STRIKE);
+        }
     }
 
     private static void triggerShapeShift(ServerPlayer player, HeroEntityData data) {
@@ -3545,15 +3555,41 @@ public class HeroPowerEngine {
         }
     }
 
-    private static void ensureTentaclesList(HeroEntityData data) {
+    private static List<EntityTentacle> getOwnedTentacles(LivingEntity entity, HeroEntityData data) {
+        List<EntityTentacle> out = new ArrayList<>();
         Object cur = data.getRaw("fiskheroes:tentacles");
-        if (!(cur instanceof JSDataManager.JSTagList list) || list.isEmpty()) {
-            JSDataManager.JSTagList tList = new JSDataManager.JSTagList();
-            for (int i = 0; i < 4; i++) {
-                tList.appendTag(i);
+        if (cur instanceof JSDataManager.JSTagList list) {
+            for (int i = 0; i < list.size(); i++) {
+                Object el = list.get(i);
+                if (el instanceof Number n) {
+                    Entity e = entity.level().getEntity(n.intValue());
+                    if (e instanceof EntityTentacle t && t.isAlive()) {
+                        out.add(t);
+                    }
+                }
             }
-            data.set("fiskheroes:tentacles", tList);
         }
+        return out;
+    }
+
+    private static List<EntityTentacle> getAvailableTentacles(LivingEntity entity, HeroEntityData data) {
+        List<EntityTentacle> avail = new ArrayList<>();
+        for (EntityTentacle t : getOwnedTentacles(entity, data)) {
+            if (t.isAvailable()) avail.add(t);
+        }
+        return avail;
+    }
+
+    public static void discardOwnedTentacles(LivingEntity entity, HeroEntityData data) {
+        for (EntityTentacle t : getOwnedTentacles(entity, data)) {
+            if (t.getHookedEntity() != null) t.hook(null);
+            t.discard();
+        }
+        data.set("fiskheroes:tentacles", null);
+        data.setBool("fiskheroes:tentacle_lift", false);
+        data.setBool("fiskheroes:tentacles_retracting", false);
+        data.setFloat("fiskheroes:tentacle_extend_timer", 0.0F);
+        data.setInt("fiskheroes:grab_id", -1);
     }
 
     private static boolean canTelekinesisGrab(Entity cand, Player player, JsonObject canGrab) {

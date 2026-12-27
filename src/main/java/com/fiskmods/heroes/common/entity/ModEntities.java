@@ -86,6 +86,13 @@ public class ModEntities {
                     .updateInterval(1)
                     .build("web_rope"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityTentacle>> TENTACLE =
+            ENTITIES.register("tentacle", () -> EntityType.Builder.<EntityTentacle>of(EntityTentacle::new, MobCategory.MISC)
+                    .sized(0.4F, 0.4F)
+                    .clientTrackingRange(12)
+                    .updateInterval(1)
+                    .build("tentacle"));
+
     public static final DeferredHolder<EntityType<?>, EntityType<EntitySpellDuplicate>> SPELL_DUPLICATE =
             ENTITIES.register("spell_duplicate", () -> EntityType.Builder.<EntitySpellDuplicate>of(EntitySpellDuplicate::new, MobCategory.MISC)
                     .sized(0.6F, 1.8F)

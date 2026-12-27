@@ -23,6 +23,7 @@ public record AbilityActionPayload(byte actionType, int param, boolean pressed) 
     public static final byte ACTION_TOGGLE_GLIDE = 10; // midair Space toggles gliding (e.g. Kite Man)
     public static final byte ACTION_BARREL_ROLL = 11;  // param = -1 (left) or +1 (right)
     public static final byte ACTION_GUN_RELOAD = 12;   // reloads held Firearm or FiskTag weapon
+    public static final byte ACTION_TOGGLE_TENTACLE_LIFT = 13; // double-tap Space toggles tentacle climbing lift
 
     public static final Type<AbilityActionPayload> TYPE = new Type<>(FiskHeroes.id("ability_action"));
 

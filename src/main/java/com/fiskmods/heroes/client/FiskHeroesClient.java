@@ -214,6 +214,7 @@ public class FiskHeroesClient {
         event.registerEntityRenderer(ModEntities.TRICK_ARROW.get(), TrickArrowRenderer::new);
         event.registerEntityRenderer(ModEntities.GRAPPLE_HOOK.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0xCCDDEE, 0.12F, true));
         event.registerEntityRenderer(ModEntities.WEB_ROPE.get(), NoopRenderer::new);
+        event.registerEntityRenderer(ModEntities.TENTACLE.get(), NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.SPELL_DUPLICATE.get(), SpellDuplicateRenderer::new);
         event.registerEntityRenderer(ModEntities.SHADOW_DOME.get(), ShadowDomeRenderer::new);
         event.registerEntityRenderer(ModEntities.GRAVITY_WAVE.get(), GravityWaveRenderer::new);

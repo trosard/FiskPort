@@ -1157,6 +1157,9 @@ public final class JSRendererProxies {
         public String headModelKey;
         public String segmentModelKey;
         public String armModelKey;
+        public JSResource headModelResource;
+        public JSResource segmentModelResource;
+        public JSResource armModelResource;
         public String headPart;
         public String armPart;
         public JSResource constellationResource;
@@ -1167,6 +1170,21 @@ public final class JSRendererProxies {
         public final List<double[]> offsets = new ArrayList<>();
         public final Map<String, double[]> offsetsByType = new LinkedHashMap<>();
         public final List<double[]> tentacles = new ArrayList<>();
+        public final List<TentacleSpec> tentacleSpecs = new ArrayList<>();
+
+        public static class TentacleSpec {
+            public final double[] offset;
+            public final double[] firstPerson;
+            public final double[] direction;
+            public final String anchor;
+
+            public TentacleSpec(double[] offset, double[] firstPerson, double[] direction, String anchor) {
+                this.offset = offset;
+                this.firstPerson = firstPerson;
+                this.direction = direction;
+                this.anchor = anchor;
+            }
+        }
 
         public JSProperty(String type) {
             this.type = type;
@@ -1361,49 +1379,90 @@ public final class JSRendererProxies {
         }
 
         public JSProperty setHeadModel(Object... args) {
-            if (args != null && args.length > 0 && args[0] != null) this.headModelKey = extractKey(args[0]);
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.headModelKey = extractKey(args[0]);
+                this.headModelResource = args[0] instanceof JSResource r ? r : null;
+            }
             return this;
         }
 
         public JSProperty setSegmentModel(Object... args) {
-            if (args != null && args.length > 0 && args[0] != null) this.segmentModelKey = extractKey(args[0]);
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.segmentModelKey = extractKey(args[0]);
+                this.segmentModelResource = args[0] instanceof JSResource r ? r : null;
+            }
             return this;
         }
 
         public JSProperty setArmModel(Object... args) {
-            if (args != null && args.length > 0 && args[0] != null) this.armModelKey = extractKey(args[0]);
+            if (args != null && args.length > 0 && args[0] != null) {
+                this.armModelKey = extractKey(args[0]);
+                this.armModelResource = args[0] instanceof JSResource r ? r : null;
+            }
             return this;
+        }
+
+        public JSProperty setTentacles(Object arg) {
+            return setTentaclesInternal(arg);
         }
 
         public JSProperty setTentacles(Object... args) {
             tentacles.clear();
+            tentacleSpecs.clear();
             if (args != null && args.length > 0) {
-                Object first = args[0];
-                if (first instanceof Number n) {
-                    this.tentaclesCount = Math.max(0, n.intValue());
-                } else if (first instanceof List<?> list) {
-                    for (Object el : list) parseTentacleEntry(el);
-                    this.tentaclesCount = tentacles.size();
-                } else if (first instanceof JSObject js && js.isArray()) {
-                    Object lenObj = js.getMember("length");
-                    int len = lenObj instanceof Number n ? n.intValue() : 0;
-                    for (int i = 0; i < len; i++) parseTentacleEntry(js.getSlot(i));
-                    this.tentaclesCount = tentacles.size();
+                if (args.length == 1) {
+                    return setTentaclesInternal(args[0]);
                 }
+                for (Object el : args) {
+                    parseTentacleEntry(el);
+                }
+                this.tentaclesCount = tentacles.size();
+            }
+            return this;
+        }
+
+        private JSProperty setTentaclesInternal(Object first) {
+            tentacles.clear();
+            tentacleSpecs.clear();
+            if (first == null) return this;
+            if (first instanceof Number n) {
+                this.tentaclesCount = Math.max(0, n.intValue());
+            } else if (first instanceof List<?> list) {
+                for (Object el : list) parseTentacleEntry(el);
+                this.tentaclesCount = tentacles.size();
+            } else if (first instanceof JSObject js && js.isArray()) {
+                Object lenObj = js.getMember("length");
+                int len = lenObj instanceof Number n ? n.intValue() : 0;
+                for (int i = 0; i < len; i++) parseTentacleEntry(js.getSlot(i));
+                this.tentaclesCount = tentacles.size();
+            } else if (first instanceof Map<?, ?> map && map.containsKey("length")) {
+                Object lenObj = map.get("length");
+                int len = lenObj instanceof Number n ? n.intValue() : 0;
+                for (int i = 0; i < len; i++) parseTentacleEntry(map.get(String.valueOf(i)));
+                this.tentaclesCount = tentacles.size();
+            } else {
+                parseTentacleEntry(first);
+                this.tentaclesCount = tentacles.size();
             }
             return this;
         }
 
         private void parseTentacleEntry(Object el) {
+            if (el == null) return;
             double[] off = toDoubleArray(getMapOrJSMember(el, "offset"));
+            double[] fp = toDoubleArray(getMapOrJSMember(el, "firstPerson"));
             double[] dir = toDoubleArray(getMapOrJSMember(el, "direction"));
+            Object anchorObj = getMapOrJSMember(el, "anchor");
+            String anchorPart = anchorObj != null ? String.valueOf(anchorObj) : null;
             double ox = off != null && off.length > 0 ? off[0] : 0.0;
             double oy = off != null && off.length > 1 ? off[1] : 0.0;
             double oz = off != null && off.length > 2 ? off[2] : 0.0;
             double dx = dir != null && dir.length > 0 ? dir[0] : 0.0;
             double dy = dir != null && dir.length > 1 ? dir[1] : 0.0;
             double dz = dir != null && dir.length > 2 ? dir[2] : -1.0;
+            double[] fpVec = (fp != null && fp.length >= 3) ? new double[]{fp[0], fp[1], fp[2]} : null;
             tentacles.add(new double[]{ox, oy, oz, dx, dy, dz});
+            tentacleSpecs.add(new TentacleSpec(new double[]{ox, oy, oz}, fpVec, new double[]{dx, dy, dz}, anchorPart));
         }
 
         public JSProperty headModel(Object... args) { return setHeadModel(args); }

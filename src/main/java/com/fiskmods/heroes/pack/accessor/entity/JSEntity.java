@@ -68,6 +68,7 @@ public class JSEntity {
             Map.entry("fiskheroes:creetle", "fiskheroes.Creetle"),
             Map.entry("fiskheroes:cactus", "fiskheroes.Cactus"),
             Map.entry("fiskheroes:cactus_minion", "fiskheroes.Cactus"),
+            Map.entry("fiskheroes:tentacle", "fiskheroes.Tentacle"),
             Map.entry("fiskheroes:trick_arrow", "fiskheroes.fiskheroes:arrow")
     );
     protected final Entity entity;
@@ -102,6 +103,7 @@ public class JSEntity {
 
     public static JSEntity wrap(Entity entity) {
         if (entity == null) return NULL;
+        if (entity instanceof com.fiskmods.heroes.common.entity.EntityTentacle t) return new JSTentacle(t);
         if (entity instanceof Player p) return new JSPlayer(p);
         return new JSEntity(entity);
     }
@@ -125,7 +127,7 @@ public class JSEntity {
         if ("PLAYER".equals(t)) return entity instanceof Player;
         if ("DISPLAY".equals(t)) return entity == null || DISPLAY_TYPE.get() != null;
         if ("OWNABLE".equals(t)) return entity instanceof OwnableEntity;
-        if ("TENTACLE".equals(t)) return false;
+        if ("TENTACLE".equals(t)) return entity instanceof com.fiskmods.heroes.common.entity.EntityTentacle;
         return false;
     }
 
@@ -140,6 +142,9 @@ public class JSEntity {
         }
         if ("OWNABLE".equals(t)) {
             return is("OWNABLE") ? this : NULL;
+        }
+        if ("TENTACLE".equals(t)) {
+            return entity instanceof com.fiskmods.heroes.common.entity.EntityTentacle tent ? new JSTentacle(tent) : JSTentacle.NULL;
         }
         return is(type) ? this : NULL;
     }

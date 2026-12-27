@@ -74,6 +74,7 @@ public class HeroEventHandler {
                 data.setBool("fiskheroes:slow_motion", false);
             }
             data.setBool("fiskheroes:scoping", false);
+            HeroPowerEngine.discardOwnedTentacles(sp, data);
             HeroPowerEngine.onPlayerLeave(sp.getUUID());
             SlowMotionHandler.updateTickRate(sp.server);
         }
@@ -109,6 +110,10 @@ public class HeroEventHandler {
         data.setByte("fiskheroes:flight_roll_dir", (byte) 0);
         data.setInt("fiskheroes:grab_id", -1);
         data.setInt("fiskheroes:grabbed_by", -1);
+        data.setBool("fiskheroes:tentacle_lift", false);
+        data.setBool("fiskheroes:tentacles_retracting", false);
+        data.set("fiskheroes:tentacles", null);
+        data.setFloat("fiskheroes:tentacle_extend_timer", 0.0F);
         data.setBool("fiskheroes:lightsout", false);
         data.setInt("fiskheroes:lightsout_id", -1);
         data.setByte("fiskheroes:teleport_delay", (byte) 0);
