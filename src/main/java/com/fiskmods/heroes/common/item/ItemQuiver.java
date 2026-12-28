@@ -1,21 +1,29 @@
 package com.fiskmods.heroes.common.item;
 
+import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.menu.QuiverMenu;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
 
 import java.util.List;
@@ -122,6 +130,88 @@ public class ItemQuiver extends ItemVariantSimple {
             }
         }
         return ItemStack.EMPTY;
+    }
+
+    public static boolean isAutoQuiver(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        Integer variant = stack.get(ModDataComponents.VARIANT.get());
+        return variant != null && variant > 0;
+    }
+
+    public static boolean hasInfinity(Level level, ItemStack quiverStack) {
+        if (level == null || quiverStack == null || quiverStack.isEmpty()) return false;
+        var lookup = level.registryAccess().lookup(Registries.ENCHANTMENT);
+        if (lookup.isEmpty()) return false;
+        HolderLookup.RegistryLookup<Enchantment> enchants = lookup.get();
+        var holderOpt = enchants.get(Enchantments.INFINITY);
+        if (holderOpt.isEmpty()) return false;
+        Holder<Enchantment> holder = holderOpt.get();
+        return EnchantmentHelper.getItemEnchantmentLevel(holder, quiverStack) > 0;
+    }
+
+    public static boolean hasInfinityQuiver(Level level, Player player) {
+        if (level == null || player == null) return false;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.getItem() instanceof ItemQuiver && hasInfinity(level, s)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isEnchantable(ItemStack stack) {
+        return true;
+    }
+
+    @Override
+    public int getEnchantmentValue(ItemStack stack) {
+        return 10;
+    }
+
+    @Override
+    public void inventoryTick(ItemStack stack, Level level, Entity entity, int slotId, boolean isSelected) {
+        super.inventoryTick(stack, level, entity, slotId, isSelected);
+        if (level.isClientSide || isSelected || !(entity instanceof Player player)) {
+            return;
+        }
+        if (!isAutoQuiver(stack) || player.tickCount % 8 != 0 || player.containerMenu instanceof QuiverMenu) {
+            return;
+        }
+        NonNullList<ItemStack> items = loadContents(stack);
+        for (int i = 0; i < player.getInventory().items.size(); i++) {
+            if (i == slotId) continue;
+            ItemStack invStack = player.getInventory().items.get(i);
+            if (!isArrow(invStack)) continue;
+            ItemStack single = invStack.copyWithCount(1);
+            if (tryInsertOne(items, single)) {
+                invStack.shrink(1);
+                if (invStack.isEmpty()) {
+                    player.getInventory().items.set(i, ItemStack.EMPTY);
+                }
+                saveContents(stack, items);
+                break;
+            }
+        }
+    }
+
+    private static boolean tryInsertOne(NonNullList<ItemStack> items, ItemStack arrow) {
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            ItemStack existing = items.get(i);
+            if (!existing.isEmpty() && ItemStack.isSameItemSameComponents(existing, arrow)
+                    && existing.getCount() < existing.getMaxStackSize()) {
+                existing.grow(1);
+                return true;
+            }
+        }
+        for (int i = 0; i < SLOT_COUNT; i++) {
+            if (items.get(i).isEmpty()) {
+                items.set(i, arrow);
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

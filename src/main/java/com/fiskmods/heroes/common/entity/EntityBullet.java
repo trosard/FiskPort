@@ -1,6 +1,8 @@
 package com.fiskmods.heroes.common.entity;
 
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
@@ -116,7 +118,6 @@ public class EntityBullet extends ThrowableProjectile {
                 }
             }
             if (penetrating) {
-                // Split damage so penetrating tips bypass part of vanilla armor mitigation
                 target.hurt(damageSources().thrown(this, owner), hitDamage * 0.6F);
                 target.hurt(damageSources().indirectMagic(this, owner), hitDamage * 0.4F);
             } else {
@@ -124,6 +125,8 @@ public class EntityBullet extends ThrowableProjectile {
             }
             if (target instanceof LivingEntity living) {
                 if (tutridium) {
+                    HeroEntityData hData = living.getData(ModAttachments.HERO_DATA);
+                    hData.setStatusEffect("tutridium", Math.max(hData.getStatusEffectTicks("tutridium"), 80));
                     living.addEffect(new MobEffectInstance(MobEffects.POISON, 80, 0));
                     living.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80, 0));
                     if (level() instanceof ServerLevel sl) {
@@ -131,6 +134,8 @@ public class EntityBullet extends ThrowableProjectile {
                     }
                 }
                 if (eternium) {
+                    HeroEntityData hData = living.getData(ModAttachments.HERO_DATA);
+                    hData.setStatusEffect("eternium", Math.max(hData.getStatusEffectTicks("eternium"), 80));
                     living.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 80, 0));
                 }
             }

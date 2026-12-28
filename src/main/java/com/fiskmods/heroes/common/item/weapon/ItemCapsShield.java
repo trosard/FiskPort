@@ -3,6 +3,9 @@ package com.fiskmods.heroes.common.item.weapon;
 import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityThrownShield;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
@@ -50,12 +53,28 @@ public class ItemCapsShield extends ShieldItem {
         return repair.is(ModItems.VIBRANIUM_INGOT.get());
     }
 
+    public static boolean hasShieldPermission(Player player) {
+        Hero hero = HeroTracker.get(player);
+        return hero != null && hero.hasPermission(player, "USE_SHIELD");
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
+        if (!hasShieldPermission(player)) {
+            if (!level.isClientSide) {
+                player.displayClientMessage(Component.literal("You cannot wield this shield!")
+                        .withStyle(ChatFormatting.RED), true);
+            }
+            return InteractionResultHolder.fail(stack);
+        }
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide) {
                 ItemStack thrownCopy = stack.copy();
+                HeroIteration iter = HeroTracker.iter(player);
+                if (iter != null) {
+                    thrownCopy.set(ModDataComponents.STORED_HERO.get(), iter.getName());
+                }
                 thrownCopy.hurtAndBreak(1, player, LivingEntity.getSlotForHand(hand));
                 if (thrownCopy.isEmpty()) {
                     if (!player.getAbilities().instabuild) {
@@ -64,6 +83,9 @@ public class ItemCapsShield extends ShieldItem {
                     return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide);
                 }
                 EntityThrownShield shield = new EntityThrownShield(level, player, thrownCopy);
+                if (iter != null) {
+                    shield.getPersistentData().putString("HeroType", iter.getName());
+                }
                 if (player.getAbilities().instabuild) {
                     shield.getPersistentData().putBoolean("CreativeThrown", true);
                 }

@@ -1,13 +1,16 @@
 package com.fiskmods.heroes.client;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.client.gui.DisguiseScreen;
 import com.fiskmods.heroes.client.pack.HeroPackResourcePackFinder;
 import com.fiskmods.heroes.client.render.*;
+import com.fiskmods.heroes.client.render.entity.*;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.model.TabulaModelRegistry;
 import com.fiskmods.heroes.client.render.tile.BulletItemRenderer;
 import com.fiskmods.heroes.client.render.tile.CapsShieldItemRenderer;
+import com.fiskmods.heroes.client.render.tile.CompoundBowItemRenderer;
 import com.fiskmods.heroes.client.render.tile.DisplayStandBlockEntityRenderer;
 import com.fiskmods.heroes.client.render.tile.DisplayStandItemRenderer;
 import com.fiskmods.heroes.client.render.tile.Equipment3DItemRenderer;
@@ -38,7 +41,9 @@ import com.fiskmods.heroes.common.item.ItemVariantSimple;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.TrickArrowType;
 import com.fiskmods.heroes.common.menu.ModMenus;
+import com.fiskmods.heroes.common.network.DisguisePayload;
 import com.fiskmods.heroes.common.network.OpenSuitDatabaseScreenPayload;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.core.component.DataComponents;
@@ -137,6 +142,13 @@ public class FiskHeroesClient {
         event.registerItem(new IClientItemExtensions() {
             @Override
             public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return CompoundBowItemRenderer.INSTANCE;
+            }
+        }, ModItems.COMPOUND_BOW.get());
+
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
                 return BulletItemRenderer.INSTANCE;
             }
         }, ModItems.BULLET.get());
@@ -207,12 +219,26 @@ public class FiskHeroesClient {
     private void onRegisterEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModEntities.IRON_MAN_SENTRY.get(), IronManSentryRenderer::new);
         event.registerEntityRenderer(ModEntities.ENERGY_BOLT.get(), EnergyBoltRenderer::new);
-        event.registerEntityRenderer(ModEntities.FIRE_BLAST.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0xFF6611, 0.22F, false));
-        event.registerEntityRenderer(ModEntities.COLD_BALL.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0x66EEFF, 0.20F, false));
+        event.registerEntityRenderer(ModEntities.FIRE_BLAST.get(), FireBlastRenderer::new);
+        event.registerEntityRenderer(ModEntities.COLD_BALL.get(), ColdBallRenderer::new);
         event.registerEntityRenderer(ModEntities.THROWN_SHIELD.get(), ThrownShieldRenderer::new);
-        event.registerEntityRenderer(ModEntities.BULLET.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0xFFEE66, 0.08F, false));
+        event.registerEntityRenderer(ModEntities.BULLET.get(), BulletTracerRenderer::new);
         event.registerEntityRenderer(ModEntities.TRICK_ARROW.get(), TrickArrowRenderer::new);
-        event.registerEntityRenderer(ModEntities.GRAPPLE_HOOK.get(), ctx -> new SimpleOrbProjectileRenderer<>(ctx, 0xCCDDEE, 0.12F, true));
+        event.registerEntityRenderer(ModEntities.GRAPPLE_HOOK.get(), GrappleHookRenderer::new);
+        event.registerEntityRenderer(ModEntities.GRAPPLING_PAIR.get(), GrapplingPairRenderer::new);
+        event.registerEntityRenderer(ModEntities.BATARANG.get(), BatarangRenderer::new);
+        event.registerEntityRenderer(ModEntities.THROWING_STAR.get(), ThrowingStarRenderer::new);
+        event.registerEntityRenderer(ModEntities.SMOKE_PELLET.get(), SmokePelletRenderer::new);
+        event.registerEntityRenderer(ModEntities.FREEZE_GRENADE.get(), FreezeGrenadeRenderer::new);
+        event.registerEntityRenderer(ModEntities.GRENADE.get(), GrenadeRenderer::new);
+        event.registerEntityRenderer(ModEntities.WEB_PROJECTILE.get(), WebProjectileRenderer::new);
+        event.registerEntityRenderer(ModEntities.ICICLE.get(), IcicleRenderer::new);
+        event.registerEntityRenderer(ModEntities.CACTUS_SPIKE.get(), CactusSpikeRenderer::new);
+        event.registerEntityRenderer(ModEntities.SONIC_WAVE.get(), SonicWaveRenderer::new);
+        event.registerEntityRenderer(ModEntities.EARTHQUAKE.get(), NoopRenderer::new);
+        event.registerEntityRenderer(ModEntities.SPELL_WHIP.get(), SpellWhipRenderer::new);
+        event.registerEntityRenderer(ModEntities.EARTH_CRACK.get(), EarthCrackRenderer::new);
+        event.registerEntityRenderer(ModEntities.ILLUSION_DRONE.get(), IllusionDroneRenderer::new);
         event.registerEntityRenderer(ModEntities.WEB_ROPE.get(), NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.TENTACLE.get(), NoopRenderer::new);
         event.registerEntityRenderer(ModEntities.SPELL_DUPLICATE.get(), SpellDuplicateRenderer::new);
@@ -231,6 +257,7 @@ public class FiskHeroesClient {
             PlayerRenderer renderer = event.getSkin(skin);
             if (renderer != null) {
                 renderer.addLayer(new HeroSuitLayer<>(renderer));
+                renderer.addLayer(new WornEquipmentLayer<>(renderer));
             }
         }
         if (event.getRenderer(EntityType.ARMOR_STAND) instanceof ArmorStandRenderer standRenderer) {
@@ -260,6 +287,7 @@ public class FiskHeroesClient {
                 }
             };
             ItemMetahumanLog.OPEN_LOG_CLIENT = () -> Minecraft.getInstance().setScreen(new MetahumanLogScreen());
+            DisguiseScreen.ON_SUBMIT = name -> PacketDistributor.sendToServer(new DisguisePayload(name == null ? "" : name));
             HeroRendererRegistry.INSTANCE.loadAll();
             TabulaModelRegistry.INSTANCE.loadAll();
             FiskTagWeaponRendererRegistry.INSTANCE.loadAll();

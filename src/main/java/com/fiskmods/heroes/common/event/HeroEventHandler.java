@@ -92,35 +92,32 @@ public class HeroEventHandler {
         if (!event.isWasDeath()) return;
         HeroPowerEngine.onPlayerLeave(event.getEntity().getUUID());
         HeroEntityData data = event.getEntity().getData(ModAttachments.HERO_DATA);
-        for (String key : DataVarRegistry.getResetOnDeathKeys()) {
-            Object def = DataVarRegistry.getDefaultValue(key);
-            data.set(key, def);
-        }
-        data.setBool("fiskheroes:shield_blocking", false);
-        data.setFloat("fiskheroes:shield_damage", 0.0F);
-        data.set("fiskheroes:shield_cooldown", (short) 0);
-        data.set("fiskheroes:ticks_since_shield_damaged", (short) 32767);
-        data.setBool("fiskheroes:flying", false);
-        data.setBool("fiskheroes:slow_motion", false);
-        data.setFloat("fiskheroes:beam_shooting", 0.0F);
-        data.setBool("fiskheroes:aiming", false);
-        data.setBool("fiskheroes:scoping", false);
-        data.setInterpolated("fiskheroes:flight_roll_timer", 0.0F);
-        data.setInterpolated("fiskheroes:barrel_roll_timer", 0.0F);
-        data.setByte("fiskheroes:flight_roll_dir", (byte) 0);
-        data.setInt("fiskheroes:grab_id", -1);
-        data.setInt("fiskheroes:grabbed_by", -1);
-        data.setBool("fiskheroes:tentacle_lift", false);
-        data.setBool("fiskheroes:tentacles_retracting", false);
-        data.set("fiskheroes:tentacles", null);
-        data.setFloat("fiskheroes:tentacle_extend_timer", 0.0F);
-        data.setBool("fiskheroes:lightsout", false);
-        data.setInt("fiskheroes:lightsout_id", -1);
-        data.setByte("fiskheroes:teleport_delay", (byte) 0);
+        data.resetOnDeathVars();
         if (event.getEntity() instanceof ServerPlayer sp) {
             SlowMotionHandler.updateTickRate(sp.server);
             ModNetworking.syncToPlayer(sp, sp);
         }
+    }
+
+    @SubscribeEvent
+    public void onBreakSpeed(PlayerEvent.BreakSpeed event) {
+        Player player = event.getEntity();
+        Hero hero = HeroTracker.get(player);
+        if (hero == null) return;
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        float speed = event.getNewSpeed();
+        if (data.getBool("fiskheroes:speeding") && hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)) {
+            speed *= 2.0F;
+        }
+        float scale = data.getFloat("fiskheroes:scale");
+        if (scale > 1.0F && hero.hasEnabledModifier(player, Modifier.SIZE_MANIPULATION)) {
+            speed *= (float) Math.cbrt(scale);
+        }
+        if (!player.onGround() && (data.getBool("fiskheroes:flying") || player.getAbilities().flying)) {
+            // Undo vanilla 5x airborne mining penalty while flying
+            speed *= 5.0F;
+        }
+        event.setNewSpeed(speed);
     }
 
     @SubscribeEvent
@@ -217,6 +214,18 @@ public class HeroEventHandler {
             }
         }
 
+        // Super Speed melee dodge chance (2/3 vs non-player melee hits when speeding && speed > 1 && moving)
+        if (isMelee && !(source.getDirectEntity() instanceof Player)) {
+            if (hero.hasEnabledModifier(entity, Modifier.SUPER_SPEED)
+                    && data.getBool("fiskheroes:speeding")
+                    && data.getByte("fiskheroes:speed") > 1
+                    && (data.getBool("fiskheroes:moving") || HeroPowerEngine.getActualVelocity(entity).horizontalDistanceSqr() > 0.005)
+                    && entity.getRandom().nextInt(3) != 0) {
+                event.setCanceled(true);
+                return;
+            }
+        }
+
         // Tiny size melee dodge chance (scale < 0.25 vs non-player melee attacker, 2/3 chance to dodge)
         if (isMelee && !(source.getDirectEntity() instanceof Player)) {
             ModifierEntry sizeMod = hero.getEnabledModifier(entity, Modifier.SIZE_MANIPULATION);
@@ -252,6 +261,10 @@ public class HeroEventHandler {
             }
             ModifierEntry catchEntry = hero.getEnabledModifier(entity, Modifier.ARROW_CATCHING);
             if (catchEntry != null && !entity.isShiftKeyDown() && source.getDirectEntity() instanceof AbstractArrow arrow) {
+                if (arrow instanceof com.fiskmods.heroes.common.entity.EntityTrickArrow ta && ta.isUncatchable()) {
+                    // EXCESSIVE trick arrows cannot be caught!
+                    return;
+                }
                 ItemStack held = entity.getMainHandItem();
                 boolean holdingHeavy = held.getItem() instanceof AxeItem || held.getItem() instanceof TridentItem;
                 Vec3 toArrow = arrow.position().subtract(entity.getEyePosition());
@@ -357,8 +370,9 @@ public class HeroEventHandler {
                             }
                         }
                     } else if (entry.modifier == Modifier.CHARGED_PUNCH && aData.getBool("fiskheroes:punch_charged")) {
-                        amount += 8.0F;
-                        Vec3 dir = entity.position().subtract(attacker.position()).normalize();
+                        // Damage bonus comes from hero JS getAttributeProfile (no flat +8 double-dip!)
+                        Vec3 dir = entity.position().subtract(attacker.position());
+                        dir = dir.lengthSqr() > 1e-6 ? dir.normalize() : attacker.getLookAngle();
                         entity.push(dir.x * 1.15, 0.35, dir.z * 1.15);
                         entity.hurtMarked = true;
                         aData.setBool("fiskheroes:punch_charged", false);
@@ -386,6 +400,15 @@ public class HeroEventHandler {
                     }
                 }
                 ModNetworking.dispatchHeroSound(attacker, attackerHero, "PUNCH");
+            }
+            // Grappled mob punch bonus (+25% damage, +4 knockback per 1.7.10 CommonSuitHandler)
+            HeroEntityData vData = entity.getData(ModAttachments.HERO_DATA);
+            if (vData.getInt("fiskheroes:grabbed_by") == attacker.getId()) {
+                amount *= 1.25F;
+                Vec3 diff = entity.position().subtract(attacker.position());
+                Vec3 dir = diff.lengthSqr() > 1e-6 ? diff.normalize() : attacker.getLookAngle();
+                entity.push(dir.x * 1.4, 0.35, dir.z * 1.4);
+                entity.hurtMarked = true;
             }
         }
 
@@ -444,7 +467,7 @@ public class HeroEventHandler {
 
                 if (inCone) {
                     boolean isProjectile = source.is(DamageTypeTags.IS_PROJECTILE);
-                    float mitigation = blocking ? (isProjectile ? 1.0F : 0.85F) : 0.40F;
+                    float mitigation = blocking ? 1.0F : 0.40F;
                     float absorbed = amount * mitigation;
                     amount -= absorbed;
 

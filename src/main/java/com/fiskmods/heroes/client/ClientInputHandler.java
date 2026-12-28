@@ -1,6 +1,7 @@
 package com.fiskmods.heroes.client;
 
 import com.fiskmods.heroes.client.animation.HeroAnimationState;
+import com.fiskmods.heroes.client.gui.DisguiseScreen;
 import com.fiskmods.heroes.client.screen.wheel.SpellSequenceHud;
 import com.fiskmods.heroes.client.screen.wheel.SpellWheelScreen;
 import com.fiskmods.heroes.client.screen.wheel.UtilityBeltWheelHud;
@@ -48,6 +49,8 @@ public class ClientInputHandler {
     private boolean prevRightClickBlocking = false;
     private boolean prevBeltDown = false;
     private boolean beltScrolledDuringHold = false;
+    private boolean prevSpeedKeyDown = false;
+    private boolean speedScrolledDuringHold = false;
     private boolean prevLeftClickAbilityDown = false;
 
     @SubscribeEvent
@@ -64,6 +67,8 @@ public class ClientInputHandler {
             prevRightClickBlocking = false;
             prevBeltDown = false;
             beltScrolledDuringHold = false;
+            prevSpeedKeyDown = false;
+            speedScrolledDuringHold = false;
             prevLeftClickAbilityDown = false;
             resetBarrelRollState();
             UtilityBeltWheelHud.setHeld(false);
@@ -128,7 +133,31 @@ public class ClientInputHandler {
         }
         prevBeltDown = beltDown;
 
-        pollAbilityKeys(mc, player, hero, hasBelt);
+        // Super Speed hold-vs-tap toggle (1.7.10 KeyReleaseToggleSpeed):
+        // Hold + Scroll adjusts speed level without turning Super Speed off; releasing without scrolling toggles it!
+        boolean hasSuperSpeed = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED);
+        boolean speedKeyDown = hasSuperSpeed && isKeyForIdHeld(hero, "SUPER_SPEED");
+        if (speedKeyDown && !prevSpeedKeyDown) {
+            speedScrolledDuringHold = false;
+        } else if (!speedKeyDown && prevSpeedKeyDown) {
+            if (!speedScrolledDuringHold) {
+                int slot = hero.getKeyBinding("SUPER_SPEED");
+                if (slot >= 1 && slot <= 5) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, true));
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, false));
+                }
+            }
+            speedScrolledDuringHold = false;
+        }
+        prevSpeedKeyDown = speedKeyDown;
+
+        // Block ability keys while afflicted with synced Tutridium poison (1.7.10 ClientInputHandler:232)
+        HeroEntityData dataCheck = player.getData(ModAttachments.HERO_DATA);
+        boolean tutridiumLocked = dataCheck.hasStatusEffect("tutridium")
+                || player.getPersistentData().getInt("fiskheroes_effect_tutridium") > 0;
+        if (!tutridiumLocked) {
+            pollAbilityKeys(mc, player, hero, hasBelt);
+        }
 
         // Double-tap Space toggles FiskHeroes Controlled Flight or Tentacle Climbing Lift; single Space releases Web Rope or toggles Gliding
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
@@ -145,9 +174,10 @@ public class ClientInputHandler {
         boolean hasDeployedTentacles = tentMod != null
                 && data.getRaw("fiskheroes:tentacles") instanceof com.fiskmods.heroes.pack.accessor.JSDataManager.JSTagList tl
                 && !tl.isEmpty();
-        boolean hasFlight = hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
-                || hero.hasEnabledModifier(player, Modifier.FLIGHT)
-                || hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
+        boolean hasCtrlOrStdFlight = hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
+                || hero.hasEnabledModifier(player, Modifier.FLIGHT);
+        boolean hasPropFlight = hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
+        boolean hasFlight = hasCtrlOrStdFlight || hasPropFlight;
         ModifierEntry glideMod = hero.getEnabledModifier(player, Modifier.GLIDING);
         boolean hasGlide = glideMod != null && glideMod.getBoolean("canJumpActivate", true);
         boolean jumpDown = mc.options.keyJump.isDown();
@@ -160,8 +190,8 @@ public class ClientInputHandler {
                 PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_WEB_RELEASE, 0, true));
             } else {
                 boolean isFlying = data.getBool("fiskheroes:flying") || player.getAbilities().flying;
-                if (hasFlight && !player.getAbilities().mayfly) {
-                    if (jumpTapTicks > 0 && !player.onGround()) {
+                if (hasCtrlOrStdFlight) {
+                    if (jumpTapTicks > 0 && (!player.onGround() || !player.getAbilities().mayfly)) {
                         PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_FLIGHT, 0, true));
                         jumpTapTicks = 0;
                     } else {
@@ -177,6 +207,13 @@ public class ClientInputHandler {
                     }
                 }
             }
+        }
+        // Hold-Space Jetpack thrust for PROPELLED_FLIGHT (1.7.10 ModifierPropelledFlight)
+        if (hasPropFlight && !player.getAbilities().flying && !player.onGround() && jumpDown) {
+            net.minecraft.world.phys.Vec3 dm = player.getDeltaMovement();
+            double thrust = player.isSprinting() ? 0.12 : 0.18;
+            player.setDeltaMovement(dm.x, Math.min(0.65, dm.y + thrust), dm.z);
+            player.resetFallDistance();
         }
         prevJumpDown = jumpDown;
 
@@ -280,6 +317,20 @@ public class ClientInputHandler {
                     }
                 }
 
+                // Open 1.7.10-style Disguise username picker directly on SHAPE_SHIFT press
+                if (down && hero.getKeyBindsMatching(slot).contains("SHAPE_SHIFT")
+                        && hero.isKeyBindActive(player, "SHAPE_SHIFT")) {
+                    mc.setScreen(new DisguiseScreen());
+                    continue;
+                }
+
+                // Intercept SUPER_SPEED press/release locally so Hold+Scroll works without toggling off
+                if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)
+                        && hero.getKeyBindsMatching(slot).size() == 1
+                        && hero.getKeyBindsMatching(slot).contains("SUPER_SPEED")) {
+                    continue;
+                }
+
                 // Intercept UTILITY_BELT press/release locally so the 3D wheel handles hold-scroll & tap-toggle
                 if (hasBelt && hero.getKeyBindsMatching(slot).size() == 1
                         && hero.getKeyBindsMatching(slot).contains("UTILITY_BELT")) {
@@ -331,7 +382,31 @@ public class ClientInputHandler {
         if (hero != null) {
             boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                     && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
+            // Super Speed hold-vs-tap toggle (1.7.10 KeyReleaseToggleSpeed):
+        // Hold + Scroll adjusts speed level without turning Super Speed off; releasing without scrolling toggles it!
+        boolean hasSuperSpeed = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED);
+        boolean speedKeyDown = hasSuperSpeed && isKeyForIdHeld(hero, "SUPER_SPEED");
+        if (speedKeyDown && !prevSpeedKeyDown) {
+            speedScrolledDuringHold = false;
+        } else if (!speedKeyDown && prevSpeedKeyDown) {
+            if (!speedScrolledDuringHold) {
+                int slot = hero.getKeyBinding("SUPER_SPEED");
+                if (slot >= 1 && slot <= 5) {
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, true));
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, false));
+                }
+            }
+            speedScrolledDuringHold = false;
+        }
+        prevSpeedKeyDown = speedKeyDown;
+
+        // Block ability keys while afflicted with synced Tutridium poison (1.7.10 ClientInputHandler:232)
+        HeroEntityData dataCheck = player.getData(ModAttachments.HERO_DATA);
+        boolean tutridiumLocked = dataCheck.hasStatusEffect("tutridium")
+                || player.getPersistentData().getInt("fiskheroes_effect_tutridium") > 0;
+        if (!tutridiumLocked) {
             pollAbilityKeys(mc, player, hero, hasBelt);
+        }
         }
     }
 
@@ -413,6 +488,9 @@ public class ClientInputHandler {
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SELECT_BELT, next, true));
             event.setCanceled(true);
         } else if (adjustSpeed || adjustSize || adjustGravity || adjustTentacleGrab || adjustTelekinesis) {
+            if (adjustSpeed) {
+                speedScrolledDuringHold = true;
+            }
             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_SCROLL_ABILITY, delta, true));
             event.setCanceled(true);
         }
@@ -435,6 +513,8 @@ public class ClientInputHandler {
         }
         prevBeltDown = false;
         beltScrolledDuringHold = false;
+        prevSpeedKeyDown = false;
+        speedScrolledDuringHold = false;
         resetBarrelRollState();
         UtilityBeltWheelHud.setHeld(false);
     }

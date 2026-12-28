@@ -13,6 +13,7 @@ import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
+import com.fiskmods.heroes.common.hero.Power;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ItemQuiver;
 import com.fiskmods.heroes.common.item.ModItems;
@@ -22,7 +23,11 @@ import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
 import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
+import com.fiskmods.heroes.pack.HeroPackResourceIndex;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.ChatFormatting;
@@ -37,13 +42,31 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class HeroHudOverlay implements LayeredDraw.Layer {
+    private record PowerHudDef(String type, String dataKey, String conditionKey, String colorSpec) {}
+
+    private static final Map<String, List<PowerHudDef>> POWER_HUD_CACHE = new ConcurrentHashMap<>();
+    private final Map<String, Float> dialValueState = new HashMap<>();
+    private final Map<String, Float> dialFadeState = new HashMap<>();
+    private float gunCrosshairSpread = -3.0F;
+
+    public static void clearPowerHudCache() {
+        POWER_HUD_CACHE.clear();
+    }
+
     @Override
     public void render(GuiGraphics gui, DeltaTracker deltaTracker) {
         Minecraft mc = Minecraft.getInstance();
@@ -56,10 +79,15 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
 
+        // Fullscreen Flashbang whiteout overlay (1.7.10 HudElementFlashbang)
+        renderFlashbangOverlay(gui, data, partialTick, screenW, screenH);
+
         // Full-screen scope & non-suit weapon/archery/treadmill HUDs render regardless of worn suit
         boolean scopingChronos = ItemLaserGun.isScopingChronos(player) || isScopingFiskTagWeapon(player, data);
         if (scopingChronos) {
             renderChronosScope(gui, screenW, screenH);
+        } else {
+            renderGunCrosshair(gui, mc, player, data, partialTick, screenW, screenH);
         }
         renderWeaponHud(gui, font, player, data, screenW, screenH);
         renderQuiverHud(gui, font, player, screenW, screenH);
@@ -162,13 +190,352 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         // Authentic FiskHeroes circular radial charge ring around center crosshair
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
         if (!scopingChronos) {
-            renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
+            boolean drewHardcodedRing = renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
+            renderGenericPowerHuds(gui, hero, data, spec, partialTick, screenW, screenH, drewHardcodedRing);
         }
+        renderPowerIcons(gui, font, player, hero, data, screenW, screenH);
         renderSpeedBars(gui, mc, font, player, hero, data, screenW, screenH);
         renderShieldIndicator(gui, font, player, hero, data, screenW, screenH);
         renderAbilityProgressBar(gui, mc, player, hero, data, partialTick, screenW, screenH);
         UtilityBeltWheelHud.render(gui, mc, player, iter, data, partialTick, screenW, screenH);
         SpellSequenceHud.render(gui, screenW, screenH);
+    }
+
+    private void renderFlashbangOverlay(GuiGraphics gui, HeroEntityData data, float partialTick, int screenW, int screenH) {
+        int ticks = data.getStatusEffectTicks("flashbang");
+        if (ticks <= 0) return;
+        float f = Math.max(0.0F, ticks - partialTick);
+        float alpha = Mth.clamp(Math.min(f / 20.0F, 0.9F + Mth.sin(f / 8.0F) * 0.1F), 0.0F, 1.0F);
+        int a = Mth.clamp(Math.round(alpha * 255.0F), 0, 255);
+        if (a <= 0) return;
+        gui.fill(0, 0, screenW, screenH, (a << 24) | 0xFFFFFF);
+    }
+
+    private void renderGunCrosshair(GuiGraphics gui, Minecraft mc, Player player, HeroEntityData data,
+                                    float partialTick, int screenW, int screenH) {
+        if (!mc.options.getCameraType().isFirstPerson()) {
+            gunCrosshairSpread = -3.0F;
+            return;
+        }
+        ItemStack stack = player.getMainHandItem();
+        if (stack.isEmpty() || !(stack.getItem() instanceof ItemFirearm)) {
+            gunCrosshairSpread = Mth.lerp(0.25F, gunCrosshairSpread, -3.0F);
+            if (Math.abs(gunCrosshairSpread + 3.0F) < 0.02F) {
+                gunCrosshairSpread = -3.0F;
+            }
+            return;
+        }
+
+        float baseSpread = stack.is(ModItems.DESERT_EAGLE.get()) ? 1.5F : 1.0F;
+        if (ItemFirearm.isDual(stack)) baseSpread *= 1.3F;
+        if (player.isShiftKeyDown()) baseSpread *= 0.72F;
+        if (player.getDeltaMovement().horizontalDistanceSqr() > 0.008) baseSpread += 0.45F;
+        float recoil = Math.max(0.0F, data.getInterpolatedFloat("fiskheroes:recoil", partialTick));
+        float target = baseSpread * 3.5F + recoil * 4.5F;
+        gunCrosshairSpread = Mth.lerp(0.28F, gunCrosshairSpread, target);
+
+        float spread = Math.max(2.0F, gunCrosshairSpread);
+        boolean targetingLiving = mc.crosshairPickEntity instanceof LivingEntity;
+        int col = targetingLiving ? 0xE6FF3333 : 0xDCFFFFFF;
+        int shadow = 0x99000000;
+
+        int cx = screenW / 2;
+        int cy = screenH / 2;
+        int gap = Math.round(spread);
+        int len = 5;
+
+        // Top tick
+        gui.fill(cx - 1, cy - gap - len, cx + 1, cy - gap, shadow);
+        gui.fill(cx, cy - gap - len, cx + 1, cy - gap, col);
+        // Bottom tick
+        gui.fill(cx - 1, cy + gap + 1, cx + 1, cy + gap + len + 1, shadow);
+        gui.fill(cx, cy + gap + 1, cx + 1, cy + gap + len + 1, col);
+        // Left tick
+        gui.fill(cx - gap - len, cy - 1, cx - gap, cy + 1, shadow);
+        gui.fill(cx - gap - len, cy, cx - gap, cy + 1, col);
+        // Right tick
+        gui.fill(cx + gap + 1, cy - 1, cx + gap + len + 1, cy + 1, shadow);
+        gui.fill(cx + gap + 1, cy, cx + gap + len + 1, cy + 1, col);
+        // Center dot
+        gui.fill(cx - 1, cy - 1, cx + 2, cy + 2, shadow);
+        gui.fill(cx, cy, cx + 1, cy + 1, targetingLiving ? 0xFFFF4444 : 0xFFFFFFFF);
+    }
+
+    private record PowerIconEntry(String code, boolean active, boolean disabled, float cooldownFrac) {}
+
+    private void renderPowerIcons(GuiGraphics gui, Font font, Player player, Hero hero,
+                                  HeroEntityData data, int screenW, int screenH) {
+        List<PowerIconEntry> entries = new ArrayList<>();
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SUPER_SPEED, "SPD", data.getBool("fiskheroes:speeding"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.CONTROLLED_FLIGHT, "FLY", data.getBool("fiskheroes:flying"), null);
+        if (!hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)) {
+            addPowerIconIfPresent(entries, player, hero, data, Modifier.FLIGHT, "FLY", data.getBool("fiskheroes:flying"), null);
+        }
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.INTANGIBILITY, "PHZ", data.getBool("fiskheroes:intangible"), "fiskheroes:dyn/intangibility_cooldown");
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.INVISIBILITY, "INV", data.getBool("fiskheroes:invisible"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHADOWFORM, "SHD", data.getBool("fiskheroes:shadowform"), "fiskheroes:dyn/shadowform_cooldown");
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SIZE_MANIPULATION, "SIZ", Math.abs(data.getFloat("fiskheroes:scale") - 1.0F) > 0.05F, "fiskheroes:dyn/giant_mode_cooldown");
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.TELEKINESIS, "TK", data.getBool("fiskheroes:telekinesis"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.TELEPORTATION, "TP", data.getByte("fiskheroes:teleport_delay") > 0, null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SLOW_MOTION, "SLW", data.getBool("fiskheroes:slow_motion"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.GRAVITY_MANIPULATION, "GRV", data.getBool("fiskheroes:gravity_manip"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHIELD, "SHL", data.getBool("fiskheroes:shield"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.TENTACLES, "TNT", data.getBool("fiskheroes:tentacles_deployed"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.WALL_CRAWLING, "WLC", data.getBool("fiskheroes:wall_crawling"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.HEAT_VISION, "HV", data.getBool("fiskheroes:heat_vision"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.CHARGED_BEAM, "BM", data.getFloat("fiskheroes:beam_shooting") > 0.01F || data.getFloat("fiskheroes:beam_charge") > 0.01F, null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.ENERGY_PROJECTION, "EP", data.getBool("fiskheroes:energy_projection"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SONIC_WAVES, "SNC", data.getBool("fiskheroes:sonic_waves"), null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.LIGHTNING_CAST, "LC", data.getCooldown("lightning_cast") > 0, null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHADOWDOME, "DOM", data.getFloat("fiskheroes:lightsout_timer") > 0.01F, null);
+        addPowerIconIfPresent(entries, player, hero, data, Modifier.METAL_SKIN, "MTL", data.getBool("fiskheroes:metal_skin"), "fiskheroes:dyn/steel_cooldown");
+
+        if (entries.isEmpty()) return;
+
+        int slotW = 20;
+        int slotH = 16;
+        int gap = 2;
+        int maxShown = Math.min(entries.size(), 8);
+        int totalW = maxShown * slotW + (maxShown - 1) * gap;
+        int startX = screenW - totalW - 8;
+        int y = 8;
+
+        for (int i = 0; i < maxShown; i++) {
+            PowerIconEntry entry = entries.get(i);
+            int bx = startX + i * (slotW + gap);
+
+            // Outer frame & backing
+            gui.fill(bx, y, bx + slotW, y + slotH, 0xB8000000);
+            int borderCol;
+            int textCol;
+            if (entry.disabled) {
+                borderCol = 0xCCDD3333;
+                textCol = 0xFFFF6666;
+            } else if (entry.active) {
+                borderCol = 0xEE55FFAA;
+                textCol = 0xFFCCFFDD;
+            } else {
+                borderCol = 0x88667788;
+                textCol = 0xFFCCCCCC;
+            }
+            gui.fill(bx, y, bx + slotW, y + 1, borderCol);
+            gui.fill(bx, y + slotH - 1, bx + slotW, y + slotH, borderCol);
+            gui.fill(bx, y, bx + 1, y + slotH, borderCol);
+            gui.fill(bx + slotW - 1, y, bx + slotW, y + slotH, borderCol);
+
+            if (entry.cooldownFrac > 0.01F) {
+                int ch = Math.round((slotH - 2) * Mth.clamp(entry.cooldownFrac, 0.0F, 1.0F));
+                gui.fill(bx + 1, y + slotH - 1 - ch, bx + slotW - 1, y + slotH - 1, 0x88FF8833);
+            } else if (entry.disabled) {
+                gui.fill(bx + 1, y + 1, bx + slotW - 1, y + slotH - 1, 0x55881111);
+            } else if (entry.active) {
+                gui.fill(bx + 1, y + 1, bx + slotW - 1, y + slotH - 1, 0x4433AA66);
+            }
+
+            gui.pose().pushPose();
+            float scale = 0.65F;
+            int tw = font.width(entry.code);
+            gui.pose().translate(bx + (slotW - tw * scale) * 0.5F, y + (slotH - 7 * scale) * 0.5F + 0.5F, 0.0F);
+            gui.pose().scale(scale, scale, 1.0F);
+            gui.drawString(font, entry.code, 0, 0, textCol, true);
+            gui.pose().popPose();
+        }
+    }
+
+    private static void addPowerIconIfPresent(List<PowerIconEntry> out, Player player, Hero hero, HeroEntityData data,
+                                              Modifier mod, String code, boolean active, String cdKey) {
+        boolean hasAny = hero.getModifierEntries().anyMatch(e -> e.modifier == mod);
+        if (!hasAny) return;
+        boolean enabled = hero.hasEnabledModifier(player, mod);
+        boolean disabled = !enabled;
+        if (mod == Modifier.SUPER_SPEED && (data.hasStatusEffect("speed_dampener") || data.hasStatusEffect("speed_sickness"))) {
+            disabled = true;
+        }
+        if (mod == Modifier.INTANGIBILITY && data.hasStatusEffect("phase_suppressant")) {
+            disabled = true;
+        }
+        if (data.hasStatusEffect("tutridium") || data.hasStatusEffect("eternium")) {
+            disabled = true;
+        }
+        float cdFrac = 0.0F;
+        if (cdKey != null) {
+            cdFrac = Mth.clamp(data.getFloat(cdKey), 0.0F, 1.0F);
+        } else if (mod == Modifier.SHIELD) {
+            int sc = data.getInt("fiskheroes:shield_cooldown");
+            if (sc > 0) cdFrac = Mth.clamp(sc / 100.0F, 0.0F, 1.0F);
+        } else if (mod == Modifier.LIGHTNING_CAST) {
+            int lc = data.getCooldown("lightning_cast");
+            if (lc > 0) cdFrac = Mth.clamp(lc / 40.0F, 0.0F, 1.0F);
+        }
+        out.add(new PowerIconEntry(code, active && !disabled, disabled, cdFrac));
+    }
+
+    private void renderGenericPowerHuds(GuiGraphics gui, Hero hero, HeroEntityData data, HeroRendererSpec spec,
+                                        float partialTick, int screenW, int screenH, boolean drewHardcodedRing) {
+        float cx = screenW * 0.5F;
+        float cy = screenH * 0.5F;
+        int idx = 0;
+
+        for (Power power : hero.getPowers()) {
+            List<PowerHudDef> huds = loadPowerHudDefs(power.getName());
+            for (PowerHudDef hud : huds) {
+                idx++;
+                if (!"CIRCLE".equals(hud.type) && !"DIAL".equals(hud.type)) continue;
+
+                boolean condOk = true;
+                if (hud.conditionKey != null && !hud.conditionKey.isEmpty()) {
+                    condOk = data.getBool(hud.conditionKey) || data.getFloat(hud.conditionKey) > 0.01F;
+                }
+
+                float rawVal = hud.dataKey != null && !hud.dataKey.isEmpty()
+                        ? data.getInterpolatedFloat(hud.dataKey, partialTick)
+                        : 0.0F;
+
+                String stateKey = power.getName() + "#" + idx;
+                int rgb = resolveHudColor(hud.colorSpec, spec);
+                int r = (rgb >> 16) & 0xFF;
+                int g = (rgb >> 8) & 0xFF;
+                int b = rgb & 0xFF;
+
+                if ("CIRCLE".equals(hud.type)) {
+                    if (!condOk || rawVal <= 0.005F) continue;
+                    // Avoid double-drawing when the inner hardcoded charge ring already represents this exact DataVar
+                    if (drewHardcodedRing && isHardcodedRingKey(hud.dataKey)) continue;
+                    float frac = Mth.clamp(rawVal, 0.0F, 1.0F);
+                    float edgeAlpha = frac >= 0.999F ? 1.0F : Mth.clamp(Math.min(frac / 0.2F, (1.0F - frac) / 0.1F), 0.15F, 1.0F);
+                    int a = Math.round(edgeAlpha * 0.72F * 255.0F);
+
+                    gui.flush();
+                    Matrix4f mat = gui.pose().last().pose();
+                    RenderSystem.enableBlend();
+                    RenderSystem.defaultBlendFunc();
+                    RenderSystem.disableCull();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                    RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+                    drawRadialRingArc(mat, cx, cy, 15.5F, 20.5F, 1.0F, 64, 0, 0, 0, Math.round(edgeAlpha * 42.0F));
+                    drawRadialRingArc(mat, cx, cy, 16.0F, 20.0F, frac, 64, r, g, b, a);
+
+                    RenderSystem.enableCull();
+                    RenderSystem.disableBlend();
+                } else if ("DIAL".equals(hud.type)) {
+                    float prevFade = dialFadeState.getOrDefault(stateKey, 0.0F);
+                    float nextFade = condOk ? Math.min(1.0F, prevFade + 0.14F) : Math.max(0.0F, prevFade - 0.14F);
+                    dialFadeState.put(stateKey, nextFade);
+
+                    float prevVar = dialValueState.getOrDefault(stateKey, 0.0F);
+                    float target = Mth.clamp(rawVal, -1.0F, 1.0F);
+                    float nextVar = prevVar + (target - prevVar) / 3.0F;
+                    if (Math.abs(nextVar) < 0.001F) nextVar = 0.0F;
+                    dialValueState.put(stateKey, nextVar);
+
+                    if (nextFade <= 0.01F) continue;
+
+                    gui.flush();
+                    Matrix4f mat = gui.pose().last().pose();
+                    RenderSystem.enableBlend();
+                    RenderSystem.defaultBlendFunc();
+                    RenderSystem.disableCull();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                    RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+                    float maxDeg = 120.0F;
+                    float innerR = 16.0F;
+                    float outerR = 26.0F;
+                    // Track arc centered at top (-90 deg) from -120..+120 deg
+                    drawAngleRangeArc(mat, cx, cy, innerR, outerR, -90.0F - maxDeg, -90.0F + maxDeg,
+                            0, 0, 0, Math.round(nextFade * 0.18F * 255.0F));
+                    // Active arc from top (-90 deg) to (-90 + maxDeg * nextVar)
+                    float endDeg = -90.0F + maxDeg * nextVar;
+                    float a0 = Math.min(-90.0F, endDeg);
+                    float a1 = Math.max(-90.0F, endDeg);
+                    if (a1 - a0 > 0.5F) {
+                        drawAngleRangeArc(mat, cx, cy, innerR, outerR, a0, a1,
+                                r, g, b, Math.round(nextFade * 0.72F * 255.0F));
+                    }
+                    // Needle indicator tick
+                    drawAngleRangeArc(mat, cx, cy, innerR - 0.5F, outerR + 1.5F, endDeg - 2.0F, endDeg + 2.0F,
+                            0, 0, 0, Math.round(nextFade * 0.65F * 255.0F));
+
+                    RenderSystem.enableCull();
+                    RenderSystem.disableBlend();
+                }
+            }
+        }
+    }
+
+    private static boolean isHardcodedRingKey(String key) {
+        if (key == null) return false;
+        String k = key.toLowerCase(Locale.ROOT);
+        return k.endsWith("beam_charge") || k.endsWith("energy_charge") || k.endsWith("cryo_charge") || k.endsWith("aimed_timer");
+    }
+
+    private static int resolveHudColor(String colorSpec, HeroRendererSpec spec) {
+        if (colorSpec == null || colorSpec.isEmpty()) return 0xFF4444;
+        String trimmed = colorSpec.trim();
+        if (trimmed.startsWith("0x") || trimmed.startsWith("0X") || trimmed.startsWith("#")) {
+            String hex = trimmed.startsWith("#") ? trimmed.substring(1) : trimmed.substring(2);
+            try {
+                return Integer.parseInt(hex, 16) & 0xFFFFFF;
+            } catch (NumberFormatException ignored) {}
+        }
+        if (spec != null) {
+            return spec.getBeamColor(trimmed, 0xFF4444);
+        }
+        return 0xFF4444;
+    }
+
+    private static List<PowerHudDef> loadPowerHudDefs(String powerId) {
+        if (powerId == null || powerId.isEmpty()) return Collections.emptyList();
+        return POWER_HUD_CACHE.computeIfAbsent(powerId.toLowerCase(Locale.ROOT), key -> {
+            try {
+                int colon = key.indexOf(':');
+                String domain = colon > 0 ? key.substring(0, colon) : "fiskheroes";
+                String path = colon > 0 ? key.substring(colon + 1) : key;
+                if (path.endsWith(".json")) path = path.substring(0, path.length() - 5);
+                String json = HeroPackResourceIndex.INSTANCE.readString(domain, "data/powers/" + path + ".json");
+                if (json == null) return Collections.emptyList();
+                JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+                if (!root.has("hud") || !root.get("hud").isJsonArray()) return Collections.emptyList();
+                JsonArray arr = root.getAsJsonArray("hud");
+                List<PowerHudDef> out = new ArrayList<>();
+                for (JsonElement el : arr) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject obj = el.getAsJsonObject();
+                    String type = obj.has("type") && obj.get("type").isJsonPrimitive()
+                            ? obj.get("type").getAsString().toUpperCase(Locale.ROOT) : "";
+                    String dataKey = obj.has("data") && obj.get("data").isJsonPrimitive()
+                            ? obj.get("data").getAsString() : null;
+                    String condKey = obj.has("condition") && obj.get("condition").isJsonPrimitive()
+                            ? obj.get("condition").getAsString() : null;
+                    String color = obj.has("color") && obj.get("color").isJsonPrimitive()
+                            ? obj.get("color").getAsString() : null;
+                    out.add(new PowerHudDef(type, dataKey, condKey, color));
+                }
+                return out;
+            } catch (Throwable ignored) {
+                return Collections.emptyList();
+            }
+        });
+    }
+
+    private static void drawAngleRangeArc(Matrix4f mat, float cx, float cy, float innerR, float outerR,
+                                          float startDeg, float endDeg, int r, int g, int b, int a) {
+        if (endDeg <= startDeg || a <= 0) return;
+        int segs = Math.max(2, Math.round((endDeg - startDeg) / 4.0F));
+        BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION_COLOR);
+        for (int i = 0; i <= segs; i++) {
+            float deg = startDeg + ((endDeg - startDeg) * i / segs);
+            float rad = (float) Math.toRadians(deg);
+            float cos = Mth.cos(rad);
+            float sin = Mth.sin(rad);
+            buf.addVertex(mat, cx + cos * outerR, cy + sin * outerR, 0.0F).setColor(r, g, b, a);
+            buf.addVertex(mat, cx + cos * innerR, cy + sin * innerR, 0.0F).setColor(r, g, b, a);
+        }
+        MeshData mesh = buf.build();
+        if (mesh != null) {
+            BufferUploader.drawWithShader(mesh);
+        }
     }
 
     private void renderSpeedBars(GuiGraphics gui, Minecraft mc, Font font, Player player, Hero hero,
@@ -627,8 +994,8 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
     }
 
-    private void renderCrosshairChargeRing(GuiGraphics gui, HeroEntityData data, HeroRendererSpec spec,
-                                           float partialTick, int screenW, int screenH) {
+    private boolean renderCrosshairChargeRing(GuiGraphics gui, HeroEntityData data, HeroRendererSpec spec,
+                                              float partialTick, int screenW, int screenH) {
         float beamShooting = data.getInterpolatedFloat("fiskheroes:beam_shooting", partialTick);
         float beamCharge = data.getInterpolatedFloat("fiskheroes:beam_charge", partialTick);
         float energyCharge = data.getInterpolatedFloat("fiskheroes:energy_charge", partialTick);
@@ -682,7 +1049,9 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
 
             RenderSystem.enableCull();
             RenderSystem.disableBlend();
+            return true;
         }
+        return false;
     }
 
     private static void drawRadialRingArc(Matrix4f mat, float cx, float cy, float innerR, float outerR,

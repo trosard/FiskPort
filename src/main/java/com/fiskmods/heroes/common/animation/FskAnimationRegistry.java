@@ -74,101 +74,153 @@ public enum FskAnimationRegistry {
                     JsonElement inputsEl = obj.get("inputs");
                     JsonElement seqEl = obj.get("sequence");
                     if (inputsEl != null && !inputsEl.isJsonNull()) {
-                        List<String> inputKeys = new ArrayList<>();
+                        // Parse inputs map: key -> list of .fsk script identifiers (concatenated per input key)
+                        Map<String, List<String>> inputsByKey = new LinkedHashMap<>();
+                        boolean inputError = false;
                         if (inputsEl.isJsonArray()) {
+                            List<String> defList = new ArrayList<>();
                             for (JsonElement el : inputsEl.getAsJsonArray()) {
                                 if (el != null && el.isJsonPrimitive()) {
-                                    inputKeys.add(el.getAsString());
+                                    String s = el.getAsString();
+                                    if (s.toLowerCase(Locale.ROOT).endsWith(".anim.json")) {
+                                        errors.add(key + ": cannot reference anim.json as input: " + s);
+                                        inputError = true;
+                                        break;
+                                    }
+                                    defList.add(s);
                                 }
+                            }
+                            if (!defList.isEmpty()) {
+                                inputsByKey.put("DEFAULT", defList);
                             }
                         } else if (inputsEl.isJsonObject()) {
-                            // Sequenced animation map: {"0": "domain:part1", "1": "domain:part2"}
-                            Map<Double, String> ordered = new TreeMap<>();
-                            List<String> unordered = new ArrayList<>();
+                            // Supports string-valued entries {"0": "domain:part1"} and array-valued entries {"A": ["file1", "file2"]}
+                            Map<Double, Map.Entry<String, List<String>>> numericOrdered = new TreeMap<>();
+                            List<Map.Entry<String, List<String>>> nonNumeric = new ArrayList<>();
                             for (Map.Entry<String, JsonElement> ie : inputsEl.getAsJsonObject().entrySet()) {
-                                if (ie.getValue() != null && ie.getValue().isJsonPrimitive()) {
+                                String inpName = ie.getKey();
+                                JsonElement val = ie.getValue();
+                                List<String> files = new ArrayList<>();
+                                if (val != null && val.isJsonPrimitive()) {
+                                    String s = val.getAsString();
+                                    if (s.toLowerCase(Locale.ROOT).endsWith(".anim.json")) {
+                                        errors.add(key + ": cannot reference anim.json as input: " + s);
+                                        inputError = true;
+                                        break;
+                                    }
+                                    files.add(s);
+                                } else if (val != null && val.isJsonArray()) {
+                                    for (JsonElement fe : val.getAsJsonArray()) {
+                                        if (fe != null && fe.isJsonPrimitive()) {
+                                            String s = fe.getAsString();
+                                            if (s.toLowerCase(Locale.ROOT).endsWith(".anim.json")) {
+                                                errors.add(key + ": cannot reference anim.json as input: " + s);
+                                                inputError = true;
+                                                break;
+                                            }
+                                            files.add(s);
+                                        }
+                                    }
+                                    if (inputError) break;
+                                }
+                                if (!files.isEmpty()) {
+                                    Map.Entry<String, List<String>> pair = new AbstractMap.SimpleEntry<>(inpName, files);
                                     try {
-                                        ordered.put(Double.parseDouble(ie.getKey()), ie.getValue().getAsString());
+                                        numericOrdered.put(Double.parseDouble(inpName), pair);
                                     } catch (NumberFormatException nfe) {
-                                        unordered.add(ie.getValue().getAsString());
+                                        nonNumeric.add(pair);
                                     }
                                 }
                             }
-                            inputKeys.addAll(ordered.values());
-                            inputKeys.addAll(unordered);
+                            for (Map.Entry<String, List<String>> pair : numericOrdered.values()) {
+                                inputsByKey.put(pair.getKey(), pair.getValue());
+                            }
+                            for (Map.Entry<String, List<String>> pair : nonNumeric) {
+                                inputsByKey.put(pair.getKey(), pair.getValue());
+                            }
                         }
-                        if (!inputKeys.isEmpty()) {
-                            // Check optional "sequence" timing block (maps stage index/key -> [start, end] or weight)
-                            Map<Integer, double[]> seqWindows = new LinkedHashMap<>();
-                            if (seqEl != null && seqEl.isJsonArray()) {
-                                JsonArray seqArr = seqEl.getAsJsonArray();
-                                double cursor = 0.0;
-                                double total = 0.0;
-                                for (JsonElement se : seqArr) {
-                                    if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
-                                        total += Math.max(0.0, se.getAsDouble());
+
+                        if (!inputError && !inputsByKey.isEmpty()) {
+                            // Resolve and concatenate raw .fsk source for each input key
+                            Map<String, String> resolvedInputs = new LinkedHashMap<>();
+                            boolean ok = true;
+                            for (Map.Entry<String, List<String>> inp : inputsByKey.entrySet()) {
+                                StringBuilder partSrc = new StringBuilder();
+                                for (String rawFile : inp.getValue()) {
+                                    String inpKey = normalizeKey(rawFile);
+                                    String src = rawSources.get(inpKey);
+                                    if (src == null) {
+                                        errors.add(key + ": missing input " + inpKey);
+                                        ok = false;
+                                        break;
                                     }
+                                    partSrc.append(src).append('\n');
                                 }
-                                if (total > 0.0) {
-                                    for (int i = 0; i < seqArr.size(); i++) {
-                                        JsonElement se = seqArr.get(i);
-                                        if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
-                                            double w = Math.max(0.0, se.getAsDouble()) / total;
-                                            seqWindows.put(i, new double[]{cursor, cursor + w});
-                                            cursor += w;
-                                        }
-                                    }
-                                }
-                            } else if (seqEl != null && seqEl.isJsonObject()) {
-                                for (Map.Entry<String, JsonElement> se : seqEl.getAsJsonObject().entrySet()) {
-                                    try {
-                                        int idx = Integer.parseInt(se.getKey());
-                                        if (se.getValue().isJsonArray()) {
-                                            JsonArray arr = se.getValue().getAsJsonArray();
-                                            if (arr.size() >= 2) {
-                                                seqWindows.put(idx, new double[]{arr.get(0).getAsDouble(), arr.get(1).getAsDouble()});
-                                            }
-                                        }
-                                    } catch (NumberFormatException ignored) {}
-                                }
+                                if (!ok) break;
+                                resolvedInputs.put(inp.getKey(), partSrc.toString());
                             }
 
-                            StringBuilder combined = new StringBuilder();
-                            boolean hasWindows = !seqWindows.isEmpty();
-                            if (hasWindows) {
-                                combined.append("{_seq_orig_data} = {data}\n");
-                            }
-                            boolean ok = true;
-                            for (int i = 0; i < inputKeys.size(); i++) {
-                                String rawInp = inputKeys.get(i);
-                                String inpKey = normalizeKey(rawInp);
-                                String src = rawSources.get(inpKey);
-                                if (src == null) {
-                                    errors.add(key + ": missing input " + inpKey);
-                                    ok = false;
-                                    break;
-                                }
-                                double[] win = seqWindows.get(i);
-                                if (win != null && win[1] > win[0]) {
-                                    String span = String.format(Locale.ROOT, "%.6f", win[1] - win[0]);
-                                    String start = String.format(Locale.ROOT, "%.6f", win[0]);
-                                    combined.append("{data} = clamp(({_seq_orig_data} - ").append(start).append(") / ").append(span).append(", 0.0, 1.0)\n");
-                                    combined.append(src).append('\n');
-                                } else {
-                                    if (hasWindows) {
-                                        combined.append("{data} = {_seq_orig_data}\n");
-                                    }
-                                    combined.append(src).append('\n');
-                                }
-                            }
                             if (ok) {
-                                String finalSrc = combined.toString();
-                                Script script = Compiler.compile(finalSrc);
-                                compiled.put(key, script);
-                                rawSources.put(key, finalSrc);
-                                if (key.endsWith(".anim.json")) {
-                                    String shortKey = key.substring(0, key.length() - ".anim.json".length());
-                                    compiled.put(shortKey, script);
+                                List<SeqEntry> seqEntries = parseSequenceEntries(seqEl, resolvedInputs);
+                                StringBuilder combined = new StringBuilder();
+                                if (!seqEntries.isEmpty()) {
+                                    // Save originals for every data index referenced by the sequence
+                                    Set<Integer> remappedIndices = new LinkedHashSet<>();
+                                    for (SeqEntry se : seqEntries) {
+                                        if (se.remaps) {
+                                            remappedIndices.add(se.index);
+                                        }
+                                    }
+                                    for (int idx : remappedIndices) {
+                                        if (idx == 0) {
+                                            combined.append("{_seq_orig_data} = {data}\n");
+                                        } else {
+                                            combined.append("{_seq_orig_data_").append(idx).append("} = {data_").append(idx).append("}\n");
+                                        }
+                                    }
+
+                                    boolean anyIncluded = false;
+                                    for (SeqEntry se : seqEntries) {
+                                        String src = resolvedInputs.get(se.inputKey);
+                                        if (src == null) {
+                                            errors.add(key + ": sequence references unknown input key '" + se.inputKey + "'");
+                                            ok = false;
+                                            break;
+                                        }
+                                        // Restore / remap all tracked indices for this sequence entry
+                                        for (int idx : remappedIndices) {
+                                            if (idx == se.index && se.remaps) {
+                                                appendRemap(combined, idx, se.min, se.max);
+                                            } else if (idx == 0) {
+                                                combined.append("{data} = {_seq_orig_data}\n");
+                                                combined.append("{data_0} = {_seq_orig_data}\n");
+                                            } else {
+                                                combined.append("{data_").append(idx).append("} = {_seq_orig_data_").append(idx).append("}\n");
+                                            }
+                                        }
+                                        combined.append(src).append('\n');
+                                        anyIncluded = true;
+                                    }
+                                    if (!anyIncluded && ok) {
+                                        for (String src : resolvedInputs.values()) {
+                                            combined.append(src).append('\n');
+                                        }
+                                    }
+                                } else {
+                                    for (String src : resolvedInputs.values()) {
+                                        combined.append(src).append('\n');
+                                    }
+                                }
+
+                                if (ok) {
+                                    String finalSrc = combined.toString();
+                                    Script script = Compiler.compile(finalSrc);
+                                    compiled.put(key, script);
+                                    rawSources.put(key, finalSrc);
+                                    if (key.endsWith(".anim.json")) {
+                                        String shortKey = key.substring(0, key.length() - ".anim.json".length());
+                                        compiled.put(shortKey, script);
+                                    }
                                 }
                             }
                         }
@@ -185,6 +237,148 @@ public enum FskAnimationRegistry {
         FiskHeroes.LOGGER.info("Compiled {} FiskHeroes .fsk/.anim.json animation script(s) ({} error(s))",
                 compiled.size(), errors.size());
         return compiled.size();
+    }
+
+    private record SeqEntry(String inputKey, int index, double min, double max, boolean remaps) {}
+
+    private static List<SeqEntry> parseSequenceEntries(JsonElement seqEl, Map<String, String> resolvedInputs) {
+        List<SeqEntry> out = new ArrayList<>();
+        if (seqEl == null || seqEl.isJsonNull()) {
+            return out;
+        }
+        if (seqEl.isJsonPrimitive() && seqEl.getAsJsonPrimitive().isString()) {
+            String seqKey = seqEl.getAsString();
+            if (resolvedInputs.containsKey(seqKey)) {
+                out.add(new SeqEntry(seqKey, 0, 0.0, 1.0, false));
+            }
+            // If "DEFAULT" (or unknown string with no matching key), fall back cleanly to running all inputs
+            return out;
+        }
+        if (seqEl.isJsonArray()) {
+            JsonArray arr = seqEl.getAsJsonArray();
+            boolean hasObjects = false;
+            boolean hasNumbers = false;
+            for (JsonElement se : arr) {
+                if (se != null && se.isJsonObject()) {
+                    hasObjects = true;
+                } else if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
+                    hasNumbers = true;
+                }
+            }
+            if (hasObjects) {
+                // 1.7.10 AnimationSequence object-array format:
+                // [{"input": "0", "data": {"index": 0, "range": [0.0, 0.4]}}, ...]
+                for (JsonElement se : arr) {
+                    if (se == null || !se.isJsonObject()) continue;
+                    JsonObject so = se.getAsJsonObject();
+                    JsonElement inpEl = so.get("input");
+                    if (inpEl == null || !inpEl.isJsonPrimitive()) continue;
+                    String inpKey = inpEl.getAsString();
+                    int index = 0;
+                    double min = 0.0;
+                    double max = 1.0;
+                    JsonElement dataEl = so.get("data");
+                    if (dataEl != null && dataEl.isJsonObject()) {
+                        JsonObject dataObj = dataEl.getAsJsonObject();
+                        JsonElement idxEl = dataObj.get("index");
+                        if (idxEl != null && idxEl.isJsonPrimitive() && idxEl.getAsJsonPrimitive().isNumber()) {
+                            index = (int) idxEl.getAsDouble();
+                        }
+                        JsonElement rangeEl = dataObj.get("range");
+                        if (rangeEl != null && rangeEl.isJsonArray()) {
+                            JsonArray rArr = rangeEl.getAsJsonArray();
+                            if (rArr.size() >= 1 && rArr.get(0).isJsonPrimitive()) {
+                                min = rArr.get(0).getAsDouble();
+                            }
+                            if (rArr.size() >= 2 && rArr.get(1).isJsonPrimitive()) {
+                                max = rArr.get(1).getAsDouble();
+                            }
+                        }
+                    }
+                    boolean remaps = (min != 0.0 || max != 1.0);
+                    out.add(new SeqEntry(inpKey, index, min, max, remaps));
+                }
+                return out;
+            }
+            if (hasNumbers) {
+                // Backwards-compatible numeric weight array: [w0, w1, ...]
+                List<String> keys = new ArrayList<>(resolvedInputs.keySet());
+                double total = 0.0;
+                for (JsonElement se : arr) {
+                    if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
+                        total += Math.max(0.0, se.getAsDouble());
+                    }
+                }
+                if (total > 0.0) {
+                    double cursor = 0.0;
+                    int count = Math.min(arr.size(), keys.size());
+                    for (int i = 0; i < count; i++) {
+                        JsonElement se = arr.get(i);
+                        if (se != null && se.isJsonPrimitive() && se.getAsJsonPrimitive().isNumber()) {
+                            double w = Math.max(0.0, se.getAsDouble()) / total;
+                            out.add(new SeqEntry(keys.get(i), 0, cursor, cursor + w, w > 0.0));
+                            cursor += w;
+                        } else {
+                            out.add(new SeqEntry(keys.get(i), 0, 0.0, 1.0, false));
+                        }
+                    }
+                    for (int i = count; i < keys.size(); i++) {
+                        out.add(new SeqEntry(keys.get(i), 0, 0.0, 1.0, false));
+                    }
+                }
+                return out;
+            }
+        } else if (seqEl.isJsonObject()) {
+            // Backwards-compatible object map: {"0": [min, max], "1": [min, max]}
+            List<String> keys = new ArrayList<>(resolvedInputs.keySet());
+            JsonObject seqObj = seqEl.getAsJsonObject();
+            Map<Integer, double[]> byIndex = new LinkedHashMap<>();
+            Map<String, double[]> byName = new LinkedHashMap<>();
+            for (Map.Entry<String, JsonElement> se : seqObj.entrySet()) {
+                if (!se.getValue().isJsonArray()) continue;
+                JsonArray arr = se.getValue().getAsJsonArray();
+                if (arr.size() < 2) continue;
+                double[] win = new double[]{arr.get(0).getAsDouble(), arr.get(1).getAsDouble()};
+                if (resolvedInputs.containsKey(se.getKey())) {
+                    byName.put(se.getKey(), win);
+                }
+                try {
+                    byIndex.put(Integer.parseInt(se.getKey()), win);
+                } catch (NumberFormatException ignored) {}
+            }
+            for (int i = 0; i < keys.size(); i++) {
+                String k = keys.get(i);
+                double[] win = byName.containsKey(k) ? byName.get(k) : byIndex.get(i);
+                if (win != null && win[1] > win[0]) {
+                    out.add(new SeqEntry(k, 0, win[0], win[1], true));
+                } else {
+                    out.add(new SeqEntry(k, 0, 0.0, 1.0, false));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void appendRemap(StringBuilder sb, int index, double min, double max) {
+        String origVar = index == 0 ? "{_seq_orig_data}" : "{_seq_orig_data_" + index + "}";
+        String expr;
+        // Pre-compute into {_seq_tmp} because Script.compileArray expects single-token comma-separated arguments.
+        if (max > min) {
+            String start = String.format(Locale.ROOT, "%.6f", min);
+            String span = String.format(Locale.ROOT, "%.6f", max - min);
+            sb.append("{_seq_tmp} = (").append(origVar).append(" - ").append(start).append(") / ").append(span).append('\n');
+            expr = "clamp({_seq_tmp}, 0.0, 1.0)";
+        } else {
+            String threshold = String.format(Locale.ROOT, "%.6f", min);
+            sb.append("{_seq_tmp} = ").append(origVar).append(" >= ").append(threshold).append('\n');
+            expr = "if({_seq_tmp}, 1.0, 0.0)";
+        }
+        if (index == 0) {
+            sb.append("{data} = ").append(expr).append('\n');
+            sb.append("{data_0} = ").append(expr).append('\n');
+        } else {
+            sb.append("{data_").append(index).append("} = ").append(expr).append('\n');
+        }
     }
 
     public static String normalizeKey(String id) {

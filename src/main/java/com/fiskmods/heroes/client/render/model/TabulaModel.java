@@ -55,8 +55,10 @@ public class TabulaModel {
     private final JsonObject modelJson;
 
     private ModelPart bakedRoot;
+    private ModelPart mirroredRoot;
     private int cubeCount = -1;
     private final List<ModelPart> allBakedParts = new ArrayList<>();
+    private final List<ModelPart> mirroredBakedParts = new ArrayList<>();
     private final Map<String, List<ModelPart>> partsByName = new LinkedHashMap<>();
     private final Map<String, float[]> partBaseOffsets = new LinkedHashMap<>();
     private final Map<ModelPart, float[]> partBaseScales = new IdentityHashMap<>();
@@ -169,18 +171,7 @@ public class TabulaModel {
         int[] counters = new int[]{0, 0}; // [0] = unique part counter, [1] = visible box/cube counter
         List<PartNode> tree = new ArrayList<>();
 
-        if (isV5Json(modelJson)) {
-            if (modelJson.has("parts") && modelJson.get("parts").isJsonArray()) {
-                addV5Parts(root, modelJson.getAsJsonArray("parts"), counters, tree);
-            }
-        } else {
-            if (modelJson.has("cubes") && modelJson.get("cubes").isJsonArray()) {
-                addV2Cubes(root, modelJson.getAsJsonArray("cubes"), counters, tree);
-            }
-            if (modelJson.has("cubeGroups") && modelJson.get("cubeGroups").isJsonArray()) {
-                addV2Groups(root, modelJson.getAsJsonArray("cubeGroups"), counters, tree);
-            }
-        }
+        buildTree(root, counters, tree, false);
 
         ModelPart baked = LayerDefinition.create(mesh, textureWidth, textureHeight).bakeRoot();
         this.cubeCount = counters[1];
@@ -188,34 +179,66 @@ public class TabulaModel {
         this.partsByName.clear();
         this.partBaseOffsets.clear();
         this.partBaseScales.clear();
-        indexBakedTree(baked, tree);
+        indexBakedTree(baked, tree, this.allBakedParts, true);
         return baked;
     }
 
-    private void indexBakedTree(ModelPart parent, List<PartNode> nodes) {
+    private synchronized ModelPart getMirroredRoot() {
+        getRoot();
+        if (mirroredRoot == null) {
+            MeshDefinition mesh = new MeshDefinition();
+            PartDefinition root = mesh.getRoot();
+            int[] counters = new int[]{0, 0};
+            List<PartNode> tree = new ArrayList<>();
+            buildTree(root, counters, tree, true);
+            mirroredRoot = LayerDefinition.create(mesh, textureWidth, textureHeight).bakeRoot();
+            mirroredBakedParts.clear();
+            indexBakedTree(mirroredRoot, tree, mirroredBakedParts, false);
+        }
+        return mirroredRoot;
+    }
+
+    private void buildTree(PartDefinition root, int[] counters, List<PartNode> tree, boolean inverted) {
+        if (isV5Json(modelJson)) {
+            if (modelJson.has("parts") && modelJson.get("parts").isJsonArray()) {
+                addV5Parts(root, modelJson.getAsJsonArray("parts"), counters, tree, inverted);
+            }
+        } else {
+            if (modelJson.has("cubes") && modelJson.get("cubes").isJsonArray()) {
+                addV2Cubes(root, modelJson.getAsJsonArray("cubes"), counters, tree, inverted);
+            }
+            if (modelJson.has("cubeGroups") && modelJson.get("cubeGroups").isJsonArray()) {
+                addV2Groups(root, modelJson.getAsJsonArray("cubeGroups"), counters, tree, inverted);
+            }
+        }
+    }
+
+    private void indexBakedTree(ModelPart parent, List<PartNode> nodes, List<ModelPart> outList, boolean indexNames) {
         for (PartNode node : nodes) {
             if (!parent.hasChild(node.uniqueName())) continue;
             ModelPart part = parent.getChild(node.uniqueName());
             part.xScale = node.scaleX();
             part.yScale = node.scaleY();
             part.zScale = node.scaleZ();
-            if (node.scaleX() != 1.0F || node.scaleY() != 1.0F || node.scaleZ() != 1.0F) {
-                partBaseScales.put(part, new float[]{node.scaleX(), node.scaleY(), node.scaleZ()});
-            }
-            allBakedParts.add(part);
-            if (node.baseName() != null && !node.baseName().isEmpty()) {
-                partsByName.computeIfAbsent(node.baseName(), k -> new ArrayList<>()).add(part);
-                partBaseOffsets.putIfAbsent(node.baseName(), new float[]{node.rotPX(), node.rotPY(), node.rotPZ()});
+            outList.add(part);
+            if (indexNames) {
+                if (node.scaleX() != 1.0F || node.scaleY() != 1.0F || node.scaleZ() != 1.0F) {
+                    partBaseScales.put(part, new float[]{node.scaleX(), node.scaleY(), node.scaleZ()});
+                }
+                if (node.baseName() != null && !node.baseName().isEmpty()) {
+                    partsByName.computeIfAbsent(node.baseName(), k -> new ArrayList<>()).add(part);
+                    partBaseOffsets.putIfAbsent(node.baseName(), new float[]{node.rotPX(), node.rotPY(), node.rotPZ()});
+                }
             }
             if (!node.children().isEmpty()) {
-                indexBakedTree(part, node.children());
+                indexBakedTree(part, node.children(), outList, indexNames);
             }
         }
     }
 
     // --- Tabula v5 ("parts" / "boxes") ---
 
-    private void addV5Parts(PartDefinition parent, JsonArray parts, int[] counters, List<PartNode> outNodes) {
+    private void addV5Parts(PartDefinition parent, JsonArray parts, int[] counters, List<PartNode> outNodes, boolean inverted) {
         for (JsonElement el : parts) {
             if (!el.isJsonObject()) continue;
             JsonObject p = el.getAsJsonObject();
@@ -234,6 +257,13 @@ public class TabulaModel {
             boolean mirror = getBoolean(p, "mirror", false);
             boolean showModel = getBoolean(p, "showModel", true);
 
+            if (inverted) {
+                rotPX = -rotPX;
+                rotAY = -rotAY;
+                rotAZ = -rotAZ;
+                mirror = !mirror;
+            }
+
             CubeListBuilder builder = CubeListBuilder.create();
             if (showModel && p.has("boxes") && p.get("boxes").isJsonArray()) {
                 for (JsonElement be : p.getAsJsonArray("boxes")) {
@@ -251,6 +281,10 @@ public class TabulaModel {
                     float expandY = getFloat(box, "expandY", 0.0F);
                     float expandZ = getFloat(box, "expandZ", 0.0F);
 
+                    if (inverted) {
+                        posX = -(dimX + posX);
+                    }
+
                     builder.texOffs(bTexOffX, bTexOffY).mirror(mirror)
                             .addBox(posX, posY, posZ, dimX, dimY, dimZ, new CubeDeformation(expandX, expandY, expandZ));
                     counters[1]++;
@@ -265,7 +299,7 @@ public class TabulaModel {
 
             List<PartNode> childNodes = new ArrayList<>();
             if (showModel && p.has("children") && p.get("children").isJsonArray()) {
-                addV5Parts(child, p.getAsJsonArray("children"), counters, childNodes);
+                addV5Parts(child, p.getAsJsonArray("children"), counters, childNodes, inverted);
             }
             outNodes.add(new PartNode(uniqueName, baseName, rotPX, rotPY, rotPZ, 1.0F, 1.0F, 1.0F, childNodes));
         }
@@ -273,20 +307,20 @@ public class TabulaModel {
 
     // --- Tabula v2 ("cubes" / "cubeGroups") ---
 
-    private void addV2Groups(PartDefinition parent, JsonArray groups, int[] counters, List<PartNode> outNodes) {
+    private void addV2Groups(PartDefinition parent, JsonArray groups, int[] counters, List<PartNode> outNodes, boolean inverted) {
         for (JsonElement el : groups) {
             if (!el.isJsonObject()) continue;
             JsonObject g = el.getAsJsonObject();
             if (g.has("cubes") && g.get("cubes").isJsonArray()) {
-                addV2Cubes(parent, g.getAsJsonArray("cubes"), counters, outNodes);
+                addV2Cubes(parent, g.getAsJsonArray("cubes"), counters, outNodes, inverted);
             }
             if (g.has("cubeGroups") && g.get("cubeGroups").isJsonArray()) {
-                addV2Groups(parent, g.getAsJsonArray("cubeGroups"), counters, outNodes);
+                addV2Groups(parent, g.getAsJsonArray("cubeGroups"), counters, outNodes, inverted);
             }
         }
     }
 
-    private void addV2Cubes(PartDefinition parent, JsonArray cubes, int[] counters, List<PartNode> outNodes) {
+    private void addV2Cubes(PartDefinition parent, JsonArray cubes, int[] counters, List<PartNode> outNodes, boolean inverted) {
         for (JsonElement el : cubes) {
             if (!el.isJsonObject()) continue;
             JsonObject c = el.getAsJsonObject();
@@ -303,6 +337,14 @@ public class TabulaModel {
             float mcScale = getFloat(c, "mcScale", 0.0F);
             boolean hidden = getBoolean(c, "hidden", false);
 
+            if (inverted) {
+                off[0] = -(dims[0] + off[0]);
+                pos[0] = -pos[0];
+                rot[1] = -rot[1];
+                rot[2] = -rot[2];
+                txMirror = !txMirror;
+            }
+
             CubeListBuilder builder = CubeListBuilder.create();
             if (!hidden) {
                 builder.texOffs(txOff[0], txOff[1]).mirror(txMirror)
@@ -317,7 +359,7 @@ public class TabulaModel {
 
             List<PartNode> childNodes = new ArrayList<>();
             if (c.has("children") && c.get("children").isJsonArray()) {
-                addV2Cubes(child, c.getAsJsonArray("children"), counters, childNodes);
+                addV2Cubes(child, c.getAsJsonArray("children"), counters, childNodes, inverted);
             }
             outNodes.add(new PartNode(uniqueName, baseName, pos[0], pos[1], pos[2], sc[0], sc[1], sc[2], childNodes));
         }
@@ -433,9 +475,6 @@ public class TabulaModel {
                 for (int i = 0; i < data.slots.length; i++) {
                     script.assign("data_" + i, data.slots[i]);
                 }
-            }
-            if (entity != null && (data == null || !data.isSlotLoaded(2))) {
-                script.assign("data_2", entityScale);
             }
             script.assign("limbSwing", limbSwing);
             script.assign("limbSwingAmount", limbSwingAmount);
@@ -555,6 +594,36 @@ public class TabulaModel {
             poseStack.scale(scaleX, scaleY, scaleZ);
         }
         getRoot().render(poseStack, vc, packedLight, packedOverlay, color);
+        poseStack.popPose();
+    }
+
+    /**
+     * Renders a geometrically mirrored copy of this Tabula model matching 1.7.10 {@code TblCube.invert()}
+     * / {@code Tbl5Part.invert()} (flips X positions/offsets, negates Y/Z rotations, and toggles UV mirroring)
+     * without applying negative scale so backface culling and normals remain outward-facing.
+     */
+    public void renderMirrored(PoseStack poseStack, VertexConsumer vc, int packedLight, int packedOverlay, int color) {
+        ModelPart mRoot = getMirroredRoot();
+        int count = Math.min(allBakedParts.size(), mirroredBakedParts.size());
+        for (int i = 0; i < count; i++) {
+            ModelPart src = allBakedParts.get(i);
+            ModelPart dst = mirroredBakedParts.get(i);
+            dst.x = -src.x;
+            dst.y = src.y;
+            dst.z = src.z;
+            dst.xRot = src.xRot;
+            dst.yRot = -src.yRot;
+            dst.zRot = -src.zRot;
+            dst.xScale = src.xScale;
+            dst.yScale = src.yScale;
+            dst.zScale = src.zScale;
+            dst.visible = src.visible;
+        }
+        poseStack.pushPose();
+        if (scaleX != 1.0F || scaleY != 1.0F || scaleZ != 1.0F) {
+            poseStack.scale(scaleX, scaleY, scaleZ);
+        }
+        mRoot.render(poseStack, vc, packedLight, packedOverlay, color);
         poseStack.popPose();
     }
 

@@ -1,11 +1,20 @@
 package com.fiskmods.heroes.common.data;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.pack.accessor.JSDataManager;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class DataVarRegistry {
+    public static final Set<String> LEGACY_VIRTUAL_ALIASES = Set.of(
+            "fiskheroes:shooting",
+            "fiskheroes:shooting_timer",
+            "fiskheroes:glide_flying_timer",
+            "fiskheroes:ticks_since_gliding",
+            "fiskheroes:ticks_gliding"
+    );
+
     public enum VarType {
         BOOLEAN(Boolean.FALSE),
         BYTE((byte) 0),
@@ -16,7 +25,7 @@ public class DataVarRegistry {
         FLOAT_INTERP(0.0F),
         DOUBLE(0.0),
         DOUBLE_INTERP(0.0),
-        STRING(""),
+        STRING(null),
         COMPOUND_TAG(null),
         TAG_LIST(null),
         COORDS(null);
@@ -44,168 +53,175 @@ public class DataVarRegistry {
 
     private static void registerBuiltins() {
         // Core speedster & movement vars
-        reg("speed", VarType.BYTE, (byte) 4, false);
-        reg("speed_experience_level", VarType.BYTE, (byte) 0, false);
-        reg("speed_experience_total", VarType.INTEGER, 0, false);
-        reg("speed_experience_bar", VarType.FLOAT, 0.0F, false);
-        reg("speed_level_up_cooldown", VarType.INTEGER, 0, false);
-        reg("treadmill_decreasing", VarType.BOOLEAN, true, false);
-        reg("speeding", VarType.BOOLEAN, false, true);
-        reg("slow_motion", VarType.BOOLEAN, false, true);
-        reg("speed_sprinting", VarType.BOOLEAN, false, true);
-        reg("moving", VarType.BOOLEAN, false, false);
+        reg("speed", VarType.BYTE, (byte) 4, false, true);
+        reg("speed_experience_level", VarType.BYTE, (byte) 0, false, false);
+        reg("speed_experience_total", VarType.INTEGER, 0, false, false);
+        reg("speed_experience_bar", VarType.FLOAT, 0.0F, false, false);
+        reg("speed_level_up_cooldown", VarType.INTEGER, 0, false, false);
+        reg("treadmill_decreasing", VarType.BOOLEAN, true, false, false);
+        reg("speeding", VarType.BOOLEAN, false, false, true);
+        reg("slow_motion", VarType.BOOLEAN, false, true, true);
+        reg("speed_sprinting", VarType.BOOLEAN, false, true, true);
+        reg("moving", VarType.BOOLEAN, false, false, true);
 
         // Toggle & power state booleans
-        reg("intangible", VarType.BOOLEAN, false, true);
-        reg("invisible", VarType.BOOLEAN, false, true);
-        reg("hovering", VarType.BOOLEAN, false, true);
-        reg("shield", VarType.BOOLEAN, false, true);
-        reg("shield_blocking", VarType.BOOLEAN, false, true);
-        reg("blade", VarType.BOOLEAN, false, true);
-        reg("punchmode", VarType.BOOLEAN, false, true);
-        reg("punch_charged", VarType.BOOLEAN, false, true);
-        reg("shadowform", VarType.BOOLEAN, false, true);
-        reg("mask_open", VarType.BOOLEAN, false, true);
-        reg("suit_open", VarType.BOOLEAN, false, true);
-        reg("gliding", VarType.BOOLEAN, false, true);
-        reg("glide_flying", VarType.BOOLEAN, false, true);
-        reg("web_swinging", VarType.BOOLEAN, false, true);
-        reg("flying", VarType.BOOLEAN, false, true);
-        reg("flight_diving", VarType.BOOLEAN, false, true);
-        reg("jetpacking", VarType.BOOLEAN, false, true);
-        reg("aiming", VarType.BOOLEAN, false, true);
-        reg("horizontal_bow", VarType.BOOLEAN, false, true);
-        reg("lightsout", VarType.BOOLEAN, false, true);
-        reg("cryo_charging", VarType.BOOLEAN, false, true);
-        reg("beam_charging", VarType.BOOLEAN, false, true);
-        reg("energy_charging", VarType.BOOLEAN, false, true);
-        reg("telekinesis", VarType.BOOLEAN, false, true);
-        reg("sonic_waves", VarType.BOOLEAN, false, true);
-        reg("heat_vision", VarType.BOOLEAN, false, true);
-        reg("energy_projection", VarType.BOOLEAN, false, true);
-        reg("gravity_manip", VarType.BOOLEAN, false, true);
-        reg("shape_shifting", VarType.BOOLEAN, false, true);
-        reg("superhero_landing", VarType.BOOLEAN, false, true);
-        reg("tachyon_device_on", VarType.BOOLEAN, false, false);
-        reg("tentacles_retracting", VarType.BOOLEAN, false, true);
-        reg("tentacle_lift", VarType.BOOLEAN, false, true);
-        reg("scoping", VarType.BOOLEAN, false, true);
-        reg("prev_on_ground", VarType.BOOLEAN, false, false);
-        reg("is_swing_in_progress", VarType.BOOLEAN, false, false);
-        reg("wall_crawling", VarType.BOOLEAN, false, true);
-        reg("penetrate_martian_invis", VarType.BOOLEAN, false, false);
-        reg("spodermen", VarType.BOOLEAN, false, false);
+        reg("intangible", VarType.BOOLEAN, false, true, true);
+        reg("invisible", VarType.BOOLEAN, false, true, true);
+        reg("hovering", VarType.BOOLEAN, false, true, true);
+        reg("shield", VarType.BOOLEAN, false, true, true);
+        reg("shield_blocking", VarType.BOOLEAN, false, true, true);
+        reg("blade", VarType.BOOLEAN, false, true, true);
+        reg("punchmode", VarType.BOOLEAN, false, true, true);
+        reg("punch_charged", VarType.BOOLEAN, false, true, true);
+        reg("shadowform", VarType.BOOLEAN, false, true, true);
+        reg("mask_open", VarType.BOOLEAN, false, true, true);
+        reg("suit_open", VarType.BOOLEAN, false, true, true);
+        reg("gliding", VarType.BOOLEAN, false, true, true);
+        reg("glide_flying", VarType.BOOLEAN, false, true, true);
+        reg("web_swinging", VarType.BOOLEAN, false, true, true);
+        reg("flying", VarType.BOOLEAN, false, true, true);
+        reg("flight_diving", VarType.BOOLEAN, false, true, true);
+        reg("jetpacking", VarType.BOOLEAN, false, true, true);
+        reg("aiming", VarType.BOOLEAN, false, true, true);
+        reg("horizontal_bow", VarType.BOOLEAN, false, true, true);
+        reg("lightsout", VarType.BOOLEAN, false, true, true);
+        reg("cryo_charging", VarType.BOOLEAN, false, true, true);
+        reg("beam_charging", VarType.BOOLEAN, false, true, true);
+        reg("energy_charging", VarType.BOOLEAN, false, true, true);
+        reg("telekinesis", VarType.BOOLEAN, false, true, true);
+        reg("sonic_waves", VarType.BOOLEAN, false, true, true);
+        reg("heat_vision", VarType.BOOLEAN, false, true, true);
+        reg("energy_projection", VarType.BOOLEAN, false, true, true);
+        reg("gravity_manip", VarType.BOOLEAN, false, true, true);
+        reg("shape_shifting", VarType.BOOLEAN, false, true, true);
+        reg("superhero_landing", VarType.BOOLEAN, false, false, false);
+        reg("tachyon_device_on", VarType.BOOLEAN, false, false, false);
+        reg("tentacles_retracting", VarType.BOOLEAN, false, true, true);
+        reg("tentacle_lift", VarType.BOOLEAN, false, true, true);
+        reg("scoping", VarType.BOOLEAN, false, true, true);
+        reg("prev_on_ground", VarType.BOOLEAN, false, false, false);
+        reg("is_swing_in_progress", VarType.BOOLEAN, false, false, false);
+        reg("wall_crawling", VarType.BOOLEAN, false, true, true);
+        reg("penetrate_martian_invis", VarType.BOOLEAN, false, false, false);
+        reg("spodermen", VarType.BOOLEAN, false, false, false);
 
         // Numeric / state vars
-        reg("size_state", VarType.BYTE, (byte) 0, true);
-        reg("mask_open_timer", VarType.BYTE, (byte) 0, true);
-        reg("suit_open_timer", VarType.BYTE, (byte) 0, true);
-        reg("teleport_delay", VarType.BYTE, (byte) 0, true);
-        reg("utility_belt_type", VarType.BYTE, (byte) -1, true);
-        reg("prev_utility_belt_type", VarType.BYTE, (byte) -1, true);
-        reg("selected_arrow", VarType.BYTE, (byte) 0, false);
-        reg("flight_animation", VarType.BYTE, (byte) 0, true);
-        reg("tonfa_state", VarType.BYTE, (byte) 0, false);
-        reg("aim_sprint_cooldown", VarType.BYTE, (byte) 0, true);
-        reg("swing_progress_int", VarType.BYTE, (byte) 0, false);
-        reg("equipped_quiver_slot", VarType.BYTE, (byte) -1, false);
-        reg("equipped_ammo_bag", VarType.BYTE, (byte) -1, false);
-        reg("equipped_tachyon_device_slot", VarType.BYTE, (byte) -1, false);
-        reg("shield_cooldown", VarType.SHORT, (short) 0, true);
-        reg("flight_roll_dir", VarType.BYTE, (byte) 0, true);
-        reg("metal_heat_cooldown", VarType.SHORT, (short) 0, true);
-        reg("time_since_damaged", VarType.SHORT, (short) 32767, false);
-        reg("ticks_since_swinging", VarType.SHORT, (short) 32767, false);
-        reg("ticks_since_webshoot", VarType.SHORT, (short) 32767, false);
-        reg("ticks_since_shield_damaged", VarType.SHORT, (short) 32767, false);
-        reg("ticks_since_gunshot", VarType.SHORT, (short) 32767, false);
-        reg("ticks_since_sprinting", VarType.SHORT, (short) 32767, false);
-        reg("grab_id", VarType.INTEGER, -1, true);
-        reg("grabbed_by", VarType.INTEGER, -1, true);
-        reg("lightsout_id", VarType.INTEGER, -1, true);
-        reg("web_rope_id", VarType.INTEGER, -1, true);
-        reg("prev_weapon_cooldown", VarType.INTEGER, 0, false);
+        reg("size_state", VarType.BYTE, (byte) 0, true, true);
+        reg("mask_open_timer", VarType.BYTE, (byte) 0, true, true);
+        reg("suit_open_timer", VarType.BYTE, (byte) 0, true, true);
+        reg("teleport_delay", VarType.BYTE, (byte) 0, true, true);
+        reg("utility_belt_type", VarType.BYTE, (byte) -1, true, true);
+        reg("prev_utility_belt_type", VarType.BYTE, (byte) -1, true, true);
+        reg("selected_arrow", VarType.BYTE, (byte) 0, false, false);
+        reg("flight_animation", VarType.BYTE, (byte) 0, true, true);
+        reg("tonfa_state", VarType.BYTE, (byte) 0, false, false);
+        reg("aim_sprint_cooldown", VarType.BYTE, (byte) 0, true, true);
+        reg("swing_progress_int", VarType.BYTE, (byte) 0, false, false);
+        reg("equipped_quiver_slot", VarType.BYTE, (byte) -1, false, false);
+        reg("equipped_ammo_bag", VarType.BYTE, (byte) -1, false, false);
+        reg("equipped_tachyon_device_slot", VarType.BYTE, (byte) -1, false, false);
+        reg("shield_cooldown", VarType.SHORT, (short) 0, false, true);
+        reg("flight_roll_dir", VarType.BYTE, (byte) 0, true, true);
+        reg("metal_heat_cooldown", VarType.SHORT, (short) 0, false, true);
+        reg("time_since_damaged", VarType.SHORT, (short) 32767, true, true);
+        reg("ticks_since_swinging", VarType.SHORT, (short) 32767, false, true);
+        reg("ticks_since_webshoot", VarType.SHORT, (short) 32767, true, true);
+        reg("ticks_since_shield_damaged", VarType.SHORT, (short) 32767, true, true);
+        reg("ticks_since_gunshot", VarType.SHORT, (short) 32767, true, true);
+        reg("ticks_since_sprinting", VarType.SHORT, (short) 32767, true, true);
+        reg("grab_id", VarType.INTEGER, -1, true, true);
+        reg("grabbed_by", VarType.INTEGER, -1, true, true);
+        reg("lightsout_id", VarType.INTEGER, -1, true, true);
+        reg("web_rope_id", VarType.INTEGER, -1, true, true);
+        reg("prev_weapon_cooldown", VarType.INTEGER, 0, false, false);
 
         // Nullable object / collection / coords vars (default null so JS != null works accurately)
-        reg("tentacles", VarType.TAG_LIST, null, true);
-        reg("equipped_quiver", VarType.COMPOUND_TAG, null, false);
-        reg("teleport_dest", VarType.COORDS, null, true);
-        reg("qr_origin", VarType.COORDS, null, false);
-        reg("ability_cooldowns", VarType.COMPOUND_TAG, null, false);
-        reg("current_arrow", VarType.COMPOUND_TAG, null, false);
-        reg("player_animation", VarType.STRING, null, false);
+        reg("tentacles", VarType.TAG_LIST, null, true, true);
+        reg("equipped_quiver", VarType.COMPOUND_TAG, null, false, false);
+        reg("teleport_dest", VarType.COORDS, null, true, true);
+        reg("qr_origin", VarType.COORDS, new JSDataManager.JSCoords(0, 0, 0, 0), false, false);
+        reg("ability_cooldowns", VarType.COMPOUND_TAG, null, false, false);
+        reg("current_arrow", VarType.COMPOUND_TAG, null, false, false);
+        reg("player_animation", VarType.STRING, null, true, true);
 
         // Float / interpolated timer vars
-        reg("scale", VarType.FLOAT_INTERP, 1.0F, true);
-        reg("cryo_charge", VarType.FLOAT, 0.0F, true);
-        reg("spell_fraction", VarType.FLOAT, 0.0F, true);
-        reg("grab_distance", VarType.FLOAT, 0.0F, true);
-        reg("gravity_amount", VarType.FLOAT, 0.0F, true);
-        reg("shield_damage", VarType.FLOAT, 0.0F, true);
-        reg("flight_roll_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("qr_timer", VarType.FLOAT, 0.0F, true);
-        reg("shape_shift_timer", VarType.FLOAT, 0.0F, true);
-        reg("heat_vision_length", VarType.DOUBLE_INTERP, 0.0, true);
-        reg("aimed_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("aiming_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("beam_charge", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("beam_shooting", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("beam_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("blade_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("energy_charge", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("energy_projection_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("gliding_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("gun_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("hat_tip", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("heat_vision_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("horizontal_bow_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("intangibility_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("invisibility_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("jetpacking_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("lightsout_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("mask_open_timer2", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("metal_heat", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("punchmode_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("punch_charge", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("recoil", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("reload_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("scope_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("shadowform_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("shield_blocking_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("shield_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("spellcast_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("swing_progress", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("tachyon_charge", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("teleport_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("tentacle_extend_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("treadmill_limb_factor", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("treadmill_limb_progress", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("vel9_convert", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("weapon_animation_spin_timer", VarType.FLOAT_INTERP, 0.0F, false);
-        reg("weapon_animation_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("web_aim_left_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("web_aim_right_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("web_rappel_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("web_swinging_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("wing_animation_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("flight_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("flight_boost_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("barrel_roll_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("levitate_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("wall_crawling_timer", VarType.FLOAT_INTERP, 0.0F, true);
-        reg("speed_sprinting_timer", VarType.FLOAT_INTERP, 0.0F, true);
+        reg("scale", VarType.FLOAT_INTERP, 1.0F, true, true);
+        reg("cryo_charge", VarType.FLOAT, 0.0F, true, true);
+        reg("spell_fraction", VarType.FLOAT, 0.0F, true, true);
+        reg("grab_distance", VarType.FLOAT, 0.0F, true, true);
+        reg("gravity_amount", VarType.FLOAT, 0.0F, true, true);
+        reg("shield_damage", VarType.FLOAT, 0.0F, false, true);
+        reg("flight_roll_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("qr_timer", VarType.FLOAT, 0.0F, false, true);
+        reg("shape_shift_timer", VarType.FLOAT, 0.0F, true, true);
+        reg("heat_vision_length", VarType.DOUBLE_INTERP, 0.0, true, true);
+        reg("aimed_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("aiming_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("beam_charge", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("beam_shooting", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("beam_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("blade_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("energy_charge", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("energy_projection_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("gliding_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("gun_shooting_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("hat_tip", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("heat_vision_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("horizontal_bow_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("intangibility_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("invisibility_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("jetpacking_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("lightsout_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("mask_open_timer2", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("metal_heat", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("punchmode_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("punch_charge", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("recoil", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("reload_timer", VarType.FLOAT_INTERP, 0.0F, false, true);
+        reg("scope_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("shadowform_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("shield_blocking_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("shield_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("spellcast_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("swing_progress", VarType.FLOAT_INTERP, 0.0F, false, false);
+        reg("tachyon_charge", VarType.FLOAT_INTERP, 0.0F, false, false);
+        reg("teleport_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("tentacle_extend_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("treadmill_limb_factor", VarType.FLOAT_INTERP, 0.0F, false, false);
+        reg("treadmill_limb_progress", VarType.FLOAT_INTERP, 0.0F, false, false);
+        reg("vel9_convert", VarType.FLOAT_INTERP, 0.0F, false, false);
+        reg("weapon_animation_spin_timer", VarType.FLOAT_INTERP, 0.0F, false, true);
+        reg("weapon_animation_timer", VarType.FLOAT_INTERP, 0.0F, false, true);
+        reg("web_aim_left_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("web_aim_right_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("web_rappel_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("web_swinging_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("wing_animation_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("flight_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("flight_boost_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("barrel_roll_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("levitate_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("wall_crawling_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
+        reg("speed_sprinting_timer", VarType.FLOAT_INTERP, 0.0F, true, true);
 
         // String vars
-        reg("disguise", VarType.STRING, "", true);
-        reg("shape_shifting_from", VarType.STRING, "", true);
-        reg("shape_shifting_to", VarType.STRING, "", true);
+        reg("disguise", VarType.STRING, null, true, true);
+        reg("shape_shifting_from", VarType.STRING, null, true, true);
+        reg("shape_shifting_to", VarType.STRING, null, true, true);
     }
 
     private static void reg(String path, VarType type, Object defaultVal, boolean resetWithoutSuit) {
+        reg(path, type, defaultVal, resetWithoutSuit, false);
+    }
+
+    private static void reg(String path, VarType type, Object defaultVal, boolean resetWithoutSuit, boolean resetOnDeath) {
         String key = FiskHeroes.namespace(path.toLowerCase(Locale.ROOT));
-        VARS.put(key, new VarDef(key, type, defaultVal, resetWithoutSuit));
+        VARS.put(key, new VarDef(key, type, defaultVal, resetWithoutSuit, resetOnDeath));
         if (resetWithoutSuit) {
             RESET_WITHOUT_SUIT.add(key);
+        }
+        if (resetOnDeath) {
+            RESET_ON_DEATH.add(key);
         }
     }
 
@@ -291,16 +307,29 @@ public class DataVarRegistry {
         return null;
     }
 
+    public static boolean isLegacyAlias(String normalizedKey) {
+        return normalizedKey != null && LEGACY_VIRTUAL_ALIASES.contains(normalizedKey);
+    }
+
     public static boolean isRegisteredKey(String key) {
+        if (key == null) return false;
         String norm = FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
-        return VARS.containsKey(norm) || stripPrevPrefix(norm) != null;
+        return VARS.containsKey(norm) || isLegacyAlias(norm) || stripPrevPrefix(norm) != null;
     }
 
     public static Object getDefaultValue(String key) {
+        if (key == null) return 0.0F;
         String norm = FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
         VarDef def = VARS.get(norm);
         if (def != null) {
             return def.defaultValue();
+        }
+        switch (norm) {
+            case "fiskheroes:shooting" -> { return Boolean.FALSE; }
+            case "fiskheroes:shooting_timer" -> { return 0; }
+            case "fiskheroes:glide_flying_timer" -> { return 0.0F; }
+            case "fiskheroes:ticks_since_gliding" -> { return (short) 32767; }
+            case "fiskheroes:ticks_gliding" -> { return 0; }
         }
         String baseKey = stripPrevPrefix(norm);
         if (baseKey != null) {
@@ -308,6 +337,21 @@ public class DataVarRegistry {
             return base != null ? base.defaultValue() : 0.0F;
         }
         return 0.0F;
+    }
+
+    public static boolean isDoubleInterpKey(String key) {
+        if (key == null) return false;
+        String norm = FiskHeroes.namespace(key.toLowerCase(Locale.ROOT));
+        VarDef def = VARS.get(norm);
+        if (def != null) {
+            return def.type() == VarType.DOUBLE_INTERP;
+        }
+        String baseKey = stripPrevPrefix(norm);
+        if (baseKey != null) {
+            VarDef base = VARS.get(baseKey);
+            return base != null && base.type() == VarType.DOUBLE_INTERP;
+        }
+        return false;
     }
 
     public static boolean isBooleanKey(String key) {

@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.common.item.weapon;
 
+import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.entity.EntityTrickArrow;
 import com.fiskmods.heroes.common.hero.ArmorAttribute;
@@ -19,13 +20,18 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -41,6 +47,15 @@ import java.util.List;
 public class ItemCompoundBow extends BowItem {
     public ItemCompoundBow(Properties properties) {
         super(properties);
+    }
+
+    @Override
+    public ItemAttributeModifiers getDefaultAttributeModifiers(ItemStack stack) {
+        return ItemAttributeModifiers.builder()
+                .add(Attributes.ATTACK_DAMAGE,
+                        new AttributeModifier(Item.BASE_ATTACK_DAMAGE_ID, SHConstants.DMG_COMPOUND_BOW, AttributeModifier.Operation.ADD_VALUE),
+                        EquipmentSlotGroup.MAINHAND)
+                .build();
     }
 
     public static EntityTrickArrow.Mode getSelectedMode(ItemStack stack) {
@@ -91,13 +106,14 @@ public class ItemCompoundBow extends BowItem {
             int powerLevel = getEnchantLevel(level, stack, Enchantments.POWER);
             int flameLevel = getEnchantLevel(level, stack, Enchantments.FLAME);
             int infinityLevel = getEnchantLevel(level, stack, Enchantments.INFINITY);
+            boolean quiverInfinity = ItemQuiver.hasInfinityQuiver(level, player);
             boolean creative = player.getAbilities().instabuild;
 
             ItemStack preview = ItemQuiver.getSelectedArrowPreview(player);
             ItemStack rawInventory = findArrowStack(player);
             ItemStack candidateAmmo = !preview.isEmpty() ? preview : rawInventory;
             boolean isPlainVanillaArrow = !candidateAmmo.isEmpty() && candidateAmmo.is(Items.ARROW);
-            boolean freeShot = creative || (infinityLevel > 0 && isPlainVanillaArrow);
+            boolean freeShot = creative || ((infinityLevel > 0 || quiverInfinity) && isPlainVanillaArrow);
 
             ItemStack ammoStack;
             if (freeShot) {

@@ -3,6 +3,9 @@ package com.fiskmods.heroes.pack.accessor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.Locale;
+import java.util.Objects;
+
 public class JSVector3 {
     public static final JSVector3 ZERO = new JSVector3(0.0, 0.0, 0.0);
     private final double xCoord;
@@ -26,6 +29,14 @@ public class JSVector3 {
     public double x() { return xCoord; }
     public double y() { return yCoord; }
     public double z() { return zCoord; }
+
+    public boolean equals(double x, double y, double z) {
+        return this.xCoord == x && this.yCoord == y && this.zCoord == z;
+    }
+
+    public boolean equals(JSVector3 v) {
+        return v != null && equals(v.xCoord, v.yCoord, v.zCoord);
+    }
 
     public JSVector2 xy() { return JSVector2.wrap(xCoord, yCoord); }
     public JSVector2 xz() { return JSVector2.wrap(xCoord, zCoord); }
@@ -61,5 +72,21 @@ public class JSVector3 {
 
     int[] toIntArray() {
         return new int[]{Mth.floor(xCoord), Mth.floor(yCoord), Mth.floor(zCoord)};
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        return obj instanceof JSVector3 other && equals(other.xCoord, other.yCoord, other.zCoord);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(xCoord, yCoord, zCoord);
+    }
+
+    @Override
+    public String toString() {
+        return String.format(Locale.ROOT, "(%s, %s, %s)", xCoord, yCoord, zCoord);
     }
 }

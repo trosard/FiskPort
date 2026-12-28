@@ -1,5 +1,6 @@
 package com.fiskmods.heroes.client.render;
 
+import com.fiskmods.heroes.client.gui.DisguiseScreen;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
@@ -66,17 +67,32 @@ public class HeroFirstPersonHandRenderer {
     @SubscribeEvent
     public void onRenderArm(RenderArmEvent event) {
         AbstractClientPlayer player = event.getPlayer();
-        if (player == null || player.isInvisible()) return;
+        if (player == null) return;
+
+        Minecraft mc = Minecraft.getInstance();
+        float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(true);
+        JSEntity.setRenderPartialTick(partialTick);
+
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        float intangTimer = data.getInterpolatedFloat("fiskheroes:intangibility_timer", partialTick);
+        float shadowTimer = data.getInterpolatedFloat("fiskheroes:shadowform_timer", partialTick);
+        float invisTimer = data.getInterpolatedFloat("fiskheroes:invisibility_timer", partialTick);
+        boolean hasHeroInvisState = invisTimer > 0.01F || shadowTimer > 0.01F || intangTimer > 0.01F
+                || data.getBool("fiskheroes:invisible");
+        if (player.isInvisible() && !hasHeroInvisState) return;
 
         boolean isRight = event.getArm() == HumanoidArm.RIGHT;
         int partIdx = isRight ? HeroRendererSpec.PART_RIGHT_ARM : HeroRendererSpec.PART_LEFT_ARM;
 
-        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        String activeDisguise = DisguiseScreen.getActiveDisguise(player, partialTick);
+        float disguiseSuitVis = DisguiseScreen.getSuitVisibilityForDisguise(player, partialTick);
+        float viewerOpacity = HeroSuitLayer.computeViewerOpacity(player, partialTick);
 
         List<ArmEntry> entries = new ArrayList<>(4);
         boolean anyHeroArmor = false;
         boolean anyCoversArm = false;
         boolean renderDefaultSkin = true;
+        float minSpecOpacity = 1.0F;
 
         for (int slotIdx = 0; slotIdx < EQUIP_SLOTS.length; slotIdx++) {
             ItemStack stack = player.getItemBySlot(EQUIP_SLOTS[slotIdx]);
@@ -92,23 +108,17 @@ public class HeroFirstPersonHandRenderer {
             String slotName = HeroRendererSpec.SLOT_NAMES[slotIdx];
             ResourceLocation resolvedBase = spec != null ? spec.resolveBaseTexture(player, slotIdx) : null;
             float specOp = spec != null ? spec.resolveOpacity(player, slotName, 1.0F) : 1.0F;
-            boolean isReactorOrAlpha = resolvedBase != null
-                    && resolvedBase.getPath().toLowerCase(Locale.ROOT).contains("reactor");
-            boolean isRetracted = spec != null
-                    && (resolvedBase == null || specOp < 0.05F || isReactorOrAlpha);
+            if (specOp < minSpecOpacity) minSpecOpacity = specOp;
+            boolean isRetracted = spec != null && (resolvedBase == null || specOp < 0.05F);
 
-            if (covers && !isRetracted) {
+            if (covers && !isRetracted && disguiseSuitVis > 0.05F) {
                 anyCoversArm = true;
                 renderDefaultSkin = false;
             }
-            entries.add(new ArmEntry(iter, spec, stack, slotIdx, covers && !(spec != null && (resolvedBase == null || specOp < 0.05F))));
+            entries.add(new ArmEntry(iter, spec, stack, slotIdx, covers && !isRetracted));
         }
 
-        if (!anyHeroArmor) return;
-
-        Minecraft mc = Minecraft.getInstance();
-        float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(true);
-        JSEntity.setRenderPartialTick(partialTick);
+        if (!anyHeroArmor && activeDisguise == null && !hasHeroInvisState) return;
 
         if (!(mc.getEntityRenderDispatcher().getRenderer(player) instanceof PlayerRenderer playerRenderer)) {
             return;
@@ -137,14 +147,25 @@ public class HeroFirstPersonHandRenderer {
             poseStack.translate(0.0F, -recoil * 0.1F, 0.0F);
         }
 
-        ResourceLocation skinTex = player.getSkin().texture();
-        srcArm.render(poseStack, buffer.getBuffer(RenderType.entitySolid(skinTex)), packedLight, OverlayTexture.NO_OVERLAY);
-        if (renderDefaultSkin || !anyCoversArm) {
-            srcSleeve.render(poseStack, buffer.getBuffer(RenderType.entityTranslucent(skinTex)), packedLight, OverlayTexture.NO_OVERLAY);
+        ResourceLocation skinTex = activeDisguise != null
+                ? DisguiseScreen.resolveDisguiseSkin(activeDisguise)
+                : player.getSkin().texture();
+        if (skinTex == null) skinTex = player.getSkin().texture();
+
+        boolean isTranslucentBody = minSpecOpacity < 1.0F || intangTimer > 0.01F || shadowTimer > 0.01F || viewerOpacity < 0.99F;
+        if (!isTranslucentBody) {
+            srcArm.render(poseStack, buffer.getBuffer(RenderType.entitySolid(skinTex)), packedLight, OverlayTexture.NO_OVERLAY);
+            if (renderDefaultSkin || !anyCoversArm) {
+                srcSleeve.render(poseStack, buffer.getBuffer(RenderType.entityTranslucent(skinTex)), packedLight, OverlayTexture.NO_OVERLAY);
+            }
+        } else if ((renderDefaultSkin || !anyCoversArm || disguiseSuitVis < 0.05F) && viewerOpacity > 0.01F) {
+            int skinColor = (Math.round(Mth.clamp(viewerOpacity * minSpecOpacity, 0.0F, 1.0F) * 255.0F) << 24) | 0xFFFFFF;
+            VertexConsumer svc = buffer.getBuffer(RenderType.entityTranslucent(skinTex));
+            srcArm.render(poseStack, svc, packedLight, OverlayTexture.NO_OVERLAY, skinColor);
+            srcSleeve.render(poseStack, svc, packedLight, OverlayTexture.NO_OVERLAY, skinColor);
         }
 
-        float intangTimer = data.getInterpolatedFloat("fiskheroes:intangibility_timer", partialTick);
-        float baseAlpha = 1.0F - 0.55F * intangTimer;
+        float baseAlpha = viewerOpacity * disguiseSuitVis;
         float ageInTicks = player.tickCount + partialTick;
         Set<String> renderedFrameEffects = new HashSet<>();
 
@@ -157,15 +178,16 @@ public class HeroFirstPersonHandRenderer {
             float entryAlpha = Mth.clamp(baseAlpha * specOpacity, 0.0F, 1.0F);
             int entryColor = (Math.round(entryAlpha * 255.0F) << 24) | 0xFFFFFF;
             ResourceLocation baseTex = null;
+            ResourceLocation lightsTex = null;
 
-            if (e.coversArm) {
+            if (e.coversArm && disguiseSuitVis > 0.01F) {
                 baseTex = e.spec != null
                         ? e.spec.resolveBaseTexture(player, e.slotIdx)
                         : HeroTextureResolver.resolveArmorTexture(e.iter, EQUIP_SLOTS[e.slotIdx]);
                 if (baseTex == null && (e.spec == null || !e.spec.hasTextureFunc())) {
                     baseTex = HeroTextureResolver.resolveArmorTexture(e.iter, EQUIP_SLOTS[e.slotIdx]);
                 }
-                ResourceLocation lightsTex = e.spec != null
+                lightsTex = e.spec != null
                         ? e.spec.resolveLightsTexture(player, e.slotIdx)
                         : HeroTextureResolver.resolveEmissiveArmorTexture(e.iter, EQUIP_SLOTS[e.slotIdx]);
 
@@ -175,7 +197,7 @@ public class HeroFirstPersonHandRenderer {
                 }
 
                 if (lightsTex != null && entryAlpha > 0.01F) {
-                    armModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
+                    armModel.renderArm(isRight, poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex)),
                             LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, entryColor);
                 }
 
@@ -185,9 +207,10 @@ public class HeroFirstPersonHandRenderer {
                 }
             }
 
-            if (e.spec != null && e.spec.hasRenderFunc() && (e.coversArm || e.slotIdx == 1)) {
+            // Invoke render(entity, slotName, true) for ALL 4 worn slots (not only chest/covering arm).
+            if (e.spec != null && e.spec.hasRenderFunc() && disguiseSuitVis > 0.01F) {
                 e.spec.invokeRender(player, slotName, true);
-                renderArmEffects(poseStack, buffer, packedLight, player, data, e.spec, baseTex,
+                renderArmEffects(poseStack, buffer, packedLight, player, data, e.spec, baseTex, lightsTex,
                         srcArm, isRight, e.coversArm, entryAlpha, partialTick, ageInTicks, renderedFrameEffects);
             }
         }
@@ -197,7 +220,7 @@ public class HeroFirstPersonHandRenderer {
 
     private void renderArmEffects(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
                                   LivingEntity entity, HeroEntityData data, HeroRendererSpec spec,
-                                  ResourceLocation suitBaseTex, ModelPart srcArm,
+                                  ResourceLocation suitBaseTex, ResourceLocation suitLightsTex, ModelPart srcArm,
                                   boolean isRight, boolean coversArm, float baseAlpha,
                                   float partialTick, float ageInTicks, Set<String> renderedFrameEffects) {
         String targetPart = isRight ? "rightArm" : "leftArm";
@@ -214,6 +237,7 @@ public class HeroFirstPersonHandRenderer {
                     || "fiskheroes:booster".equals(snap.type) || "fiskheroes:lines".equals(snap.type)
                     || "fiskheroes:wings".equals(snap.type)) {
                 String dedupKey = System.identityHashCode(snap.source) + "|" + snap.anchorPart
+                        + "|" + snap.ignoreAnchor
                         + "|" + snap.offsetX + "|" + snap.offsetY + "|" + snap.offsetZ
                         + "|" + snap.rotX + "|" + snap.rotY + "|" + snap.rotZ
                         + "|" + snap.scaleX + "|" + snap.scaleY + "|" + snap.scaleZ
@@ -235,29 +259,84 @@ public class HeroFirstPersonHandRenderer {
                                 packedLight, OverlayTexture.NO_OVERLAY, argb);
                     }
                     if (lightsTex != null) {
-                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
+                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex)),
                                 LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
                     }
                 }
                 case "fiskheroes:glowerlay" -> {
                     if (!coversArm) continue;
                     overlayArmModel.copyArmFrom(srcArm, isRight);
-                    ResourceLocation glowBaseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                    if (glowBaseTex == null) glowBaseTex = suitBaseTex;
-                    ResourceLocation glowLightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
                     int glowRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFFFFF;
                     int glowArgb = (Math.round(alpha * 255.0F) << 24) | glowRgb;
+                    // Untextured solid-color fullbright overlay over BOTH suit arm AND bare player arm
+                    VertexConsumer solidVc = buffer.getBuffer(HeroRenderTypes.emissiveSolidColorLequal());
+                    overlayArmModel.renderArm(isRight, poseStack, solidVc,
+                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+                    srcArm.render(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveSolidColorLequal()),
+                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+                    // Optional explicit textured glow layers if set
+                    ResourceLocation glowBaseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+                    ResourceLocation glowLightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
                     if (glowBaseTex != null) {
-                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(glowBaseTex)),
+                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(glowBaseTex)),
                                 LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
                     }
                     if (glowLightsTex != null) {
-                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(glowLightsTex)),
+                        overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(glowLightsTex)),
                                 LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
                     }
                     if (!snap.source.includedEffects.isEmpty()) {
                         renderArmIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
                                 srcArm, targetPart, oppositePart, glowArgb, partialTick, ageInTicks);
+                    }
+                }
+                case "fiskheroes:vibration" -> {
+                    if (!coversArm) continue;
+                    overlayArmModel.copyArmFrom(srcArm, isRight);
+                    final int baseLayers = 16;
+                    final int emissiveLayers = 24;
+                    final float smearBase = 0.015F;
+                    final float smearEmissive = 0.0075F;
+                    final float spread = 0.075F;
+                    final float freq = 18.0F;
+                    if (suitBaseTex != null) {
+                        int baseA = Math.round(Mth.clamp(alpha * (1.2F / baseLayers), 0.02F, 0.25F) * 255.0F);
+                        int baseVibCol = (baseA << 24) | (snap.colorRgb & 0xFFFFFF);
+                        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(suitBaseTex));
+                        for (int i = 0; i < baseLayers; i++) {
+                            double dx = Math.sin((ageInTicks - i * smearBase) * freq) * spread;
+                            double dz = Math.cos((ageInTicks - i * smearBase) * freq * 2.0F) * spread * 0.5;
+                            poseStack.pushPose();
+                            poseStack.translate(dx, 0.0, -dz);
+                            overlayArmModel.renderArm(isRight, poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, baseVibCol);
+                            poseStack.popPose();
+                        }
+                    }
+                    if (suitLightsTex != null) {
+                        int emA = Math.round(Mth.clamp(alpha * (1.4F / emissiveLayers), 0.02F, 0.25F) * 255.0F);
+                        int emVibCol = (emA << 24) | (snap.colorRgb & 0xFFFFFF);
+                        VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(suitLightsTex));
+                        for (int i = 0; i < emissiveLayers; i++) {
+                            double dx = Math.sin((ageInTicks - i * smearEmissive) * freq) * spread * 1.5;
+                            double dz = Math.cos((ageInTicks - i * smearEmissive) * freq * 2.0F) * spread * 0.5;
+                            poseStack.pushPose();
+                            poseStack.translate(dx, 0.0, -dz);
+                            overlayArmModel.renderArm(isRight, poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, emVibCol);
+                            poseStack.popPose();
+                        }
+                    }
+                    if (!snap.source.includedEffects.isEmpty()) {
+                        int incA = Math.round(Mth.clamp(alpha * 0.22F, 0.04F, 0.45F) * 255.0F);
+                        int incCol = (incA << 24) | (snap.colorRgb & 0xFFFFFF);
+                        for (int i = 0; i < 6; i++) {
+                            double dx = Math.sin((ageInTicks - i * 0.02F) * freq) * spread * 1.2;
+                            double dz = Math.cos((ageInTicks - i * 0.02F) * freq * 2.0F) * spread * 0.5;
+                            poseStack.pushPose();
+                            poseStack.translate(dx, 0.0, -dz);
+                            renderArmIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
+                                    srcArm, targetPart, oppositePart, incCol, partialTick, ageInTicks);
+                            poseStack.popPose();
+                        }
                     }
                 }
                 case "fiskheroes:arm_overlay" -> {
@@ -298,21 +377,20 @@ public class HeroFirstPersonHandRenderer {
                             || (snap.mirror && oppositePart.equals(snap.anchorPart));
                     if (!matchesAnchor) continue;
                     boolean mirrored = !targetPart.equals(snap.anchorPart);
-                    HeroSuitLayer.renderBoosterEffect(poseStack, buffer, entity, spec, snap, srcArm, mirrored, alpha, ageInTicks);
+                    HeroSuitLayer.renderBoosterEffect(poseStack, buffer, entity, spec, snap, srcArm, mirrored, alpha, ageInTicks, partialTick);
                 }
                 case "fiskheroes:metal_heat" -> {
                     if (!coversArm) continue;
-                    float heat = data.getInterpolatedFloat("fiskheroes:metal_heat", partialTick);
+                    // Gate ONLY on snap.opacity > 0.01F (do NOT hardcode fiskheroes:metal_heat data var).
                     float heatAlpha = Mth.clamp((float) snap.opacity * baseAlpha, 0.0F, 1.0F);
-                    // Do NOT multiply heat * snap.opacity (avoid squared dimming)!
-                    if (heat > 0.01F && heatAlpha > 0.01F) {
+                    if (heatAlpha > 0.01F) {
                         int heatRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFBFFF;
                         int heatArgb = (Math.round(heatAlpha * 215.0F) << 24) | heatRgb;
                         ResourceLocation heatTex = spec.resolveTextureKey(snap.baseTexKey, entity);
                         if (heatTex == null) heatTex = suitBaseTex;
                         if (heatTex != null) {
                             overlayArmModel.copyArmFrom(srcArm, isRight);
-                            overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(RenderType.eyes(heatTex)),
+                            overlayArmModel.renderArm(isRight, poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(heatTex)),
                                     LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, heatArgb);
                         }
                         if (!snap.source.includedEffects.isEmpty()) {
@@ -322,11 +400,16 @@ public class HeroFirstPersonHandRenderer {
                     }
                 }
                 case "fiskheroes:lines" -> {
-                    boolean matchesAnchor = targetPart.equals(snap.anchorPart)
-                            || (snap.mirror && oppositePart.equals(snap.anchorPart));
-                    if (!matchesAnchor) continue;
-                    boolean mirrored = !targetPart.equals(snap.anchorPart);
-                    HeroSuitLayer.renderLinesEffect(poseStack, buffer, snap, srcArm, mirrored, alpha, ageInTicks);
+                    if (snap.ignoreAnchor) {
+                        // Centered in front of the 1st-person camera (Doctor Strange big Tao Mandala, Mysterio big glyph)
+                        HeroSuitLayer.renderLinesEffect(poseStack, buffer, snap, null, false, alpha, ageInTicks);
+                    } else {
+                        boolean matchesAnchor = targetPart.equals(snap.anchorPart)
+                                || (snap.mirror && oppositePart.equals(snap.anchorPart));
+                        if (!matchesAnchor) continue;
+                        boolean mirrored = !targetPart.equals(snap.anchorPart);
+                        HeroSuitLayer.renderLinesEffect(poseStack, buffer, snap, srcArm, mirrored, alpha, ageInTicks);
+                    }
                 }
                 default -> {}
             }
@@ -414,7 +497,7 @@ public class HeroFirstPersonHandRenderer {
             outer.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, argb);
         }
         if (lightsTex != null) {
-            VertexConsumer vc = buffer.getBuffer(RenderType.eyes(lightsTex));
+            VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
             inner.render(poseStack, vc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
             outer.render(poseStack, vc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
         }
@@ -453,18 +536,21 @@ public class HeroFirstPersonHandRenderer {
 
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
-        HeroSuitLayer.applyPositionAndRotation(poseStack, snap, mirrored);
+        HeroSuitLayer.applyPositionAndRotation(poseStack, snap, mirrored, entity, partialTick, ageInTicks);
         if (snap.scaleX != 1.0 || snap.scaleY != 1.0 || snap.scaleZ != 1.0) {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
         HeroSuitLayer.applyModelAnimation(tbl, snap.modelResource, entity, partialTick, 0.0F, 0.0F, ageInTicks, poseStack);
+        boolean useMirroredMesh = mirrored && snap.generateMirror;
         if (baseTex != null) {
-            tbl.render(poseStack, buffer.getBuffer(RenderType.entityTranslucent(baseTex)),
-                    packedLight, OverlayTexture.NO_OVERLAY, argb);
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
+            if (useMirroredMesh) tbl.renderMirrored(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, argb);
+            else tbl.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, argb);
         }
         if (lightsTex != null) {
-            tbl.render(poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+            VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
+            if (useMirroredMesh) tbl.renderMirrored(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+            else tbl.render(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
         }
         poseStack.popPose();
     }
@@ -480,13 +566,17 @@ public class HeroFirstPersonHandRenderer {
 
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
-        HeroSuitLayer.applyPositionAndRotation(poseStack, snap, mirrored);
+        HeroSuitLayer.applyPositionAndRotation(poseStack, snap, mirrored, entity, partialTick, ageInTicks);
         if (snap.scaleX != 1.0 || snap.scaleY != 1.0 || snap.scaleZ != 1.0) {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
         HeroSuitLayer.applyModelAnimation(tbl, snap.modelResource, entity, partialTick, 0.0F, 0.0F, ageInTicks, poseStack);
-        tbl.render(poseStack, buffer.getBuffer(RenderType.eyes(baseTex)),
-                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(baseTex));
+        if (mirrored && snap.generateMirror) {
+            tbl.renderMirrored(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        } else {
+            tbl.render(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        }
         poseStack.popPose();
     }
 
@@ -522,7 +612,7 @@ public class HeroFirstPersonHandRenderer {
                     unfold, curveXRad, curveYRad, packedLight, OverlayTexture.NO_OVERLAY, argb);
         }
         if (lightsTex != null) {
-            model.render(poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
+            model.render(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex)),
                     unfold, curveXRad, curveYRad, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
         }
         poseStack.popPose();
@@ -548,7 +638,7 @@ public class HeroFirstPersonHandRenderer {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
 
-        model.render(poseStack, buffer.getBuffer(RenderType.eyes(baseTex)),
+        model.render(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(baseTex)),
                 unfold, curveXRad, curveYRad, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
         poseStack.popPose();
     }

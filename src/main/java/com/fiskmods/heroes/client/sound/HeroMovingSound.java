@@ -27,20 +27,27 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
     private final HeroSoundRegistry.SoundSpec spec;
     private final boolean isBeam;
     private final String loopKey;
+    private final Object context;
     private final JSSoundProxy proxy = new JSSoundProxy();
 
     private int ticks = 0;
     private int fade = 0;
     private float volumeF = 1.0F;
     private float pitchF = -1.0F;
+    private float soundRangeF = 1.0F;
 
     public HeroMovingSound(Entity entity, HeroSoundRegistry.SoundSpec spec, boolean isBeam) {
+        this(entity, spec, isBeam, null);
+    }
+
+    public HeroMovingSound(Entity entity, HeroSoundRegistry.SoundSpec spec, boolean isBeam, Object context) {
         super(SoundEvent.createVariableRangeEvent(ResourceLocation.parse(spec.sound)),
                 SoundSource.PLAYERS, SoundInstance.createUnseededRandom());
         this.entity = entity;
         this.spec = spec;
         this.isBeam = isBeam;
         this.loopKey = entity.getId() + "|" + spec.id;
+        this.context = context;
         this.looping = spec.loop;
         this.delay = Math.max(0, spec.delay);
         this.attenuation = Attenuation.LINEAR;
@@ -135,7 +142,8 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
             }
         }
 
-        this.volume = Mth.clamp(this.volumeF * getFadeProgress(), 0.0F, 4.0F);
+        float rangeScale = soundRangeF != 1.0F ? Math.max(0.0F, soundRangeF) : 1.0F;
+        this.volume = Mth.clamp(this.volumeF * getFadeProgress() * rangeScale, 0.0F, 4.0F);
         this.pitch = Mth.clamp(this.pitchF > 0.0F ? this.pitchF : 1.0F, 0.25F, 2.5F);
         updatePosition();
     }
@@ -169,12 +177,19 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
     }
 
     public final class JSSoundProxy {
+        public String id() { return spec.id; }
+        public Object context() { return context; }
         public int ticksPlaying() { return ticks; }
         public float fadeProgress() { return getFadeProgress(); }
         public float volume() { return volumeF; }
         public float pitch() { return pitchF > 0.0F ? pitchF : 1.0F; }
+        public float range() { return soundRangeF; }
         public void setVolume(double v) { volumeF = (float) v; }
         public void setPitch(double p) { pitchF = (float) p; }
-        public void setRange(double r) { /* handled by linear attenuation */ }
+        public void setRange(double r) {
+            if (Double.isFinite(r)) {
+                soundRangeF = Math.max(0.0F, (float) r);
+            }
+        }
     }
 }

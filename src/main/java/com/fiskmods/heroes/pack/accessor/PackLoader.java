@@ -14,6 +14,8 @@ import net.neoforged.fml.util.thread.EffectiveSide;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,7 +30,7 @@ public enum PackLoader {
     private static volatile Method mcGetInstanceMethod = null;
     private static volatile Field mcPlayerField = null;
 
-    public final Map<String, Object> globals = new ConcurrentHashMap<>();
+    public final Map<String, Object> globals = Collections.synchronizedMap(new HashMap<>());
 
     public boolean isPackLoaded(String domain) {
         if (domain == null || domain.isEmpty()) return false;

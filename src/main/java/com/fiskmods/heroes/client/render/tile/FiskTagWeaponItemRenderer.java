@@ -45,6 +45,9 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
     private static final float[] FULL_UV = {0.0F, 0.0F, 1.0F, 1.0F};
     private static final Map<ResourceLocation, float[]> ICON_UV_CACHE = new ConcurrentHashMap<>();
 
+    /** Optional holder override so 3rd-person callers can drive weapon animations, aiming, and scoping. */
+    public static final ThreadLocal<LivingEntity> CURRENT_HOLDER = new ThreadLocal<>();
+
     private static final ThreadLocal<JSRendererProxies.AnimationData> ANIM_DATA_TL =
             ThreadLocal.withInitial(JSRendererProxies.AnimationData::new);
 
@@ -89,7 +92,7 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
                                    PoseStack poseStack, MultiBufferSource buffer,
                                    int packedLight, int packedOverlay) {
         Minecraft mc = Minecraft.getInstance();
-        LivingEntity entity = resolveHolder(mc, ctx);
+        LivingEntity entity = resolveHolder(mc, stack, ctx);
         float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(false);
         JSEntity.setRenderPartialTick(partialTick);
 
@@ -260,9 +263,19 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
         return true;
     }
 
-    private static LivingEntity resolveHolder(Minecraft mc, ItemDisplayContext ctx) {
+    private static LivingEntity resolveHolder(Minecraft mc, ItemStack stack, ItemDisplayContext ctx) {
+        LivingEntity explicit = CURRENT_HOLDER.get();
+        if (explicit != null) {
+            return explicit;
+        }
         if (ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND) {
+            return mc.player;
+        }
+        if ((ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND)
+                && mc.player != null
+                && (mc.player.getMainHandItem() == stack || mc.player.getOffhandItem() == stack)) {
             return mc.player;
         }
         return null;

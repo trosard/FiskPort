@@ -1,5 +1,7 @@
 package com.fiskmods.heroes.client.render;
 
+import com.fiskmods.heroes.client.animation.FskModelRunner;
+import com.fiskmods.heroes.client.gui.DisguiseScreen;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
@@ -80,8 +82,18 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             (float) (Math.PI * 2.0 / 5.0)
     };
 
-    private record ShapeData(List<double[]> segments, boolean isCircular) {}
+    private record ShapeEntry(List<double[]> segments, double[] rotationDeg, int rotIndex,
+                              double maxAngleDeg, boolean wireframe, boolean isCircular) {}
+    private record ShapeData(List<ShapeEntry> entries, boolean isCircular) {}
+    private record CapeMeshQuad(float[][] pos, float[][] uv, float nx, float ny, float nz) {}
+    private record CapeMeshData(List<CapeMeshQuad> quads, float maxU) {}
     private static final Map<String, ShapeData> SHAPE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, CapeMeshData> CAPE_MESH_CACHE = new ConcurrentHashMap<>();
+
+    private record DeferredEffectEntry(HeroRendererSpec spec, ResourceLocation suitBaseTex,
+                                       ResourceLocation suitLightsTex, boolean[] visibility,
+                                       float baseAlpha, JSRendererProxies.EffectSnapshot snap,
+                                       List<JSRendererProxies.EffectSnapshot> queue) {}
 
     private final HeroSuitModel innerSuitModel;
     private final HeroSuitModel outerSuitModel;
@@ -99,22 +111,79 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         this.maskSuitModel = new HeroSuitModel(0.22F, 0.60F);
     }
 
+    /**
+     * Computes viewer-relative opacity from {@code invisibility_timer}, {@code shadowform_timer},
+     * and {@code intangibility_timer}. Local players see themselves translucently (~0.25F),
+     * and viewers with {@code fiskheroes:penetrate_martian_invis} (Martian Vision) see through
+     * invisibility/shadowform.
+     */
+    public static float computeViewerOpacity(LivingEntity entity, float partialTick) {
+        if (entity == null) return 1.0F;
+        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+        float invisTimer = data.getInterpolatedFloat("fiskheroes:invisibility_timer", partialTick);
+        float shadowTimer = data.getInterpolatedFloat("fiskheroes:shadowform_timer", partialTick);
+        float intangTimer = data.getInterpolatedFloat("fiskheroes:intangibility_timer", partialTick);
+        boolean invisBool = data.getBool("fiskheroes:invisible");
+        if (invisBool && invisTimer < 0.01F) invisTimer = 1.0F;
+
+        if (invisTimer <= 0.01F && shadowTimer <= 0.01F && intangTimer <= 0.01F) {
+            return 1.0F;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        LivingEntity viewer = mc != null ? mc.player : null;
+        boolean isSelf = viewer != null && viewer == entity;
+        boolean martianVision = false;
+        if (viewer != null && !isSelf) {
+            try {
+                martianVision = viewer.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:penetrate_martian_invis");
+            } catch (Throwable ignored) {}
+        }
+
+        float opacity = 1.0F;
+        if (invisTimer > 0.01F) {
+            float target = isSelf ? 0.25F : (martianVision ? 0.55F : 0.0F);
+            opacity *= Mth.lerp(Mth.clamp(invisTimer, 0.0F, 1.0F), 1.0F, target);
+        }
+        if (shadowTimer > 0.01F) {
+            float target = isSelf ? 0.28F : (martianVision ? 0.60F : 0.0F);
+            opacity *= Mth.lerp(Mth.clamp(shadowTimer, 0.0F, 1.0F), 1.0F, target);
+        }
+        if (intangTimer > 0.01F) {
+            opacity *= (1.0F - 0.55F * Mth.clamp(intangTimer, 0.0F, 1.0F));
+        }
+        return Mth.clamp(opacity, 0.0F, 1.0F);
+    }
+
     @Override
     public void render(PoseStack poseStack, MultiBufferSource buffer, int packedLight, T entity,
                        float limbSwing, float limbSwingAmount, float partialTick,
                        float ageInTicks, float netHeadYaw, float headPitch) {
-        if (entity.isInvisible()) return;
         JSEntity.setRenderPartialTick(partialTick);
 
         HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+        float invisTimer = data.getInterpolatedFloat("fiskheroes:invisibility_timer", partialTick);
+        float shadowTimer = data.getInterpolatedFloat("fiskheroes:shadowform_timer", partialTick);
         float intangTimer = data.getInterpolatedFloat("fiskheroes:intangibility_timer", partialTick);
-        float baseAlpha = 1.0F - 0.55F * intangTimer;
+        boolean hasHeroInvisState = invisTimer > 0.01F || shadowTimer > 0.01F || intangTimer > 0.01F
+                || data.getBool("fiskheroes:invisible");
+
+        // Do NOT bail out on entity.isInvisible() while hero invisibility/shadowform timers are active.
+        if (entity.isInvisible() && !hasHeroInvisState) return;
+
+        float disguiseVis = DisguiseScreen.getSuitVisibilityForDisguise(entity, partialTick);
+        if (disguiseVis <= 0.01F) return;
+
+        float baseAlpha = computeViewerOpacity(entity, partialTick) * disguiseVis;
+        if (baseAlpha <= 0.01F) return;
+
         HeroRendererSpec chestSpec = null;
         HeroIteration chestIter = null;
         boolean hasExplicitCapeEffect = false;
         boolean hasExplicitWingsEffect = false;
         float chestEffectiveAlpha = baseAlpha;
         Set<String> renderedFrameEffects = new HashSet<>();
+        List<DeferredEffectEntry> deferredEffects = new ArrayList<>();
 
         for (int slotIdx : RENDER_SLOT_ORDER) {
             ItemStack stack = entity.getItemBySlot(EQUIP_SLOTS[slotIdx]);
@@ -164,16 +233,33 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 }
                 if (lightsTex != null) {
                     int lightsColor = (Math.round(effectiveAlpha * 255.0F) << 24) | 0xFFFFFF;
-                    VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
+                    VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
                     model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, lightsColor);
                 }
             }
 
             if (spec != null && spec.hasRenderFunc()) {
                 spec.invokeRender(entity, slotName, false);
-                renderDynamicEffects(poseStack, buffer, packedLight, entity, data, spec, baseTex, lightsTex,
+                List<JSRendererProxies.EffectSnapshot> queueCopy = new ArrayList<>(spec.renderQueue);
+                renderDynamicEffectsInternal(poseStack, buffer, packedLight, entity, data, spec, baseTex, lightsTex,
                         visibility, effectiveAlpha, partialTick, limbSwing, limbSwingAmount, ageInTicks,
-                        renderedFrameEffects);
+                        renderedFrameEffects,
+                        getParentModel().head, getParentModel().body, getParentModel().rightArm,
+                        getParentModel().leftArm, getParentModel().rightLeg, getParentModel().leftLeg,
+                        overlaySuitModel, maskSuitModel, getParentModel(), false, queueCopy, deferredEffects);
+            }
+        }
+
+        // Render deferred translucent / glowing effects AFTER all 4 armor slots have written depth.
+        if (!deferredEffects.isEmpty()) {
+            M parent = getParentModel();
+            for (DeferredEffectEntry de : deferredEffects) {
+                renderSingleEffect(poseStack, buffer, packedLight, entity, data, de.spec(),
+                        de.suitBaseTex(), de.suitLightsTex(), de.visibility(), de.baseAlpha(),
+                        partialTick, limbSwing, limbSwingAmount, ageInTicks,
+                        parent.head, parent.body, parent.rightArm, parent.leftArm,
+                        parent.rightLeg, parent.leftLeg,
+                        overlaySuitModel, maskSuitModel, parent, false, de.queue(), de.snap());
             }
         }
 
@@ -220,20 +306,16 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         renderDynamicEffectsInternal(poseStack, buffer, packedLight, entity, data, spec, suitBaseTex, suitLightsTex,
                 visibility, baseAlpha, 0.0F, 0.0F, 0.0F, ageInTicks, renderedFrameEffects,
                 baseModel.head, baseModel.body, baseModel.rightArm, baseModel.leftArm, baseModel.rightLeg, baseModel.leftLeg,
-                previewOverlayModel, previewMaskModel, baseModel, true);
+                previewOverlayModel, previewMaskModel, baseModel, true, spec.renderQueue, null);
     }
 
-    private void renderDynamicEffects(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
-                                      T entity, HeroEntityData data, HeroRendererSpec spec,
-                                      ResourceLocation suitBaseTex, ResourceLocation suitLightsTex,
-                                      boolean[] visibility, float baseAlpha, float partialTick,
-                                      float limbSwing, float limbSwingAmount, float ageInTicks,
-                                      Set<String> renderedFrameEffects) {
-        M parent = getParentModel();
-        renderDynamicEffectsInternal(poseStack, buffer, packedLight, entity, data, spec, suitBaseTex, suitLightsTex,
-                visibility, baseAlpha, partialTick, limbSwing, limbSwingAmount, ageInTicks, renderedFrameEffects,
-                parent.head, parent.body, parent.rightArm, parent.leftArm, parent.rightLeg, parent.leftLeg,
-                overlaySuitModel, maskSuitModel, parent, false);
+    private static boolean shouldRenderLast(String type) {
+        return "fiskheroes:glowerlay".equals(type)
+                || "fiskheroes:metal_heat".equals(type)
+                || "fiskheroes:vibration".equals(type)
+                || "fiskheroes:lines".equals(type)
+                || "fiskheroes:booster".equals(type)
+                || "fiskheroes:wingsuit".equals(type);
     }
 
     private static void renderDynamicEffectsInternal(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
@@ -246,14 +328,13 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                                                      ModelPart rightArmPart, ModelPart leftArmPart,
                                                      ModelPart rightLegPart, ModelPart leftLegPart,
                                                      HeroSuitModel overlayModel, HeroSuitModel maskModel,
-                                                     Object copySource, boolean isPreview) {
-        List<JSRendererProxies.EffectSnapshot> queue = spec.renderQueue;
+                                                     Object copySource, boolean isPreview,
+                                                     List<JSRendererProxies.EffectSnapshot> queue,
+                                                     List<DeferredEffectEntry> deferredEffects) {
         Set<String> renderedThisPass = new HashSet<>();
 
         for (JSRendererProxies.EffectSnapshot snap : queue) {
             if (snap.opacity <= 0.01) continue;
-            float alpha = (float) Math.max(0.0, Math.min(1.0, snap.opacity * baseAlpha));
-            int argb = (Math.round(alpha * 255.0F) << 24) | (snap.colorRgb & 0xFFFFFF);
 
             if (isNonSlotEffect(snap.type)) {
                 String dedupKey = System.identityHashCode(snap.source) + "|" + snap.anchorPart
@@ -271,221 +352,310 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 renderedThisPass.add(dedupKey);
             }
 
-            if ("fiskheroes:overlay".equals(snap.type)) {
-                copyOverlayFrom(overlayModel, copySource);
-                overlayModel.applyVisibility(visibility);
-                ResourceLocation baseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                ResourceLocation lightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                if (baseTex != null) {
-                    overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.entityTranslucent(baseTex)),
-                            packedLight, OverlayTexture.NO_OVERLAY, argb);
-                }
-                if (lightsTex != null) {
-                    overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
-                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
-                }
-            } else if ("fiskheroes:glowerlay".equals(snap.type)) {
-                copyOverlayFrom(overlayModel, copySource);
-                overlayModel.applyVisibility(visibility);
-                ResourceLocation glowBaseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (glowBaseTex == null) glowBaseTex = suitBaseTex;
-                ResourceLocation glowLightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                int glowRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFFFFF;
-                int glowArgb = (Math.round(alpha * 255.0F) << 24) | glowRgb;
-                if (glowBaseTex != null) {
-                    overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(glowBaseTex)),
-                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
-                }
-                if (glowLightsTex != null) {
-                    overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(glowLightsTex)),
-                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+            if (deferredEffects != null && shouldRenderLast(snap.type)) {
+                deferredEffects.add(new DeferredEffectEntry(spec, suitBaseTex, suitLightsTex,
+                        visibility.clone(), baseAlpha, snap, queue));
+                continue;
+            }
+
+            renderSingleEffect(poseStack, buffer, packedLight, entity, data, spec, suitBaseTex, suitLightsTex,
+                    visibility, baseAlpha, partialTick, limbSwing, limbSwingAmount, ageInTicks,
+                    headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart,
+                    overlayModel, maskModel, copySource, isPreview, queue, snap);
+        }
+    }
+
+    private static void renderSingleEffect(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
+                                           LivingEntity entity, HeroEntityData data, HeroRendererSpec spec,
+                                           ResourceLocation suitBaseTex, ResourceLocation suitLightsTex,
+                                           boolean[] visibility, float baseAlpha, float partialTick,
+                                           float limbSwing, float limbSwingAmount, float ageInTicks,
+                                           ModelPart headPart, ModelPart bodyPart,
+                                           ModelPart rightArmPart, ModelPart leftArmPart,
+                                           ModelPart rightLegPart, ModelPart leftLegPart,
+                                           HeroSuitModel overlayModel, HeroSuitModel maskModel,
+                                           Object copySource, boolean isPreview,
+                                           List<JSRendererProxies.EffectSnapshot> queue,
+                                           JSRendererProxies.EffectSnapshot snap) {
+        if (snap.opacity <= 0.01) return;
+        float alpha = (float) Math.max(0.0, Math.min(1.0, snap.opacity * baseAlpha));
+        int argb = (Math.round(alpha * 255.0F) << 24) | (snap.colorRgb & 0xFFFFFF);
+
+        if ("fiskheroes:overlay".equals(snap.type)) {
+            copyOverlayFrom(overlayModel, copySource);
+            overlayModel.applyVisibility(visibility);
+            ResourceLocation baseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            ResourceLocation lightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (baseTex != null) {
+                overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.entityTranslucent(baseTex)),
+                        packedLight, OverlayTexture.NO_OVERLAY, argb);
+            }
+            if (lightsTex != null) {
+                overlayModel.renderToBuffer(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex)),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+            }
+        } else if ("fiskheroes:glowerlay".equals(snap.type)) {
+            int glowRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFFFFF;
+            int glowArgb = (Math.round(alpha * 255.0F) << 24) | glowRgb;
+            VertexConsumer solidVc = buffer.getBuffer(HeroRenderTypes.emissiveSolidColorLequal());
+            // 1. Suit geometry untextured fullbright overlay
+            copyOverlayFrom(overlayModel, copySource);
+            overlayModel.applyVisibility(visibility);
+            overlayModel.renderToBuffer(poseStack, solidVc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+            // 2. Bare player model untextured fullbright overlay (1.7.10 HeroEffectGlowerlay parity)
+            if (copySource instanceof HumanoidModel<?> hm) {
+                renderHumanoidPartsVisibility(hm, visibility, poseStack,
+                        buffer.getBuffer(HeroRenderTypes.emissiveSolidColorLequal()),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+            }
+            // Optional textured glow overlays if explicitly supplied
+            ResourceLocation glowBaseTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            ResourceLocation glowLightsTex = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (glowBaseTex != null) {
+                overlayModel.renderToBuffer(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(glowBaseTex)),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+            }
+            if (glowLightsTex != null) {
+                overlayModel.renderToBuffer(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(glowLightsTex)),
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+            }
+            if (!snap.source.includedEffects.isEmpty()) {
+                renderIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
+                        glowArgb, partialTick, limbSwing, limbSwingAmount, ageInTicks,
+                        headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            }
+        } else if ("fiskheroes:arm_overlay".equals(snap.type)) {
+            if (isPreview) return;
+            copyOverlayFrom(overlayModel, copySource);
+            overlayModel.applyVisibility(visibility);
+            boolean doRight = "BOTH".equalsIgnoreCase(snap.side) || !"LEFT".equalsIgnoreCase(snap.side);
+            boolean doLeft = "BOTH".equalsIgnoreCase(snap.side) || "LEFT".equalsIgnoreCase(snap.side);
+            if (doRight) {
+                HeroFirstPersonHandRenderer.renderArmOverlay(poseStack, buffer, packedLight, entity, spec, snap,
+                        rightArmPart, true, overlayModel, argb);
+            }
+            if (doLeft) {
+                HeroFirstPersonHandRenderer.renderArmOverlay(poseStack, buffer, packedLight, entity, spec, snap,
+                        leftArmPart, false, overlayModel, argb);
+            }
+        } else if ("fiskheroes:shield".equals(snap.type)) {
+            ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            HeroFirstPersonHandRenderer.renderShieldEffect(poseStack, buffer, packedLight, entity, spec, snap, mp, false, argb);
+            if (snap.mirror) {
+                ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                HeroFirstPersonHandRenderer.renderShieldEffect(poseStack, buffer, packedLight, entity, spec, snap,
+                        opp != null ? opp : mp, true, argb);
+            }
+        } else if ("fiskheroes:model".equals(snap.type) && snap.modelKey != null) {
+            TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(snap.modelKey);
+            if (tbl == null) return;
+            ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            renderPositionedModel3P(poseStack, buffer, packedLight, entity, spec, snap, mp, false, tbl, argb,
+                    partialTick, limbSwing, limbSwingAmount, ageInTicks);
+            if (snap.mirror) {
+                ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                renderPositionedModel3P(poseStack, buffer, packedLight, entity, spec, snap,
+                        opp != null ? opp : mp, true, tbl, argb, partialTick, limbSwing, limbSwingAmount, ageInTicks);
+            }
+        } else if ("fiskheroes:booster".equals(snap.type)) {
+            if (isPreview) return;
+            ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            renderBoosterEffect(poseStack, buffer, entity, spec, snap, mp, false, alpha, ageInTicks, partialTick);
+            if (snap.mirror) {
+                ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                renderBoosterEffect(poseStack, buffer, entity, spec, snap, opp != null ? opp : mp, true, alpha, ageInTicks, partialTick);
+            }
+        } else if ("fiskheroes:metal_heat".equals(snap.type)) {
+            if (isPreview) return;
+            // Gate ONLY on snap.opacity > 0.01F (do NOT hardcode fiskheroes:metal_heat data var).
+            float heatAlpha = Mth.clamp((float) snap.opacity * baseAlpha, 0.0F, 1.0F);
+            if (heatAlpha > 0.01F) {
+                int heatRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFBFFF;
+                int heatArgb = (Math.round(heatAlpha * 215.0F) << 24) | heatRgb;
+                ResourceLocation heatTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+                if (heatTex == null) heatTex = suitBaseTex;
+                if (heatTex != null) {
+                    copyOverlayFrom(overlayModel, copySource);
+                    overlayModel.applyVisibility(visibility);
+                    overlayModel.renderToBuffer(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(heatTex)),
+                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, heatArgb);
                 }
                 if (!snap.source.includedEffects.isEmpty()) {
                     renderIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
-                            glowArgb, partialTick, limbSwing, limbSwingAmount, ageInTicks,
+                            heatArgb, partialTick, limbSwing, limbSwingAmount, ageInTicks,
                             headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
                 }
-            } else if ("fiskheroes:arm_overlay".equals(snap.type)) {
-                if (isPreview) continue;
+            }
+        } else if ("fiskheroes:opening_mask".equals(snap.type)) {
+            ResourceLocation maskTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            ResourceLocation maskLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (maskTex == null && maskLights == null) maskTex = suitBaseTex;
+            if (maskTex != null || maskLights != null) {
+                float openProgress = Mth.clamp((float) snap.progress, 0.0F, 1.0F);
+                float yOff = 1.0F - Mth.cos(openProgress * (float) (Math.PI * 0.5));
+                float xOff = Mth.sin(openProgress * (float) (Math.PI * 0.5));
+                float s = 1.0F + 0.002F * openProgress;
+                ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                poseStack.pushPose();
+                anchor.translateAndRotate(poseStack);
+                poseStack.translate(
+                        xOff * (float) (snap.offsetX / 16.0),
+                        yOff * (float) (snap.offsetY / 16.0),
+                        xOff * (float) (snap.offsetZ / 16.0)
+                );
+                if (snap.rotZ != 0.0) poseStack.mulPose(Axis.ZP.rotationDegrees(openProgress * (float) snap.rotZ));
+                if (snap.rotY != 0.0) poseStack.mulPose(Axis.YP.rotationDegrees(openProgress * (float) snap.rotY));
+                if (snap.rotX != 0.0) poseStack.mulPose(Axis.XP.rotationDegrees(openProgress * (float) snap.rotX));
+                poseStack.scale(s, s, s);
+                applyOpeningMaskPart(maskModel, snap.anchorPart);
+                if (maskTex != null) {
+                    maskModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.entityTranslucent(maskTex)),
+                            packedLight, OverlayTexture.NO_OVERLAY, argb);
+                }
+                if (maskLights != null) {
+                    maskModel.renderToBuffer(poseStack, buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(maskLights)),
+                            LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+                }
+                poseStack.popPose();
+            }
+        } else if ("fiskheroes:vibration".equals(snap.type)) {
+            if (isPreview) return;
+            if (suitBaseTex != null || suitLightsTex != null || !snap.source.includedEffects.isEmpty()) {
                 copyOverlayFrom(overlayModel, copySource);
                 overlayModel.applyVisibility(visibility);
-                boolean doRight = "BOTH".equalsIgnoreCase(snap.side) || !"LEFT".equalsIgnoreCase(snap.side);
-                boolean doLeft = "BOTH".equalsIgnoreCase(snap.side) || "LEFT".equalsIgnoreCase(snap.side);
-                if (doRight) {
-                    HeroFirstPersonHandRenderer.renderArmOverlay(poseStack, buffer, packedLight, entity, spec, snap,
-                            rightArmPart, true, overlayModel, argb);
-                }
-                if (doLeft) {
-                    HeroFirstPersonHandRenderer.renderArmOverlay(poseStack, buffer, packedLight, entity, spec, snap,
-                            leftArmPart, false, overlayModel, argb);
-                }
-            } else if ("fiskheroes:shield".equals(snap.type)) {
-                ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                HeroFirstPersonHandRenderer.renderShieldEffect(poseStack, buffer, packedLight, entity, spec, snap, mp, false, argb);
-                if (snap.mirror) {
-                    ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    HeroFirstPersonHandRenderer.renderShieldEffect(poseStack, buffer, packedLight, entity, spec, snap,
-                            opp != null ? opp : mp, true, argb);
-                }
-            } else if ("fiskheroes:model".equals(snap.type) && snap.modelKey != null) {
-                TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(snap.modelKey);
-                if (tbl == null) continue;
-                ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                renderPositionedModel3P(poseStack, buffer, packedLight, entity, spec, snap, mp, false, tbl, argb,
-                        partialTick, limbSwing, limbSwingAmount, ageInTicks);
-                if (snap.mirror) {
-                    ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    renderPositionedModel3P(poseStack, buffer, packedLight, entity, spec, snap,
-                            opp != null ? opp : mp, true, tbl, argb, partialTick, limbSwing, limbSwingAmount, ageInTicks);
-                }
-            } else if ("fiskheroes:booster".equals(snap.type)) {
-                if (isPreview) continue;
-                ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                renderBoosterEffect(poseStack, buffer, entity, spec, snap, mp, false, alpha, ageInTicks);
-                if (snap.mirror) {
-                    ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    renderBoosterEffect(poseStack, buffer, entity, spec, snap, opp != null ? opp : mp, true, alpha, ageInTicks);
-                }
-            } else if ("fiskheroes:metal_heat".equals(snap.type)) {
-                if (isPreview || data == null) continue;
-                float heat = data.getInterpolatedFloat("fiskheroes:metal_heat", partialTick);
-                float heatAlpha = Mth.clamp((float) snap.opacity * baseAlpha, 0.0F, 1.0F);
-                // Do NOT multiply heat * snap.opacity (avoid squared dimming); use snap.opacity directly!
-                if (heat > 0.01F && heatAlpha > 0.01F) {
-                    int heatRgb = snap.colorSet ? (snap.colorRgb & 0xFFFFFF) : 0xFFBFFF;
-                    int heatArgb = (Math.round(heatAlpha * 215.0F) << 24) | heatRgb;
-                    ResourceLocation heatTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                    if (heatTex == null) heatTex = suitBaseTex;
-                    if (heatTex != null) {
-                        copyOverlayFrom(overlayModel, copySource);
-                        overlayModel.applyVisibility(visibility);
-                        overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(heatTex)),
-                                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, heatArgb);
-                    }
-                    if (!snap.source.includedEffects.isEmpty()) {
-                        renderIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
-                                heatArgb, partialTick, limbSwing, limbSwingAmount, ageInTicks,
-                                headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    }
-                }
-            } else if ("fiskheroes:opening_mask".equals(snap.type)) {
-                ResourceLocation maskTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                ResourceLocation maskLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                if (maskTex == null && maskLights == null) maskTex = suitBaseTex;
-                if (maskTex != null || maskLights != null) {
-                    float openProgress = Mth.clamp((float) snap.progress, 0.0F, 1.0F);
-                    float yOff = 1.0F - Mth.cos(openProgress * (float) (Math.PI * 0.5));
-                    float xOff = Mth.sin(openProgress * (float) (Math.PI * 0.5));
-                    float s = 1.0F + 0.002F * openProgress;
-                    ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    poseStack.pushPose();
-                    anchor.translateAndRotate(poseStack);
-                    poseStack.translate(
-                            xOff * (float) (snap.offsetX / 16.0),
-                            yOff * (float) (snap.offsetY / 16.0),
-                            xOff * (float) (snap.offsetZ / 16.0)
-                    );
-                    if (snap.rotZ != 0.0) poseStack.mulPose(Axis.ZP.rotationDegrees(openProgress * (float) snap.rotZ));
-                    if (snap.rotY != 0.0) poseStack.mulPose(Axis.YP.rotationDegrees(openProgress * (float) snap.rotY));
-                    if (snap.rotX != 0.0) poseStack.mulPose(Axis.XP.rotationDegrees(openProgress * (float) snap.rotX));
-                    poseStack.scale(s, s, s);
-                    applyOpeningMaskPart(maskModel, snap.anchorPart);
-                    if (maskTex != null) {
-                        maskModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.entityTranslucent(maskTex)),
-                                packedLight, OverlayTexture.NO_OVERLAY, argb);
-                    }
-                    if (maskLights != null) {
-                        maskModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(maskLights)),
-                                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
-                    }
-                    poseStack.popPose();
-                }
-            } else if ("fiskheroes:vibration".equals(snap.type)) {
-                if (isPreview) continue;
-                if (suitBaseTex != null || suitLightsTex != null) {
-                    copyOverlayFrom(overlayModel, copySource);
-                    overlayModel.applyVisibility(visibility);
-                    int vibAlpha = Math.round(Mth.clamp(alpha * 0.28F, 0.05F, 0.45F) * 255.0F);
-                    int vibColor = (vibAlpha << 24) | (snap.colorRgb & 0xFFFFFF);
-                    for (int i = 0; i < 3; i++) {
-                        float phase = ageInTicks * 2.8F + i * 2.1F;
-                        float dx = Mth.sin(phase * 1.9F) * 0.055F;
-                        float dz = Mth.cos(phase * 2.3F) * 0.045F;
+                final int baseLayers = 16;
+                final int emissiveLayers = 24;
+                final float smearBase = 0.015F;
+                final float smearEmissive = 0.0075F;
+                final float spread = 0.075F;
+                final float freq = 18.0F;
+                if (suitBaseTex != null) {
+                    int baseA = Math.round(Mth.clamp(alpha * (1.2F / baseLayers), 0.02F, 0.25F) * 255.0F);
+                    int baseVibCol = (baseA << 24) | (snap.colorRgb & 0xFFFFFF);
+                    VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(suitBaseTex));
+                    for (int i = 0; i < baseLayers; i++) {
+                        double dx = Math.sin((ageInTicks - i * smearBase) * freq) * spread;
+                        double dz = Math.cos((ageInTicks - i * smearBase) * freq * 2.0F) * spread * 0.5;
                         poseStack.pushPose();
-                        poseStack.translate(dx, 0.0F, dz);
-                        if (suitBaseTex != null) {
-                            overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.entityTranslucent(suitBaseTex)),
-                                    packedLight, OverlayTexture.NO_OVERLAY, vibColor);
-                        }
-                        if (suitLightsTex != null) {
-                            overlayModel.renderToBuffer(poseStack, buffer.getBuffer(RenderType.eyes(suitLightsTex)),
-                                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, vibColor);
-                        }
+                        poseStack.translate(dx, 0.0, -dz);
+                        overlayModel.renderToBuffer(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, baseVibCol);
                         poseStack.popPose();
                     }
                 }
-            } else if ("fiskheroes:ears".equals(snap.type)) {
-                ResourceLocation earTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (earTex == null) earTex = suitBaseTex;
-                if (earTex != null) {
-                    ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    renderEarsEffect(poseStack, buffer, packedLight, anchor, earTex, snap, argb);
+                if (suitLightsTex != null) {
+                    int emA = Math.round(Mth.clamp(alpha * (1.4F / emissiveLayers), 0.02F, 0.25F) * 255.0F);
+                    int emVibCol = (emA << 24) | (snap.colorRgb & 0xFFFFFF);
+                    VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(suitLightsTex));
+                    for (int i = 0; i < emissiveLayers; i++) {
+                        double dx = Math.sin((ageInTicks - i * smearEmissive) * freq) * spread * 1.5;
+                        double dz = Math.cos((ageInTicks - i * smearEmissive) * freq * 2.0F) * spread * 0.5;
+                        poseStack.pushPose();
+                        poseStack.translate(dx, 0.0, -dz);
+                        overlayModel.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, emVibCol);
+                        poseStack.popPose();
+                    }
                 }
-            } else if ("fiskheroes:chest".equals(snap.type)) {
-                ResourceLocation chestTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (chestTex == null) chestTex = suitBaseTex;
-                if (chestTex != null) {
-                    renderChestEffect(poseStack, buffer, packedLight, bodyPart, chestTex, snap, argb);
-                }
-            } else if ("fiskheroes:lines".equals(snap.type)) {
-                if (isPreview) continue;
-                ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                renderLinesEffect(poseStack, buffer, snap, mp, false, alpha, ageInTicks);
-                if (snap.mirror) {
-                    ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    renderLinesEffect(poseStack, buffer, snap, opp != null ? opp : mp, true, alpha, ageInTicks);
-                }
-            } else if ("fiskheroes:antennae".equals(snap.type)) {
-                ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                renderAntennaeEffect(poseStack, buffer, packedLight, anchor, suitBaseTex, snap, argb, alpha, ageInTicks);
-            } else if ("fiskheroes:cape".equals(snap.type)) {
-                ResourceLocation capeTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (capeTex == null) capeTex = spec.resolveCapeTexture(entity);
-                ResourceLocation capeLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                if (capeTex != null && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
-                    renderHeroCape(poseStack, buffer, packedLight, entity, data, bodyPart, capeTex, capeLights, ageInTicks,
-                            alpha, (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ,
-                            (float) (snap.width > 1.0 ? snap.width : 12.0),
-                            (float) (snap.length > 1.0 ? snap.length : 24.0),
-                            (float) (snap.offsetX / 16.0), (float) (snap.offsetY / 16.0), (float) (snap.offsetZ / 16.0),
-                            snap);
-                }
-            } else if ("fiskheroes:wings".equals(snap.type)) {
-                ResourceLocation wingsTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (wingsTex == null) wingsTex = spec.resolveWingsTexture(entity);
-                ResourceLocation wingsLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                if ((wingsTex != null || wingsLights != null) && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
-                    ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                    float unfold = (float) Mth.clamp(Math.max(snap.unfold, snap.progress), 0.0, 1.0);
-                    float shieldUnfold = (float) Mth.clamp(snap.shieldUnfold, 0.0, 1.0);
-                    renderFalconWings(poseStack, buffer, packedLight, anchor, wingsTex, wingsLights,
-                            unfold, shieldUnfold, (float) snap.offsetY, alpha, argb,
-                            (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ, false);
-                }
-            } else if ("fiskheroes:wingsuit".equals(snap.type)) {
-                ResourceLocation wingsTex = spec.resolveTextureKey(snap.baseTexKey, entity);
-                if (wingsTex == null) wingsTex = spec.resolveWingsTexture(entity);
-                ResourceLocation wingsLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
-                if ((wingsTex != null || wingsLights != null) && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
-                    float unfold = (float) Mth.clamp(Math.max(snap.unfold, snap.progress), 0.0, 1.0);
-                    if (unfold <= 0.005F) continue;
-                    renderWingsuit(poseStack, buffer, packedLight, bodyPart, rightArmPart, leftArmPart,
-                            wingsTex, wingsLights, unfold, alpha,
-                            (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ,
-                            (float) (snap.offsetX / 16.0), (float) (snap.offsetY / 16.0), (float) (snap.offsetZ / 16.0));
+                if (!snap.source.includedEffects.isEmpty()) {
+                    int incA = Math.round(Mth.clamp(alpha * 0.22F, 0.04F, 0.45F) * 255.0F);
+                    int incCol = (incA << 24) | (snap.colorRgb & 0xFFFFFF);
+                    for (int i = 0; i < 6; i++) {
+                        double dx = Math.sin((ageInTicks - i * 0.02F) * freq) * spread * 1.2;
+                        double dz = Math.cos((ageInTicks - i * 0.02F) * freq * 2.0F) * spread * 0.5;
+                        poseStack.pushPose();
+                        poseStack.translate(dx, 0.0, -dz);
+                        renderIncludedEffectsGlow(poseStack, buffer, entity, spec, queue, snap.source.includedEffects,
+                                incCol, partialTick, limbSwing, limbSwingAmount, ageInTicks,
+                                headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                        poseStack.popPose();
+                    }
                 }
             }
+        } else if ("fiskheroes:ears".equals(snap.type)) {
+            ResourceLocation earTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            if (earTex == null) earTex = suitBaseTex;
+            ResourceLocation earLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (earLights == null) earLights = suitLightsTex;
+            if (earTex != null || earLights != null) {
+                ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                if (earTex != null) {
+                    renderEarsEffect(poseStack, buffer, packedLight, anchor, earTex, snap, argb, false);
+                }
+                if (earLights != null) {
+                    renderEarsEffect(poseStack, buffer, LightTexture.FULL_BRIGHT, anchor, earLights, snap, argb, true);
+                }
+            }
+        } else if ("fiskheroes:chest".equals(snap.type)) {
+            ResourceLocation chestTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            if (chestTex == null) chestTex = suitBaseTex;
+            ResourceLocation chestLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (chestLights == null) chestLights = suitLightsTex;
+            if (chestTex != null) {
+                renderChestEffect(poseStack, buffer, packedLight, bodyPart, chestTex, snap, argb, false);
+            }
+            if (chestLights != null) {
+                renderChestEffect(poseStack, buffer, LightTexture.FULL_BRIGHT, bodyPart, chestLights, snap, argb, true);
+            }
+        } else if ("fiskheroes:lines".equals(snap.type)) {
+            if (isPreview) return;
+            ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            renderLinesEffect(poseStack, buffer, snap, mp, false, alpha, ageInTicks);
+            if (snap.mirror && !snap.ignoreAnchor) {
+                ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                renderLinesEffect(poseStack, buffer, snap, opp != null ? opp : mp, true, alpha, ageInTicks);
+            }
+        } else if ("fiskheroes:antennae".equals(snap.type)) {
+            ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+            renderAntennaeEffect(poseStack, buffer, packedLight, anchor, suitBaseTex, suitLightsTex, snap, argb, alpha, ageInTicks);
+        } else if ("fiskheroes:cape".equals(snap.type)) {
+            ResourceLocation capeTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            if (capeTex == null) capeTex = spec.resolveCapeTexture(entity);
+            ResourceLocation capeLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if (capeTex != null && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
+                ModelPart capeAnchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                renderHeroCape(poseStack, buffer, packedLight, entity, data, capeAnchor, capeTex, capeLights, ageInTicks,
+                        alpha, (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ,
+                        (float) (snap.width > 1.0 ? snap.width : 14.0),
+                        (float) (snap.length > 1.0 ? snap.length : 24.0),
+                        (float) (snap.offsetX / 16.0), (float) (snap.offsetY / 16.0), (float) (snap.offsetZ / 16.0),
+                        snap);
+            }
+        } else if ("fiskheroes:wings".equals(snap.type)) {
+            ResourceLocation wingsTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            if (wingsTex == null) wingsTex = spec.resolveWingsTexture(entity);
+            ResourceLocation wingsLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if ((wingsTex != null || wingsLights != null) && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
+                ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
+                float unfold = (float) Mth.clamp(Math.max(snap.unfold, snap.progress), 0.0, 1.0);
+                float shieldUnfold = (float) Mth.clamp(snap.shieldUnfold, 0.0, 1.0);
+                renderFalconWings(poseStack, buffer, packedLight, entity, partialTick, snap, anchor, wingsTex, wingsLights,
+                        unfold, shieldUnfold, (float) snap.offsetY, alpha, argb,
+                        (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ, false);
+            }
+        } else if ("fiskheroes:wingsuit".equals(snap.type)) {
+            ResourceLocation wingsTex = spec.resolveTextureKey(snap.baseTexKey, entity);
+            if (wingsTex == null) wingsTex = spec.resolveWingsTexture(entity);
+            ResourceLocation wingsLights = spec.resolveTextureKey(snap.lightsTexKey, entity);
+            if ((wingsTex != null || wingsLights != null) && isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) {
+                float unfold = (float) Mth.clamp(Math.max(snap.unfold, snap.progress), 0.0, 1.0);
+                if (unfold <= 0.005F) return;
+                renderWingsuit(poseStack, buffer, packedLight, bodyPart, rightArmPart, leftArmPart,
+                        wingsTex, wingsLights, unfold, alpha,
+                        (float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ,
+                        (float) (snap.offsetX / 16.0), (float) (snap.offsetY / 16.0), (float) (snap.offsetZ / 16.0));
+            }
         }
+    }
+
+    private static void renderHumanoidPartsVisibility(HumanoidModel<?> hm, boolean[] visibility,
+                                                      PoseStack poseStack, VertexConsumer vc,
+                                                      int packedLight, int packedOverlay, int color) {
+        if (visibility[HeroRendererSpec.PART_HEAD]) hm.head.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_HEADWEAR]) hm.hat.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_BODY]) hm.body.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_RIGHT_ARM]) hm.rightArm.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_LEFT_ARM]) hm.leftArm.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_RIGHT_LEG]) hm.rightLeg.render(poseStack, vc, packedLight, packedOverlay, color);
+        if (visibility[HeroRendererSpec.PART_LEFT_LEG]) hm.leftLeg.render(poseStack, vc, packedLight, packedOverlay, color);
     }
 
     private static void copyOverlayFrom(HeroSuitModel overlayModel, Object copySource) {
@@ -642,9 +812,33 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     }
 
     public static void applyPositionAndRotation(PoseStack poseStack, JSRendererProxies.EffectSnapshot snap, boolean mirrored) {
+        applyPositionAndRotation(poseStack, snap, mirrored, null, JSEntity.getRenderPartialTick(), 0.0F);
+    }
+
+    public static void applyPositionAndRotation(PoseStack poseStack, JSRendererProxies.EffectSnapshot snap, boolean mirrored,
+                                                LivingEntity entity, float partialTick, float ageInTicks) {
         float mx = mirrored ? 1.0F : -1.0F;
         float mr = mirrored ? -1.0F : 1.0F;
-        if (snap.anchorHasOffset) {
+        boolean usedAnimatedCube = false;
+
+        if (snap.anchorCubeModelKey != null && snap.anchorCubeName != null) {
+            String cubeName = (mirrored && snap.anchorMirrorCubeName != null)
+                    ? snap.anchorMirrorCubeName
+                    : snap.anchorCubeName;
+            TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(snap.anchorCubeModelKey);
+            if (tbl != null) {
+                if (snap.anchorCubeModelResource != null && entity != null) {
+                    applyModelAnimation(tbl, snap.anchorCubeModelResource, entity, partialTick, 0.0F, 0.0F, ageInTicks, null);
+                }
+                List<ModelPart> parts = tbl.getPartsByName(cubeName);
+                if (!parts.isEmpty()) {
+                    parts.get(0).translateAndRotate(poseStack);
+                    usedAnimatedCube = true;
+                }
+            }
+        }
+
+        if (!usedAnimatedCube && snap.anchorHasOffset) {
             poseStack.translate(
                     (float) (snap.anchorOffsetX / 16.0) * mx,
                     (float) (snap.anchorOffsetY / 16.0),
@@ -657,12 +851,8 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 (float) (snap.offsetZ / 16.0)
         );
         applyRotation(poseStack, snap, mr);
-        if (mirrored) {
-            if (snap.generateMirror) {
-                poseStack.scale(-1.0F, 1.0F, 1.0F);
-            } else {
-                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
-            }
+        if (mirrored && !snap.generateMirror && !usedAnimatedCube) {
+            poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
         }
     }
 
@@ -737,13 +927,16 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
         applyModelAnimation(tbl, snap.modelResource, entity, partialTick, limbSwing, limbSwingAmount, ageInTicks, poseStack);
+        boolean useMirroredMesh = mirrored && snap.generateMirror;
         if (baseTex != null) {
-            tbl.render(poseStack, buffer.getBuffer(RenderType.entityTranslucent(baseTex)),
-                    packedLight, OverlayTexture.NO_OVERLAY, argb);
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
+            if (useMirroredMesh) tbl.renderMirrored(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, argb);
+            else tbl.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, argb);
         }
         if (lightsTex != null) {
-            tbl.render(poseStack, buffer.getBuffer(RenderType.eyes(lightsTex)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+            VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
+            if (useMirroredMesh) tbl.renderMirrored(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
+            else tbl.render(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, argb);
         }
         poseStack.popPose();
     }
@@ -764,8 +957,12 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
         applyModelAnimation(tbl, snap.modelResource, entity, partialTick, limbSwing, limbSwingAmount, ageInTicks, poseStack);
-        tbl.render(poseStack, buffer.getBuffer(RenderType.eyes(baseTex)),
-                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(baseTex));
+        if (mirrored && snap.generateMirror) {
+            tbl.renderMirrored(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        } else {
+            tbl.render(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, glowArgb);
+        }
         poseStack.popPose();
     }
 
@@ -773,64 +970,112 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                                            JSRendererProxies.JSEffect eff, ModelPart anchorPart,
                                            boolean mirrored, float alpha, float ageInTicks) {
         renderBoosterEffect(poseStack, buffer, null, null, new JSRendererProxies.EffectSnapshot(eff),
-                anchorPart, mirrored, alpha, ageInTicks);
+                anchorPart, mirrored, alpha, ageInTicks, JSEntity.getRenderPartialTick());
     }
 
     public static void renderBoosterEffect(PoseStack poseStack, MultiBufferSource buffer,
                                            JSRendererProxies.EffectSnapshot snap, ModelPart anchorPart,
                                            boolean mirrored, float alpha, float ageInTicks) {
-        renderBoosterEffect(poseStack, buffer, null, null, snap, anchorPart, mirrored, alpha, ageInTicks);
+        renderBoosterEffect(poseStack, buffer, null, null, snap, anchorPart, mirrored, alpha, ageInTicks, JSEntity.getRenderPartialTick());
     }
 
     public static void renderBoosterEffect(PoseStack poseStack, MultiBufferSource buffer,
                                            LivingEntity entity, HeroRendererSpec spec,
                                            JSRendererProxies.EffectSnapshot snap, ModelPart anchorPart,
                                            boolean mirrored, float alpha, float ageInTicks) {
+        renderBoosterEffect(poseStack, buffer, entity, spec, snap, anchorPart, mirrored, alpha, ageInTicks, JSEntity.getRenderPartialTick());
+    }
+
+    public static void renderBoosterEffect(PoseStack poseStack, MultiBufferSource buffer,
+                                           LivingEntity entity, HeroRendererSpec spec,
+                                           JSRendererProxies.EffectSnapshot snap, ModelPart anchorPart,
+                                           boolean mirrored, float alpha, float ageInTicks, float partialTick) {
         // KEEP r32 safety: hide inactive thrusters when progress <= 0.01F
         if (snap.progress <= 0.01F || alpha <= 0.01F || !isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) return;
         float progress = (float) Mth.clamp(snap.progress, 0.0, 1.5);
-        float boostStretch = 1.0F + Math.max(0.0F, (float) snap.speedScale);
-
-        int rgb = snap.colorSet ? snap.colorRgb : 0xFFAA44;
+        float curved = progress * progress * (3.0F - 2.0F * Math.min(1.0F, progress));
+        double vel = 0.0;
+        if (entity != null) {
+            double dx = entity.xo - entity.getX();
+            double dy = entity.yo - entity.getY();
+            double dz = entity.zo - entity.getZ();
+            vel = Mth.clamp(Math.sqrt(dx * dx + dy * dy + dz * dz), 0.0, 8.0);
+        }
+        double d = Math.sin(ageInTicks * 3.0F) / 15.0;
+        float length = (float) (curved * (vel * 2.0 + Math.max(0.5, snap.sizeY)) - d / 3.0) * 0.0625F * (1.0F + Math.max(0.0F, (float) snap.speedScale));
+        float widthScale = (float) ((1.0 + d) * Math.max(0.25, snap.sizeX) * 0.0625);
+        float effAlpha = Mth.clamp(alpha * Math.max(0.6F, 1.0F - (float) vel / 5.0F), 0.05F, 1.0F);
+        int a = Math.round(effAlpha * 255.0F);
+        int rgb = snap.colorSet ? snap.colorRgb : 0xFFFFFF;
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int outerA = Math.round(Mth.clamp(alpha * 0.72F * Math.min(1.0F, progress), 0.05F, 1.0F) * 255.0F);
-        int coreA = Math.round(Mth.clamp(alpha * 0.95F * Math.min(1.0F, progress), 0.1F, 1.0F) * 255.0F);
-
-        float flicker = 0.88F + 0.18F * Mth.sin(ageInTicks * (1.8F + (float) snap.flutter * 0.8F));
-        float radius = (float) Math.max(0.015, snap.sizeX / 32.0) * progress;
-        float length = (float) Math.max(0.03, snap.sizeY / 16.0) * progress * boostStretch * flicker;
 
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
-        applyPositionAndRotation(poseStack, snap, mirrored);
+        applyPositionAndRotation(poseStack, snap, mirrored, entity, partialTick, ageInTicks);
         if (snap.scaleX != 1.0 || snap.scaleY != 1.0 || snap.scaleZ != 1.0) {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
 
-        ResourceLocation iconTex = (spec != null && snap.iconKey != null && !snap.iconKey.isEmpty())
-                ? spec.resolveTextureKey(snap.iconKey, entity)
+        HeroRendererSpec.AnimatedIconSlice[] icons = (spec != null && snap.iconKey != null && !snap.iconKey.isEmpty())
+                ? spec.resolveBoosterIcons(snap.iconKey, entity, ageInTicks)
                 : null;
-        if (iconTex != null) {
-            VertexConsumer vc = buffer.getBuffer(RenderType.eyes(iconTex));
+        if (icons != null) {
+            // Exact 1.7.10 SHRenderHooks.renderFire 2-layer animated sprite cross-planes
+            poseStack.scale(widthScale, 1.0F, widthScale);
             PoseStack.Pose pose = poseStack.last();
-            int a = Math.round(Mth.clamp(alpha * Math.min(1.0F, progress), 0.05F, 1.0F) * 255.0F);
-            // Crossed textured flame planes
-            vc.addVertex(pose, -radius, 0.0F, 0.0F).setColor(r, g, b, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, radius, 0.0F, 0.0F).setColor(r, g, b, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, radius * 0.65F, length, 0.0F).setColor(r, g, b, a).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, -radius * 0.65F, length, 0.0F).setColor(r, g, b, a).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 0, 1);
-
-            vc.addVertex(pose, 0.0F, 0.0F, -radius).setColor(r, g, b, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 1, 0, 0);
-            vc.addVertex(pose, 0.0F, 0.0F, radius).setColor(r, g, b, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 1, 0, 0);
-            vc.addVertex(pose, 0.0F, length, radius * 0.65F).setColor(r, g, b, a).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 1, 0, 0);
-            vc.addVertex(pose, 0.0F, length, -radius * 0.65F).setColor(r, g, b, a).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 1, 0, 0);
+            float sy = Math.max(0.02F, length / Math.max(0.001F, 1.0F));
+            HeroRendererSpec.AnimatedIconSlice s0 = icons[0];
+            HeroRendererSpec.AnimatedIconSlice s1 = icons[1];
+            VertexConsumer vc0 = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(s0.texture()));
+            emitFireLayerPlanes(vc0, pose, sy, s0.v0(), s0.v1(), r, g, b, a, false);
+            VertexConsumer vc1 = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(s1.texture()));
+            emitFireLayerPlanes(vc1, pose, sy, s1.v0(), s1.v1(), r, g, b, a, true);
         } else {
-            VertexConsumer vc = buffer.getBuffer(RenderType.lightning());
+            int coneRgb = snap.colorSet ? snap.colorRgb : 0xFFAA44;
+            int cr = (coneRgb >> 16) & 0xFF, cg = (coneRgb >> 8) & 0xFF, cb = coneRgb & 0xFF;
+            int outerA = Math.round(Mth.clamp(effAlpha * 0.72F * Math.min(1.0F, progress), 0.05F, 1.0F) * 255.0F);
+            int coreA = Math.round(Mth.clamp(effAlpha * 0.95F * Math.min(1.0F, progress), 0.1F, 1.0F) * 255.0F);
+            float flicker = 0.88F + 0.18F * Mth.sin(ageInTicks * (1.8F + (float) snap.flutter * 0.8F));
+            float radius = (float) Math.max(0.015, snap.sizeX / 32.0) * progress;
+            float coneLen = (float) Math.max(0.03, snap.sizeY / 16.0) * progress * (1.0F + Math.max(0.0F, (float) snap.speedScale)) * flicker;
+            VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveColorQuads());
             PoseStack.Pose pose = poseStack.last();
-            drawFlameCone(vc, pose, radius, length, r, g, b, outerA);
-            drawFlameCone(vc, pose, radius * 0.52F, length * 0.72F, 255, 250, 225, coreA);
+            drawFlameCone(vc, pose, radius, coneLen, cr, cg, cb, outerA);
+            drawFlameCone(vc, pose, radius * 0.52F, coneLen * 0.72F, 255, 250, 225, coreA);
         }
         poseStack.popPose();
+    }
+
+    private static void emitFireLayerPlanes(VertexConsumer vc, PoseStack.Pose pose, float scaleY,
+                                            float v0, float v1, int r, int g, int b, int a, boolean isLayer1) {
+        final float u0 = 0.0F, u1 = 1.0F;
+        final float min = -0.5F, max = 0.5F;
+        if (!isLayer1) {
+            // Outer X-leaning planes (0.2 / 0.3) and inner Z-leaning planes (0.5 / 0.4)
+            emitFireQuad(vc, pose, -0.3F, scaleY, max,  0.2F, 0.0F, max,  0.2F, 0.0F, min, -0.3F, scaleY, min, u1, v0, u0, v1, r, g, b, a);
+            emitFireQuad(vc, pose,  0.3F, scaleY, min, -0.2F, 0.0F, min, -0.2F, 0.0F, max,  0.3F, scaleY, max, u1, v0, u0, v1, r, g, b, a);
+            emitFireQuad(vc, pose, min, scaleY,  0.4F, min, 0.0F,  0.5F, max, 0.0F,  0.5F, max, scaleY,  0.4F, u0, v0, u1, v1, r, g, b, a);
+            emitFireQuad(vc, pose, max, scaleY, -0.4F, max, 0.0F, -0.5F, min, 0.0F, -0.5F, min, scaleY, -0.4F, u0, v0, u1, v1, r, g, b, a);
+        } else {
+            // Outer Z-leaning planes (0.2 / 0.3) and inner X-leaning planes (0.5 / 0.4)
+            emitFireQuad(vc, pose, max, scaleY,  0.3F, max, 0.0F, -0.2F, min, 0.0F, -0.2F, min, scaleY,  0.3F, u1, v0, u0, v1, r, g, b, a);
+            emitFireQuad(vc, pose, min, scaleY, -0.3F, min, 0.0F,  0.2F, max, 0.0F,  0.2F, max, scaleY, -0.3F, u1, v0, u0, v1, r, g, b, a);
+            emitFireQuad(vc, pose, -0.4F, scaleY, min, -0.5F, 0.0F, min, -0.5F, 0.0F, max, -0.4F, scaleY, max, u0, v0, u1, v1, r, g, b, a);
+            emitFireQuad(vc, pose,  0.4F, scaleY, max,  0.5F, 0.0F, max,  0.5F, 0.0F, min,  0.4F, scaleY, min, u0, v0, u1, v1, r, g, b, a);
+        }
+    }
+
+    private static void emitFireQuad(VertexConsumer vc, PoseStack.Pose pose,
+                                     float x0, float y0, float z0,
+                                     float x1, float y1, float z1,
+                                     float x2, float y2, float z2,
+                                     float x3, float y3, float z3,
+                                     float uLeft, float vTop, float uRight, float vBottom,
+                                     int r, int g, int b, int a) {
+        vc.addVertex(pose, x0, y0, z0).setColor(r, g, b, a).setUv(uLeft, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+        vc.addVertex(pose, x1, y1, z1).setColor(r, g, b, a).setUv(uLeft, vBottom).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+        vc.addVertex(pose, x2, y2, z2).setColor(r, g, b, a).setUv(uRight, vBottom).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+        vc.addVertex(pose, x3, y3, z3).setColor(r, g, b, a).setUv(uRight, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
     }
 
     private static void drawFlameCone(VertexConsumer vc, PoseStack.Pose pose,
@@ -866,49 +1111,66 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         int rgb = snap.colorSet ? snap.colorRgb : 0xFF9933;
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
         int a = Math.round(Mth.clamp(alpha * prog * (float) snap.alpha, 0.05F, 1.0F) * 255.0F);
-        float thick = (float) Math.max(0.012, snap.thickness * 0.018) * prog;
+        float thick = (float) Math.max(0.010, snap.thickness * 0.014) * prog;
 
         poseStack.pushPose();
-        anchorPart.translateAndRotate(poseStack);
+        if (!snap.ignoreAnchor && anchorPart != null) {
+            anchorPart.translateAndRotate(poseStack);
+        }
         applyPositionAndRotation(poseStack, snap, mirrored);
         poseStack.scale((float) snap.scaleX * prog, (float) snap.scaleY * prog, (float) snap.scaleZ * prog);
 
-        VertexConsumer vc = buffer.getBuffer(RenderType.lightning());
+        VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveColorQuads());
         PoseStack.Pose pose = poseStack.last();
 
         if (snap.shapeResource != null && !snap.shapeResource.lineEntries.isEmpty()) {
             for (double[] line : snap.shapeResource.lineEntries) {
                 float x0 = (float) (line[0] / 16.0), y0 = (float) (line[1] / 16.0), z0 = (float) (line[2] / 16.0);
                 float x1 = (float) (line[3] / 16.0), y1 = (float) (line[4] / 16.0), z1 = (float) (line[5] / 16.0);
-                float hw = (float) Math.max(0.008, line[6] * 0.012);
-                emitSimpleLineQuad(vc, pose, x0, y0, z0, x1, y1, z1, hw, r, g, b, a);
+                float hw = (float) Math.max(0.006, line[6] * 0.010);
+                emitRibbonLineQuad(vc, pose, x0, y0, z0, x1, y1, z1, hw, r, g, b, a);
             }
         } else {
             ShapeData loadedShape = snap.shapeKey != null ? loadShapeSegments(snap.shapeKey) : null;
-            if (loadedShape != null && !loadedShape.segments().isEmpty()) {
-                if (loadedShape.isCircular()) {
-                    float spin = ageInTicks * 0.04F;
-                    poseStack.mulPose(Axis.ZP.rotation(spin));
-                    pose = poseStack.last();
-                }
-                float hw = (float) Math.max(0.004, thick * 0.25F);
-                for (double[] seg : loadedShape.segments()) {
-                    emitSimpleLineQuad(vc, pose,
-                            (float) seg[0], (float) seg[1], (float) seg[2],
-                            (float) seg[3], (float) seg[4], (float) seg[5],
-                            hw, r, g, b, a);
+            if (loadedShape != null && !loadedShape.entries().isEmpty()) {
+                float hw = (float) Math.max(0.004, thick * 0.30F);
+                int idx = 0;
+                for (ShapeEntry entry : loadedShape.entries()) {
+                    if (entry.segments().isEmpty()) { idx++; continue; }
+                    poseStack.pushPose();
+                    if (entry.isCircular()) {
+                        float dir = (idx % 2 == 0) ? 1.0F : -1.0F;
+                        float spinDeg = (ageInTicks * 1.4F * (float) Math.max(0.25, snap.speed) * dir) % 360.0F;
+                        poseStack.mulPose(Axis.YP.rotationDegrees(spinDeg));
+                    }
+                    double[] rot = entry.rotationDeg();
+                    if (rot != null) {
+                        if (rot[0] != 0.0) poseStack.mulPose(Axis.XP.rotationDegrees((float) rot[0]));
+                        if (rot[1] != 0.0) poseStack.mulPose(Axis.YP.rotationDegrees((float) rot[1]));
+                        if (rot[2] != 0.0) poseStack.mulPose(Axis.ZP.rotationDegrees((float) rot[2]));
+                    }
+                    PoseStack.Pose ep = poseStack.last();
+                    for (double[] seg : entry.segments()) {
+                        emitRibbonLineQuad(vc, ep,
+                                (float) seg[0], (float) seg[1], (float) seg[2],
+                                (float) seg[3], (float) seg[4], (float) seg[5],
+                                hw, r, g, b, a);
+                    }
+                    poseStack.popPose();
+                    idx++;
                 }
             } else {
+                // Fallback mandala ring in XZ plane
                 float rad = 0.24F * (float) Math.max(0.4, snap.size);
-                float spin = ageInTicks * 0.12F;
-                int segs = 12;
+                float spin = ageInTicks * 0.08F;
+                int segs = 16;
                 for (int i = 0; i < segs; i++) {
                     float a0 = spin + (float) (i * Math.PI * 2.0 / segs);
                     float a1 = spin + (float) ((i + 1) * Math.PI * 2.0 / segs);
-                    emitSimpleLineQuad(vc, pose,
-                            Mth.cos(a0) * rad, Mth.sin(a0) * rad, -0.02F,
-                            Mth.cos(a1) * rad, Mth.sin(a1) * rad, -0.02F,
-                            thick, r, g, b, a);
+                    emitRibbonLineQuad(vc, pose,
+                            Mth.cos(a0) * rad, 0.0F, Mth.sin(a0) * rad,
+                            Mth.cos(a1) * rad, 0.0F, Mth.sin(a1) * rad,
+                            thick * 0.45F, r, g, b, a);
                 }
             }
         }
@@ -918,7 +1180,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     private static ShapeData loadShapeSegments(String rawKey) {
         if (rawKey == null || rawKey.isEmpty()) return new ShapeData(List.of(), false);
         return SHAPE_CACHE.computeIfAbsent(rawKey.toLowerCase(Locale.ROOT), key -> {
-            List<double[]> segs = new ArrayList<>();
+            List<ShapeEntry> entries = new ArrayList<>();
             boolean isCircular = false;
             try {
                 int colon = key.indexOf(':');
@@ -932,11 +1194,16 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 String fmt = obj.has("dataFormat") && obj.get("dataFormat").isJsonPrimitive()
                         ? obj.get("dataFormat").getAsString().toUpperCase(Locale.ROOT) : "LINES";
                 isCircular = "CIRCLES".equals(fmt);
+                boolean isWireframe = "WIREFRAME".equals(fmt);
+                double globalMaxAngle = (obj.has("maxAngle") && obj.get("maxAngle").isJsonPrimitive())
+                        ? Mth.clamp(obj.get("maxAngle").getAsDouble(), 1.0, 360.0) : 360.0;
                 if (!obj.has("shapes") || !obj.get("shapes").isJsonArray()) return new ShapeData(List.of(), isCircular);
                 JsonArray shapes = obj.getAsJsonArray("shapes");
                 for (JsonElement se : shapes) {
                     JsonArray dataArr = null;
-                    double rotZDeg = 0.0;
+                    double[] rotDeg = new double[]{0.0, 0.0, 0.0};
+                    int rotIndex = -1;
+                    double maxAngleDeg = globalMaxAngle;
                     if (se.isJsonArray()) {
                         dataArr = se.getAsJsonArray();
                     } else if (se.isJsonObject()) {
@@ -946,23 +1213,47 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                         }
                         if (so.has("rotation") && so.get("rotation").isJsonArray()) {
                             JsonArray ra = so.getAsJsonArray("rotation");
-                            if (ra.size() >= 2) rotZDeg = ra.get(1).getAsDouble();
+                            if (ra.size() >= 1) rotDeg[0] = ra.get(0).getAsDouble();
+                            if (ra.size() >= 2) rotDeg[1] = ra.get(1).getAsDouble();
+                            if (ra.size() >= 3) rotDeg[2] = ra.get(2).getAsDouble();
+                        }
+                        if (so.has("rotIndex") && so.get("rotIndex").isJsonPrimitive()) {
+                            rotIndex = so.get("rotIndex").getAsInt();
+                        }
+                        if (so.has("maxAngle") && so.get("maxAngle").isJsonPrimitive()) {
+                            maxAngleDeg = Mth.clamp(so.get("maxAngle").getAsDouble(), 1.0, 360.0);
                         }
                     }
                     if (dataArr == null) continue;
+                    List<double[]> segs = new ArrayList<>();
                     if (isCircular && dataArr.size() >= 2) {
-                        int sides = Math.max(3, Math.min(48, dataArr.get(0).getAsInt()));
+                        int sides = Math.max(3, Math.min(64, dataArr.get(0).getAsInt()));
                         double radius = dataArr.get(1).getAsDouble() * 0.0625;
-                        double rotRad = Math.toRadians(rotZDeg);
-                        for (int i = 0; i < sides; i++) {
-                            double a0 = rotRad + i * Math.PI * 2.0 / sides;
-                            double a1 = rotRad + (i + 1) * Math.PI * 2.0 / sides;
+                        double bobY = dataArr.size() >= 3 ? dataArr.get(2).getAsDouble() * 0.0625 : 0.0;
+                        double maxRad = Math.toRadians(maxAngleDeg);
+                        int steps = maxAngleDeg >= 359.9 ? sides : Math.max(1, (int) Math.round(sides * (maxAngleDeg / 360.0)));
+                        for (int i = 0; i < steps; i++) {
+                            double a0 = (i * maxRad) / steps;
+                            double a1 = ((i + 1) * maxRad) / steps;
+                            // XZ plane (matching 1.7.10 Tao Mandala / Mysterio glyph orientation!)
                             segs.add(new double[]{
-                                    Math.cos(a0) * radius, Math.sin(a0) * radius, 0.0,
-                                    Math.cos(a1) * radius, Math.sin(a1) * radius, 0.0
+                                    Math.cos(a0) * radius, bobY, Math.sin(a0) * radius,
+                                    Math.cos(a1) * radius, bobY, Math.sin(a1) * radius
                             });
                         }
-                    } else if (!isCircular && dataArr.size() >= 6) {
+                    } else if (isWireframe && dataArr.size() >= 6) {
+                        int pts = dataArr.size() / 3;
+                        for (int i = 0; i < pts; i++) {
+                            int j = (i + 1) % pts;
+                            double x0 = dataArr.get(i * 3).getAsDouble() * 0.0625;
+                            double y0 = dataArr.get(i * 3 + 1).getAsDouble() * 0.0625;
+                            double z0 = dataArr.get(i * 3 + 2).getAsDouble() * 0.0625;
+                            double x1 = dataArr.get(j * 3).getAsDouble() * 0.0625;
+                            double y1 = dataArr.get(j * 3 + 1).getAsDouble() * 0.0625;
+                            double z1 = dataArr.get(j * 3 + 2).getAsDouble() * 0.0625;
+                            segs.add(new double[]{x0, y0, z0, x1, y1, z1});
+                        }
+                    } else if (dataArr.size() >= 6) {
                         for (int i = 0; i + 5 < dataArr.size(); i += 3) {
                             double x0 = dataArr.get(i).getAsDouble() * 0.0625;
                             double y0 = dataArr.get(i + 1).getAsDouble() * 0.0625;
@@ -973,25 +1264,74 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                             segs.add(new double[]{x0, y0, z0, x1, y1, z1});
                         }
                     }
+                    entries.add(new ShapeEntry(segs, rotDeg, rotIndex, maxAngleDeg, isWireframe, isCircular));
                 }
             } catch (Throwable ignored) {}
-            return new ShapeData(segs, isCircular);
+            return new ShapeData(entries, isCircular);
         });
+    }
+
+    /**
+     * Emits a perpendicular double-ribbon quad for a 3D line segment so lines have uniform
+     * visual thickness at any angle (instead of collapsing to zero width along the X axis).
+     */
+    private static void emitRibbonLineQuad(VertexConsumer vc, PoseStack.Pose pose,
+                                           float x0, float y0, float z0,
+                                           float x1, float y1, float z1,
+                                           float hw, int r, int g, int b, int a) {
+        float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+        float lenSq = dx * dx + dy * dy + dz * dz;
+        if (lenSq < 1e-8F) return;
+        float invLen = Mth.invSqrt(lenSq);
+        dx *= invLen; dy *= invLen; dz *= invLen;
+
+        // Pick a stable up reference not parallel to segment direction
+        float ux = 0.0F, uy = 1.0F, uz = 0.0F;
+        if (Math.abs(dy) > 0.9F) {
+            ux = 0.0F; uy = 0.0F; uz = 1.0F;
+        }
+        // side1 = dir x up
+        float s1x = dy * uz - dz * uy;
+        float s1y = dz * ux - dx * uz;
+        float s1z = dx * uy - dy * ux;
+        float s1LenSq = s1x * s1x + s1y * s1y + s1z * s1z;
+        if (s1LenSq < 1e-6F) {
+            s1x = hw; s1y = 0.0F; s1z = 0.0F;
+        } else {
+            float s1Inv = hw * Mth.invSqrt(s1LenSq);
+            s1x *= s1Inv; s1y *= s1Inv; s1z *= s1Inv;
+        }
+        // side2 = dir x side1 (orthogonal ribbon for 360-deg visibility)
+        float s2x = dy * s1z - dz * s1y;
+        float s2y = dz * s1x - dx * s1z;
+        float s2z = dx * s1y - dy * s1x;
+        float s2LenSq = s2x * s2x + s2y * s2y + s2z * s2z;
+        if (s2LenSq > 1e-6F) {
+            float s2Inv = hw * Mth.invSqrt(s2LenSq);
+            s2x *= s2Inv; s2y *= s2Inv; s2z *= s2Inv;
+        }
+
+        vc.addVertex(pose, x0 - s1x, y0 - s1y, z0 - s1z).setColor(r, g, b, a);
+        vc.addVertex(pose, x0 + s1x, y0 + s1y, z0 + s1z).setColor(r, g, b, a);
+        vc.addVertex(pose, x1 + s1x, y1 + s1y, z1 + s1z).setColor(r, g, b, a);
+        vc.addVertex(pose, x1 - s1x, y1 - s1y, z1 - s1z).setColor(r, g, b, a);
+
+        vc.addVertex(pose, x0 - s2x, y0 - s2y, z0 - s2z).setColor(r, g, b, a);
+        vc.addVertex(pose, x0 + s2x, y0 + s2y, z0 + s2z).setColor(r, g, b, a);
+        vc.addVertex(pose, x1 + s2x, y1 + s2y, z1 + s2z).setColor(r, g, b, a);
+        vc.addVertex(pose, x1 - s2x, y1 - s2y, z1 - s2z).setColor(r, g, b, a);
     }
 
     private static void emitSimpleLineQuad(VertexConsumer vc, PoseStack.Pose pose,
                                            float x0, float y0, float z0,
                                            float x1, float y1, float z1,
                                            float hw, int r, int g, int b, int a) {
-        vc.addVertex(pose, x0 - hw, y0, z0).setColor(r, g, b, a);
-        vc.addVertex(pose, x0 + hw, y0, z0).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 + hw, y1, z1).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 - hw, y1, z1).setColor(r, g, b, a);
+        emitRibbonLineQuad(vc, pose, x0, y0, z0, x1, y1, z1, hw, r, g, b, a);
     }
 
     private static void renderEarsEffect(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
                                          ModelPart anchor, ResourceLocation earTex,
-                                         JSRendererProxies.EffectSnapshot snap, int argb) {
+                                         JSRendererProxies.EffectSnapshot snap, int argb, boolean emissive) {
         int a = (argb >>> 24) & 0xFF;
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
@@ -1000,7 +1340,9 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         float angle = (float) snap.angle;
         poseStack.pushPose();
         anchor.translateAndRotate(poseStack);
-        VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(earTex));
+        VertexConsumer vc = buffer.getBuffer(emissive
+                ? HeroRenderTypes.emissiveTranslucent(earTex)
+                : RenderType.entityCutoutNoCull(earTex));
 
         // Right ear
         poseStack.pushPose();
@@ -1027,67 +1369,140 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         poseStack.popPose();
     }
 
+    /**
+     * Exact 1.7.10 {@code HeroEffectChest}: 9-quad 3-tier bevelled bust + 1.1F outer jacket layer
+     * with {@code yOffset + 20} (base) / {@code + 16} (jacket) UVs on a 64x64 texture atlas.
+     */
     private static void renderChestEffect(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
                                           ModelPart bodyPart, ResourceLocation chestTex,
-                                          JSRendererProxies.EffectSnapshot snap, int argb) {
+                                          JSRendererProxies.EffectSnapshot snap, int argb, boolean emissive) {
+        float extrude = (float) snap.extrude;
+        if (Math.abs(extrude) < 1e-4F) return;
         int a = (argb >>> 24) & 0xFF;
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
         int b = argb & 0xFF;
-        float extrude = (float) Math.max(0.025, Math.min(0.18, snap.extrude * 0.055));
-        float yOff = (float) (snap.offsetY / 16.0);
+        float yOffset = (float) snap.offsetY;
+
         poseStack.pushPose();
         bodyPart.translateAndRotate(poseStack);
-        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(chestTex));
-        PoseStack.Pose pose = poseStack.last();
-        float x = 0.245F;
-        float y0 = 0.04F + yOff;
-        float y1 = 0.34F + yOff;
-        float zFront = -0.135F - extrude;
-        float zBack = -0.125F;
-        vc.addVertex(pose, -x, y0, zFront).setColor(r, g, b, a).setUv(20.0F / 64.0F, 20.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-        vc.addVertex(pose, x, y0, zFront).setColor(r, g, b, a).setUv(28.0F / 64.0F, 20.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-        vc.addVertex(pose, x, y1, zFront).setColor(r, g, b, a).setUv(28.0F / 64.0F, 26.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-        vc.addVertex(pose, -x, y1, zFront).setColor(r, g, b, a).setUv(20.0F / 64.0F, 26.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-        vc.addVertex(pose, -x, y1, zFront).setColor(r, g, b, a).setUv(20.0F / 64.0F, 26.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, x, y1, zFront).setColor(r, g, b, a).setUv(28.0F / 64.0F, 26.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, x, y1, zBack).setColor(r, g, b, a).setUv(28.0F / 64.0F, 27.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, -x, y1, zBack).setColor(r, g, b, a).setUv(20.0F / 64.0F, 27.0F / 64.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 1, 0);
+        VertexConsumer vc = buffer.getBuffer(emissive
+                ? HeroRenderTypes.emissiveTranslucent(chestTex)
+                : RenderType.entityTranslucent(chestTex));
+
+        // Base 9-quad 3-tier bevelled bust
+        emitChestLayer(vc, poseStack.last(), yOffset, extrude, yOffset + 20.0F, r, g, b, a, packedLight);
+
+        // Outer jacket layer (scaled 1.1F around body pivot, shifted -0.5px Y, texY + 16)
+        poseStack.translate(bodyPart.x * 0.0625F, bodyPart.y * 0.0625F, bodyPart.z * 0.0625F);
+        poseStack.scale(1.1F, 1.1F, 1.1F);
+        poseStack.translate(-bodyPart.x * 0.0625F, -bodyPart.y * 0.0625F, -bodyPart.z * 0.0625F);
+        poseStack.translate(0.0F, -0.5F * 0.0625F, 0.0F);
+        emitChestLayer(vc, poseStack.last(), yOffset, extrude, yOffset + 20.0F + 16.0F, r, g, b, a, packedLight);
+
         poseStack.popPose();
     }
 
+    private static void emitChestLayer(VertexConsumer vc, PoseStack.Pose pose,
+                                       float yOffset, float extrude, float defTexY,
+                                       int r, int g, int b, int a, int light) {
+        final float defTexWidth = 6.0F;
+        final float defTexX = 20.0F + (8.0F - defTexWidth) / 2.0F;
+        final float sideTexW = 4.0F - defTexWidth / 2.0F;
+        final float leftX = -(sideTexW + defTexWidth) / 2.0F;
+        final float rightX = (sideTexW + defTexWidth) / 2.0F;
+        final float rightTexX = 28.0F - (8.0F - defTexWidth) / 2.0F;
+        final float h = 2.0F;
+
+        // Tier 1 (top bevel)
+        float y = yOffset;
+        float ty = defTexY;
+        emitChestQuad(vc, pose,  defTexWidth / 2.0F, y, -2.0F,          defTexX + defTexWidth, ty,
+                                -defTexWidth / 2.0F, y, -2.0F,          defTexX, ty,
+                                -defTexWidth / 2.0F, y + h, -2.0F - extrude, defTexX, ty + h,
+                                 defTexWidth / 2.0F, y + h, -2.0F - extrude, defTexX + defTexWidth, ty + h, r, g, b, a, light);
+        emitChestQuad(vc, pose,  sideTexW / 2.0F + leftX, y, -2.0F,          20.0F + sideTexW, ty,
+                                -sideTexW / 2.0F + leftX, y, -2.0F,          20.0F, ty,
+                                -sideTexW / 2.0F + leftX, y + h, -2.0F,      20.0F, ty + h,
+                                 sideTexW / 2.0F + leftX, y + h, -2.0F - extrude, 20.0F + sideTexW, ty + h, r, g, b, a, light);
+        emitChestQuad(vc, pose, -sideTexW / 2.0F + rightX, y, -2.0F,         rightTexX, ty,
+                                -sideTexW / 2.0F + rightX, y + h, -2.0F - extrude, rightTexX, ty + h,
+                                 sideTexW / 2.0F + rightX, y + h, -2.0F,     rightTexX + sideTexW, ty + h,
+                                 sideTexW / 2.0F + rightX, y, -2.0F,         rightTexX + sideTexW, ty, r, g, b, a, light);
+
+        // Tier 2 (middle front plateau)
+        y += 2.0F;
+        ty += 2.0F;
+        emitChestQuad(vc, pose,  defTexWidth / 2.0F, y, -2.0F - extrude,     defTexX + defTexWidth, ty,
+                                -defTexWidth / 2.0F, y, -2.0F - extrude,     defTexX, ty,
+                                -defTexWidth / 2.0F, y + h, -2.0F - extrude, defTexX, ty + h,
+                                 defTexWidth / 2.0F, y + h, -2.0F - extrude, defTexX + defTexWidth, ty + h, r, g, b, a, light);
+        emitChestQuad(vc, pose,  sideTexW / 2.0F + leftX, y, -2.0F - extrude,     20.0F + sideTexW, ty,
+                                -sideTexW / 2.0F + leftX, y, -2.0F,               20.0F, ty,
+                                -sideTexW / 2.0F + leftX, y + h, -2.0F,           20.0F, ty + h,
+                                 sideTexW / 2.0F + leftX, y + h, -2.0F - extrude, 20.0F + sideTexW, ty + h, r, g, b, a, light);
+        emitChestQuad(vc, pose, -sideTexW / 2.0F + rightX, y, -2.0F - extrude,    rightTexX, ty,
+                                -sideTexW / 2.0F + rightX, y + h, -2.0F - extrude, rightTexX, ty + h,
+                                 sideTexW / 2.0F + rightX, y + h, -2.0F,          rightTexX + sideTexW, ty + h,
+                                 sideTexW / 2.0F + rightX, y, -2.0F,              rightTexX + sideTexW, ty, r, g, b, a, light);
+
+        // Tier 3 (bottom bevel)
+        y += 2.0F;
+        ty += 2.0F;
+        emitChestQuad(vc, pose,  defTexWidth / 2.0F, y, -2.0F - extrude, defTexX + defTexWidth, ty,
+                                -defTexWidth / 2.0F, y, -2.0F - extrude, defTexX, ty,
+                                -defTexWidth / 2.0F, y + h, -2.0F,       defTexX, ty + h,
+                                 defTexWidth / 2.0F, y + h, -2.0F,       defTexX + defTexWidth, ty + h, r, g, b, a, light);
+        emitChestQuad(vc, pose, -sideTexW / 2.0F + leftX, y, -2.0F,               20.0F, ty,
+                                -sideTexW / 2.0F + leftX, y + h, -2.0F,           20.0F, ty + h,
+                                 sideTexW / 2.0F + leftX, y + h, -2.0F,           20.0F + sideTexW, ty + h,
+                                 sideTexW / 2.0F + leftX, y, -2.0F - extrude,     20.0F + sideTexW, ty, r, g, b, a, light);
+        emitChestQuad(vc, pose,  sideTexW / 2.0F + rightX, y, -2.0F,              rightTexX + sideTexW, ty,
+                                -sideTexW / 2.0F + rightX, y, -2.0F - extrude,    rightTexX, ty,
+                                -sideTexW / 2.0F + rightX, y + h, -2.0F,          rightTexX, ty + h,
+                                 sideTexW / 2.0F + rightX, y + h, -2.0F,          rightTexX + sideTexW, ty + h, r, g, b, a, light);
+    }
+
+    private static void emitChestQuad(VertexConsumer vc, PoseStack.Pose pose,
+                                      float x0, float y0, float z0, float u0, float v0,
+                                      float x1, float y1, float z1, float u1, float v1,
+                                      float x2, float y2, float z2, float u2, float v2,
+                                      float x3, float y3, float z3, float u3, float v3,
+                                      int r, int g, int b, int a, int light) {
+        final float s = 0.0625F;
+        final float inv = 1.0F / 64.0F;
+        vc.addVertex(pose, x0 * s, y0 * s, z0 * s).setColor(r, g, b, a).setUv(u0 * inv, v0 * inv).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+        vc.addVertex(pose, x1 * s, y1 * s, z1 * s).setColor(r, g, b, a).setUv(u1 * inv, v1 * inv).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+        vc.addVertex(pose, x2 * s, y2 * s, z2 * s).setColor(r, g, b, a).setUv(u2 * inv, v2 * inv).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+        vc.addVertex(pose, x3 * s, y3 * s, z3 * s).setColor(r, g, b, a).setUv(u3 * inv, v3 * inv).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+    }
+
     private static void renderAntennaeEffect(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
-                                             ModelPart anchor, ResourceLocation suitTex,
+                                             ModelPart anchor, ResourceLocation suitTex, ResourceLocation suitLightsTex,
                                              JSRendererProxies.EffectSnapshot snap,
                                              int argb, float alpha, float ageInTicks) {
         int segs = Math.max(1, Math.min(16, snap.segments));
-        float angleDeg = (float) (snap.angle != 0.0 ? snap.angle : 30.0);
+        float angleDeg = (float) snap.angle;
         float segAngleRad = (float) Math.toRadians(angleDeg / segs);
         float segLen = (8.0F / segs) / 16.0F;
 
         poseStack.pushPose();
         anchor.translateAndRotate(poseStack);
-        if (suitTex != null) {
+        if (suitTex != null || suitLightsTex != null) {
             int a = (argb >>> 24) & 0xFF;
             int r = (argb >>> 16) & 0xFF;
             int g = (argb >>> 8) & 0xFF;
             int b = argb & 0xFF;
-            // Fixed: convert pixel offset to blocks (fixes antennae floating 2 blocks in front of head!)
             poseStack.translate(-0.25F, -0.5F, -(float) (snap.offset / 16.0));
-            VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(suitTex));
-            float u0 = 56.0F / 64.0F;
-            float u1 = 64.0F / 64.0F;
-            float vStep = (8.0F / segs) / 64.0F;
-            for (int i = 0; i < segs; i++) {
-                poseStack.mulPose(Axis.XP.rotation(segAngleRad));
-                float vBot = (8.0F - (8.0F / segs) * i) / 64.0F;
-                float vTop = vBot - vStep;
-                PoseStack.Pose pose = poseStack.last();
-                vc.addVertex(pose, 0.5F, -segLen, 0.0F).setColor(r, g, b, a).setUv(u0, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-                vc.addVertex(pose, 0.5F, 0.0F, 0.0F).setColor(r, g, b, a).setUv(u0, vBot).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-                vc.addVertex(pose, 0.0F, 0.0F, 0.0F).setColor(r, g, b, a).setUv(u1, vBot).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-                vc.addVertex(pose, 0.0F, -segLen, 0.0F).setColor(r, g, b, a).setUv(u1, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0, 0, -1);
-                poseStack.translate(0.0F, -segLen, 0.0F);
+            if (suitTex != null) {
+                poseStack.pushPose();
+                drawAntennaeSegments(buffer.getBuffer(RenderType.entityCutoutNoCull(suitTex)), poseStack, segs, segAngleRad, segLen, r, g, b, a, packedLight);
+                poseStack.popPose();
+            }
+            if (suitLightsTex != null) {
+                poseStack.pushPose();
+                drawAntennaeSegments(buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(suitLightsTex)), poseStack, segs, segAngleRad, segLen, r, g, b, a, LightTexture.FULL_BRIGHT);
+                poseStack.popPose();
             }
         } else {
             int rgb = snap.colorSet ? snap.colorRgb : 0x2B72D6;
@@ -1095,7 +1510,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             int a = Math.round(Mth.clamp(alpha, 0.05F, 1.0F) * 255.0F);
             float sway = Mth.sin(ageInTicks * 0.22F) * 0.03F;
             float spreadX = (float) Math.max(0.06, snap.offset / 16.0);
-            VertexConsumer vc = buffer.getBuffer(RenderType.lightning());
+            VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveColorQuads());
             PoseStack.Pose pose = poseStack.last();
             for (int side : new int[]{-1, 1}) {
                 float px = side * spreadX;
@@ -1106,7 +1521,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                     float nx = side * (spreadX + t * 0.16F) + sway * t;
                     float ny = -0.50F - t * 0.26F + (t * t) * 0.08F;
                     float nz = -0.10F - t * 0.28F;
-                    emitSimpleLineQuad(vc, pose, px, py, pz, nx, ny, nz, 0.018F * (1.0F - t * 0.45F), r, g, b, a);
+                    emitRibbonLineQuad(vc, pose, px, py, pz, nx, ny, nz, 0.018F * (1.0F - t * 0.45F), r, g, b, a);
                     px = nx;
                     py = ny;
                     pz = nz;
@@ -1114,6 +1529,25 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             }
         }
         poseStack.popPose();
+    }
+
+    private static void drawAntennaeSegments(VertexConsumer vc, PoseStack poseStack,
+                                             int segs, float segAngleRad, float segLen,
+                                             int r, int g, int b, int a, int light) {
+        float u0 = 56.0F / 64.0F;
+        float u1 = 64.0F / 64.0F;
+        float vStep = (8.0F / segs) / 64.0F;
+        for (int i = 0; i < segs; i++) {
+            poseStack.mulPose(Axis.XP.rotation(segAngleRad));
+            float vBot = (8.0F - (8.0F / segs) * i) / 64.0F;
+            float vTop = vBot - vStep;
+            PoseStack.Pose pose = poseStack.last();
+            vc.addVertex(pose, 0.5F, -segLen, 0.0F).setColor(r, g, b, a).setUv(u0, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            vc.addVertex(pose, 0.5F, 0.0F, 0.0F).setColor(r, g, b, a).setUv(u0, vBot).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            vc.addVertex(pose, 0.0F, 0.0F, 0.0F).setColor(r, g, b, a).setUv(u1, vBot).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            vc.addVertex(pose, 0.0F, -segLen, 0.0F).setColor(r, g, b, a).setUv(u1, vTop).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            poseStack.translate(0.0F, -segLen, 0.0F);
+        }
     }
 
     private void renderEquippedItems(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
@@ -1258,9 +1692,21 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         if (alpha <= 0.01F || !isVisibleScale(scaleX, scaleY, scaleZ)) return;
         poseStack.pushPose();
         bodyPart.translateAndRotate(poseStack);
-        poseStack.translate(offX, 0.04F + offY, 0.16F + offZ);
+        poseStack.translate(offX, -0.02F + offY, 0.1575F + offZ);
         if (scaleX != 1.0F || scaleY != 1.0F || scaleZ != 1.0F) {
             poseStack.scale(scaleX, scaleY, scaleZ);
+        }
+
+        int rgb = (snap != null && snap.colorSet) ? (snap.colorRgb & 0xFFFFFF) : 0xFFFFFF;
+        int cr = (rgb >> 16) & 0xFF, cg = (rgb >> 8) & 0xFF, cb = rgb & 0xFF;
+        int a = Math.round(Mth.clamp(alpha, 0.0F, 1.0F) * 255.0F);
+        float maxU = Math.min(0.5F, widthPx / 64.0F);
+        float maxV = Math.min(1.0F, lengthPx / 32.0F);
+
+        // Try loading explicit .mesh.json if provided (e.g. external heropacks)
+        CapeMeshData meshData = null;
+        if (snap != null && snap.mesh instanceof JSRendererProxies.JSResource mr && mr.key != null && !mr.key.isEmpty()) {
+            meshData = loadCapeMeshJson(mr.key, maxU);
         }
 
         float horizSpeed = 0.0F;
@@ -1268,69 +1714,223 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             Vec3 delta = new Vec3(entity.getX() - entity.xo, entity.getY() - entity.yo, entity.getZ() - entity.zo);
             horizSpeed = (float) Math.min(1.5, delta.horizontalDistance() * 3.0);
         }
-        float physFlutter;
-        float physFlare;
+        float physFlutter = 0.0F;
+        float physFlare = 0.0F;
+        float unfold = 0.0F;
         if (snap != null && snap.meshHasMapData) {
             physFlutter = (float) snap.meshFlutter;
             physFlare = (float) snap.meshFlare;
+            unfold = (float) Mth.clamp(snap.meshUnfold, 0.0, 1.0);
         } else if (snap != null && snap.capePhysics != null && entity != null) {
             physFlutter = (float) snap.capePhysics.getFlutter(JSEntity.wrap(entity));
             physFlare = (float) snap.capePhysics.getFlare(JSEntity.wrap(entity));
-        } else {
-            physFlutter = 0.0F;
-            physFlare = 0.0F;
         }
+        if (snap != null && snap.rigid > unfold) {
+            unfold = (float) Mth.clamp(snap.rigid, 0.0, 1.0);
+        }
+
+        float gliderFold = 1.0F - Math.min(unfold * 2.0F, 1.0F);
+        float gliderSpread = Mth.clamp((unfold - 0.5F) * 2.0F, 0.0F, 1.0F);
+
         float flutter = Mth.sin(ageInTicks * 0.25F) * (3.0F + horizSpeed * 7.0F) + physFlutter * 18.0F;
-        float baseTilt = 8.0F + horizSpeed * 38.0F + physFlare * 28.0F;
+        float baseTilt = 6.0F + horizSpeed * 38.0F + physFlare * 28.0F;
         if (data != null && data.getBool("fiskheroes:flying")) {
             baseTilt = Math.max(baseTilt, 26.0F + data.getFloat("fiskheroes:flight_boost_timer") * 25.0F);
         }
         if (data != null && data.getBool("fiskheroes:gliding")) {
             baseTilt = 68.0F;
         }
-        poseStack.mulPose(Axis.XP.rotationDegrees(Mth.clamp(baseTilt + flutter, 4.0F, 82.0F)));
-
-        PoseStack.Pose pose = poseStack.last();
-        int a = Math.round(Mth.clamp(alpha, 0.0F, 1.0F) * 255.0F);
-        float halfW = 0.34F * (widthPx / 12.0F);
-        float segLen = 0.39F * (lengthPx / 24.0F);
-        float u0 = 0.0F, u1 = Math.min(1.0F, widthPx / 64.0F);
+        float finalTilt = Mth.clamp((baseTilt + flutter) * gliderFold + 6.0F * gliderSpread, 4.0F, 82.0F);
+        poseStack.mulPose(Axis.XP.rotationDegrees(finalTilt));
 
         VertexConsumer vc = buffer.getBuffer(alpha < 0.99F
                 ? RenderType.entityTranslucent(capeTex)
                 : RenderType.entityCutoutNoCull(capeTex));
-        drawCapeSegments(vc, pose, halfW, segLen, u0, u1, ageInTicks, a, packedLight);
-        if (capeLights != null) {
-            VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(capeLights));
-            drawCapeSegments(lvc, pose, halfW, segLen, u0, u1, ageInTicks, a, LightTexture.FULL_BRIGHT);
+        if (meshData != null && !meshData.quads().isEmpty()) {
+            drawCapeMesh(vc, poseStack.last(), meshData, cr, cg, cb, a, packedLight);
+            if (capeLights != null) {
+                drawCapeMesh(buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(capeLights)), poseStack.last(),
+                        meshData, cr, cg, cb, a, LightTexture.FULL_BRIGHT);
+            }
+        } else {
+            drawCapeGeometry(vc, poseStack.last(), widthPx, lengthPx, maxU, maxV,
+                    gliderFold, gliderSpread, ageInTicks, cr, cg, cb, a, packedLight);
+            if (capeLights != null) {
+                drawCapeGeometry(buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(capeLights)), poseStack.last(),
+                        widthPx, lengthPx, maxU, maxV,
+                        gliderFold, gliderSpread, ageInTicks, cr, cg, cb, a, LightTexture.FULL_BRIGHT);
+            }
         }
         poseStack.popPose();
     }
 
-    private static void drawCapeSegments(VertexConsumer vc, PoseStack.Pose pose,
-                                         float halfW, float segLen, float u0, float u1,
-                                         float ageInTicks, int a, int light) {
-        for (int seg = 0; seg < 3; seg++) {
-            float y0 = seg * segLen;
-            float y1 = (seg + 1) * segLen;
-            float z0 = seg * 0.03F + Mth.sin(ageInTicks * 0.28F - seg * 0.9F) * 0.025F * seg;
-            float z1 = (seg + 1) * 0.03F + Mth.sin(ageInTicks * 0.28F - (seg + 1) * 0.9F) * 0.025F * (seg + 1);
-            float v0 = (seg * 8.0F) / 32.0F;
-            float v1 = ((seg + 1) * 8.0F) / 32.0F;
-            float w0 = halfW * (1.0F + seg * 0.06F);
-            float w1 = halfW * (1.0F + (seg + 1) * 0.06F);
+    private static CapeMeshData loadCapeMeshJson(String rawKey, float fallbackMaxU) {
+        if (rawKey == null || rawKey.isEmpty()) return new CapeMeshData(List.of(), fallbackMaxU);
+        return CAPE_MESH_CACHE.computeIfAbsent(rawKey.toLowerCase(Locale.ROOT), key -> {
+            List<CapeMeshQuad> quads = new ArrayList<>();
+            float maxU = fallbackMaxU;
+            try {
+                int colon = key.indexOf(':');
+                String domain = colon > 0 ? key.substring(0, colon) : "fiskheroes";
+                String p = colon > 0 ? key.substring(colon + 1) : key;
+                String json = null;
+                String[] candidates = {
+                        "models/meshes/" + p,
+                        "models/meshes/" + p + ".json",
+                        "models/capes/" + p,
+                        "models/capes/" + p + ".json",
+                        p
+                };
+                for (String c : candidates) {
+                    json = HeroPackResourceIndex.INSTANCE.readString(domain, c);
+                    if (json != null) break;
+                }
+                if (json == null) return new CapeMeshData(List.of(), fallbackMaxU);
+                JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+                if (obj.has("maxU") && obj.get("maxU").isJsonPrimitive()) {
+                    maxU = obj.get("maxU").getAsFloat();
+                }
+                if (obj.has("quads") && obj.get("quads").isJsonArray()) {
+                    for (JsonElement qe : obj.getAsJsonArray("quads")) {
+                        if (!qe.isJsonObject()) continue;
+                        JsonObject qo = qe.getAsJsonObject();
+                        if (!qo.has("pos") || !qo.has("uv")) continue;
+                        JsonArray pa = qo.getAsJsonArray("pos");
+                        JsonArray ua = qo.getAsJsonArray("uv");
+                        if (pa.size() < 4 || ua.size() < 4) continue;
+                        float[][] pos = new float[4][3];
+                        float[][] uv = new float[4][2];
+                        for (int i = 0; i < 4; i++) {
+                            JsonArray p3 = pa.get(i).getAsJsonArray();
+                            JsonArray u2 = ua.get(i).getAsJsonArray();
+                            pos[i][0] = p3.get(0).getAsFloat() * 0.0625F;
+                            pos[i][1] = p3.get(1).getAsFloat() * 0.0625F;
+                            pos[i][2] = p3.get(2).getAsFloat() * 0.0625F;
+                            uv[i][0] = u2.get(0).getAsFloat();
+                            uv[i][1] = u2.get(1).getAsFloat();
+                        }
+                        quads.add(new CapeMeshQuad(pos, uv, 0, 0, 1));
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return new CapeMeshData(quads, maxU);
+        });
+    }
 
-            vc.addVertex(pose, -w0, y0, z0).setColor(255, 255, 255, a).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, w0, y0, z0).setColor(255, 255, 255, a).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, w1, y1, z1).setColor(255, 255, 255, a).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
-            vc.addVertex(pose, -w1, y1, z1).setColor(255, 255, 255, a).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+    private static void drawCapeMesh(VertexConsumer vc, PoseStack.Pose pose, CapeMeshData mesh,
+                                     int r, int g, int b, int a, int light) {
+        float maxU = mesh.maxU();
+        for (CapeMeshQuad q : mesh.quads()) {
+            // Front face
+            for (int i = 0; i < 4; i++) {
+                vc.addVertex(pose, q.pos[i][0], q.pos[i][1], q.pos[i][2])
+                        .setColor(r, g, b, a).setUv(q.uv[i][0], q.uv[i][1])
+                        .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, q.nx, q.ny, q.nz);
+            }
+            // Back face (reversed winding, UV shifted +maxU for two-tone inner lining)
+            for (int i = 3; i >= 0; i--) {
+                vc.addVertex(pose, q.pos[i][0], q.pos[i][1], q.pos[i][2])
+                        .setColor(r, g, b, a).setUv(q.uv[i][0] + maxU, q.uv[i][1])
+                        .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, -q.nx, -q.ny, -q.nz);
+            }
+        }
+    }
+
+    private static void drawCapeGeometry(VertexConsumer vc, PoseStack.Pose pose,
+                                         float widthPx, float lengthPx, float maxU, float maxV,
+                                         float gliderFold, float gliderSpread, float ageInTicks,
+                                         int r, int g, int b, int a, int light) {
+        final float s = 0.0625F;
+        if (gliderSpread <= 0.01F) {
+            // Flowing curved cape (6 smooth segments with front + back lining UV offset +maxU)
+            float halfW = (widthPx * s) * 0.5F;
+            float segLen = (lengthPx * s) / 6.0F;
+            for (int seg = 0; seg < 6; seg++) {
+                float y0 = seg * segLen;
+                float y1 = (seg + 1) * segLen;
+                float z0 = seg * 0.014F + Mth.sin(ageInTicks * 0.28F - seg * 0.55F) * 0.016F * seg;
+                float z1 = (seg + 1) * 0.014F + Mth.sin(ageInTicks * 0.28F - (seg + 1) * 0.55F) * 0.016F * (seg + 1);
+                float v0 = (maxV / 6.0F) * seg;
+                float v1 = (maxV / 6.0F) * (seg + 1);
+                float w0 = halfW * (1.0F + seg * 0.03F);
+                float w1 = halfW * (1.0F + (seg + 1) * 0.03F);
+
+                // Front face
+                vc.addVertex(pose,  w0, y0, z0).setColor(r, g, b, a).setUv(0.0F, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose,  w1, y1, z1).setColor(r, g, b, a).setUv(0.0F, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, -w1, y1, z1).setColor(r, g, b, a).setUv(maxU, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, -w0, y0, z0).setColor(r, g, b, a).setUv(maxU, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+
+                // Back face (inner lining UV shifted by +maxU)
+                vc.addVertex(pose, -w1, y1, z1).setColor(r, g, b, a).setUv(maxU, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose,  w1, y1, z1).setColor(r, g, b, a).setUv(maxU * 2.0F, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose,  w0, y0, z0).setColor(r, g, b, a).setUv(maxU * 2.0F, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, -w0, y0, z0).setColor(r, g, b, a).setUv(maxU, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            }
+        } else {
+            // Exact 1.7.10 HeroEffectCape Batman glider wing unfold with front + back +maxU lining
+            float width = widthPx * s;
+            float fn = 1.0F - gliderSpread;
+            float fm = gliderSpread;
+            float[] yRow = {0.0F, lengthPx * 0.3F * s, lengthPx * (1.0F - 0.4F * fm) * s, lengthPx * (1.0F - 0.1F * fm) * s, lengthPx * (1.0F + 0.4F * fm) * s};
+            float[] xRow = {
+                    width * 0.5F * fn + width * 2.75F * fm,
+                    width * 0.5F * fn + width * 2.25F * fm,
+                    width * 0.5F * fn + width * 0.9F * fm,
+                    width * 0.5F * fn + width * 0.25F * fm,
+                    width * 0.5F * fn
+            };
+            float[] vRow = {0.0F, maxV * 0.3F, maxV * (1.0F - 0.4F * fm), maxV * (1.0F - 0.1F * fm), maxV};
+            float yTopOuter = -0.4F * fm;
+            float uHalf = maxU * 0.5F;
+
+            for (int seg = 0; seg < 4; seg++) {
+                float ytOut = seg == 0 ? yTopOuter : yRow[seg];
+                float ybOut = yRow[seg + 1];
+                float ytIn = yRow[seg];
+                float ybIn = yRow[seg + 1];
+                float xtOut = xRow[seg];
+                float xbOut = xRow[seg + 1];
+
+                // Right wing front
+                vc.addVertex(pose, xtOut, ytOut, 0.0F).setColor(r, g, b, a).setUv(0.0F, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, xbOut, ybOut, 0.0F).setColor(r, g, b, a).setUv(0.0F, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, 0.0F,  ybIn,  0.0F).setColor(r, g, b, a).setUv(uHalf, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, 0.0F,  ytIn,  0.0F).setColor(r, g, b, a).setUv(uHalf, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                // Left wing front
+                vc.addVertex(pose, 0.0F,   ytIn,  0.0F).setColor(r, g, b, a).setUv(uHalf, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, 0.0F,   ybIn,  0.0F).setColor(r, g, b, a).setUv(uHalf, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, -xbOut, ybOut, 0.0F).setColor(r, g, b, a).setUv(maxU, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+                vc.addVertex(pose, -xtOut, ytOut, 0.0F).setColor(r, g, b, a).setUv(maxU, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, 1);
+
+                // Right wing back (+maxU inner lining)
+                vc.addVertex(pose, 0.0F,  ybIn,  0.0F).setColor(r, g, b, a).setUv(maxU + uHalf, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, xbOut, ybOut, 0.0F).setColor(r, g, b, a).setUv(maxU, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, xtOut, ytOut, 0.0F).setColor(r, g, b, a).setUv(maxU, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, 0.0F,  ytIn,  0.0F).setColor(r, g, b, a).setUv(maxU + uHalf, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                // Left wing back (+maxU inner lining)
+                vc.addVertex(pose, -xtOut, ytOut, 0.0F).setColor(r, g, b, a).setUv(maxU * 2.0F, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, -xbOut, ybOut, 0.0F).setColor(r, g, b, a).setUv(maxU * 2.0F, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, 0.0F,   ybIn,  0.0F).setColor(r, g, b, a).setUv(maxU + uHalf, vRow[seg + 1]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+                vc.addVertex(pose, 0.0F,   ytIn,  0.0F).setColor(r, g, b, a).setUv(maxU + uHalf, vRow[seg]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0, 0, -1);
+            }
         }
     }
 
     /**
-     * Articulated 8-panel mechanical/feathered Falcon wings (1:1 port of 1.7.10 {@code ModelFalconWings}).
+     * Articulated 8-panel mechanical/feathered Falcon wings (1:1 port of 1.7.10 {@code ModelFalconWings}),
+     * with optional {@code .fsk} wing animation via {@link FskModelRunner#runWingAnimation}.
      */
     public static void renderFalconWings(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
+                                         ModelPart anchorPart, ResourceLocation wingsTex, ResourceLocation lightsTex,
+                                         float wings, float shield, float yOffset, float alpha, int argb,
+                                         float scaleX, float scaleY, float scaleZ, boolean glowOnly) {
+        renderFalconWings(poseStack, buffer, packedLight, null, 0.0F, null, anchorPart, wingsTex, lightsTex,
+                wings, shield, yOffset, alpha, argb, scaleX, scaleY, scaleZ, glowOnly);
+    }
+
+    public static void renderFalconWings(PoseStack poseStack, MultiBufferSource buffer, int packedLight,
+                                         LivingEntity entity, float partialTick, JSRendererProxies.EffectSnapshot snap,
                                          ModelPart anchorPart, ResourceLocation wingsTex, ResourceLocation lightsTex,
                                          float wings, float shield, float yOffset, float alpha, int argb,
                                          float scaleX, float scaleY, float scaleZ, boolean glowOnly) {
@@ -1342,6 +1942,21 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         int g = (argb >>> 8) & 0xFF;
         int b = argb & 0xFF;
 
+        // H4 fix: evaluate bound .fsk wing animation when present
+        float[] wingVars = null;
+        if (snap != null && snap.boundAnimation != null && snap.boundAnimation.key != null && !snap.boundAnimation.key.isEmpty() && entity != null) {
+            wingVars = new float[12];
+            JSRendererProxies.AnimationData animData = new JSRendererProxies.AnimationData();
+            if (snap.boundAnimation.dataFunc != null) {
+                try {
+                    snap.boundAnimation.dataFunc.call(null, JSEntity.wrap(entity), animData);
+                } catch (Throwable ignored) {}
+            } else {
+                animData.load(wings);
+            }
+            FskModelRunner.runWingAnimation(snap.boundAnimation.key, entity, partialTick, animData, wingVars);
+        }
+
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
         if (scaleX != 1.0F || scaleY != 1.0F || scaleZ != 1.0F) {
@@ -1349,22 +1964,22 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         }
         if (glowOnly) {
             if (wingsTex != null) {
-                VertexConsumer vc = buffer.getBuffer(RenderType.eyes(wingsTex));
-                renderFalconWingSide(poseStack, vc, 1, wings, 0.0F, yOffset, wingS, r, g, b, a, LightTexture.FULL_BRIGHT);
-                renderFalconWingSide(poseStack, vc, 0, wings, shield, yOffset, rightS, r, g, b, a, LightTexture.FULL_BRIGHT);
+                VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(wingsTex));
+                renderFalconWingSide(poseStack, vc, 1, wings, 0.0F, yOffset, wingS, r, g, b, a, LightTexture.FULL_BRIGHT, wingVars);
+                renderFalconWingSide(poseStack, vc, 0, wings, shield, yOffset, rightS, r, g, b, a, LightTexture.FULL_BRIGHT, wingVars);
             }
         } else {
             if (wingsTex != null) {
                 VertexConsumer vc = buffer.getBuffer(alpha < 0.99F
                         ? RenderType.entityTranslucent(wingsTex)
                         : RenderType.entityCutoutNoCull(wingsTex));
-                renderFalconWingSide(poseStack, vc, 1, wings, 0.0F, yOffset, wingS, r, g, b, a, packedLight);
-                renderFalconWingSide(poseStack, vc, 0, wings, shield, yOffset, rightS, r, g, b, a, packedLight);
+                renderFalconWingSide(poseStack, vc, 1, wings, 0.0F, yOffset, wingS, r, g, b, a, packedLight, wingVars);
+                renderFalconWingSide(poseStack, vc, 0, wings, shield, yOffset, rightS, r, g, b, a, packedLight, wingVars);
             }
             if (lightsTex != null) {
-                VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
-                renderFalconWingSide(poseStack, lvc, 1, wings, 0.0F, yOffset, wingS, 255, 255, 255, a, LightTexture.FULL_BRIGHT);
-                renderFalconWingSide(poseStack, lvc, 0, wings, shield, yOffset, rightS, 255, 255, 255, a, LightTexture.FULL_BRIGHT);
+                VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
+                renderFalconWingSide(poseStack, lvc, 1, wings, 0.0F, yOffset, wingS, 255, 255, 255, a, LightTexture.FULL_BRIGHT, wingVars);
+                renderFalconWingSide(poseStack, lvc, 0, wings, shield, yOffset, rightS, 255, 255, 255, a, LightTexture.FULL_BRIGHT, wingVars);
             }
         }
         poseStack.popPose();
@@ -1395,7 +2010,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             renderFalconWingShieldSide1P(poseStack, vc, c, yOffset, wingS, r, g, b, a, packedLight);
         }
         if (lightsTex != null) {
-            VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
+            VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
             renderFalconWingShieldSide1P(poseStack, lvc, c, yOffset, wingS, 255, 255, 255, a, LightTexture.FULL_BRIGHT);
         }
         poseStack.popPose();
@@ -1436,7 +2051,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
 
     private static void renderFalconWingSide(PoseStack poseStack, VertexConsumer vc, int side,
                                              float wings, float shield, float yOffset, float wingS,
-                                             int r, int g, int b, int a, int light) {
+                                             int r, int g, int b, int a, int light, float[] wingVars) {
         final float px = 0.0625F;
         int i = side * 2 - 1; // -1 right, +1 left
         float unfold = wings * wings;
@@ -1461,6 +2076,22 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         float rootZ = 1.8F + 1.5F * wings;
         segRotZ[0] = Mth.lerp(wings, (float) (Math.PI * 0.5), 0.12F) * i;
         segRotY[0] = -0.22F * unfold * i;
+
+        if (wingVars != null && wingVars.length >= 10) {
+            int base = (side == 0) ? 0 : 5;
+            float flexY = wingVars[base];
+            float flexZ = wingVars[base + 1];
+            float rotX = wingVars[base + 2];
+            float rotY = wingVars[base + 3];
+            float rotZ = wingVars[base + 4];
+            segRotX[0] += rotX;
+            segRotY[0] += rotY;
+            segRotZ[0] += rotZ;
+            for (int seg = 1; seg < 8; seg++) {
+                segRotY[seg] += flexY * 0.25F;
+                segRotZ[seg] += flexZ * 0.25F;
+            }
+        }
 
         if (side == 0 && shield > 0.0F) {
             float c = shield * shield * (3.0F - 2.0F * shield);
@@ -1580,7 +2211,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
             drawWingsuitPass(vc, pose, torsoPts, arms, clampedMult, uMax, vMax, a, packedLight);
         }
         if (lightsTex != null) {
-            VertexConsumer lvc = buffer.getBuffer(RenderType.eyes(lightsTex));
+            VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
             drawWingsuitPass(lvc, pose, torsoPts, arms, clampedMult, uMax, vMax, a, LightTexture.FULL_BRIGHT);
         }
         poseStack.popPose();
@@ -1605,15 +2236,15 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                 Vector3f avg = new Vector3f(r2).add(p).mul(0.5F);
                 Vector3f rm = new Vector3f(r1).lerp(avg, mult);
                 float uMid = uMax * 0.5F;
-                // Triangle 1 (front & back as degenerate quads)
+                // Triangle 1 front & back (back face UV shifted +uMax for inner surface)
                 emitTriQuad(vc, pose, r1, r2, rm, 0.0F, 0.0F, 0.0F, vMax, uMid, vMax, n.x, n.y, n.z, a, light);
-                emitTriQuad(vc, pose, rm, r2, r1, uMid, vMax, 0.0F, vMax, 0.0F, 0.0F, -n.x, -n.y, -n.z, a, light);
-                // Triangle 2 (front & back)
+                emitTriQuad(vc, pose, rm, r2, r1, uMid + uMax, vMax, uMax, vMax, uMax, 0.0F, -n.x, -n.y, -n.z, a, light);
+                // Triangle 2 front & back (back face UV shifted +uMax)
                 emitTriQuad(vc, pose, rm, p, r1, uMid, vMax, uMax, vMax, 0.0F, 0.0F, n.x, n.y, n.z, a, light);
-                emitTriQuad(vc, pose, r1, p, rm, 0.0F, 0.0F, uMax, vMax, uMid, vMax, -n.x, -n.y, -n.z, a, light);
+                emitTriQuad(vc, pose, r1, p, rm, uMax, 0.0F, uMax + uMax, vMax, uMid + uMax, vMax, -n.x, -n.y, -n.z, a, light);
             } else {
                 emitTriQuad(vc, pose, r1, r2, p, 0.0F, 0.0F, 0.0F, vMax, uMax, vMax, n.x, n.y, n.z, a, light);
-                emitTriQuad(vc, pose, p, r2, r1, uMax, vMax, 0.0F, vMax, 0.0F, 0.0F, -n.x, -n.y, -n.z, a, light);
+                emitTriQuad(vc, pose, p, r2, r1, uMax + uMax, vMax, uMax, vMax, uMax, 0.0F, -n.x, -n.y, -n.z, a, light);
             }
         }
     }

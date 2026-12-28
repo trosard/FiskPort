@@ -7,6 +7,7 @@ import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
 import com.fiskmods.heroes.client.render.model.TabulaModel;
 import com.fiskmods.heroes.client.render.model.TabulaModelRegistry;
 import com.fiskmods.heroes.client.render.trail.SpeedsterTrailRenderer;
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.EntityWebRope;
@@ -18,6 +19,7 @@ import com.fiskmods.heroes.common.hero.Modifier;
 import com.fiskmods.heroes.common.hero.ModifierEntry;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
+import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
 import com.fiskmods.heroes.pack.HeroPackResourceIndex;
@@ -34,11 +36,16 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -52,9 +59,10 @@ import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import org.joml.Matrix4f;
-import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,6 +80,20 @@ public class HeroWorldEffectsRenderer {
     }
 
     private static final Map<String, BeamAspect> BEAM_ASPECT_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, List<ParticleEmitterSpec>> PARTICLE_EMITTER_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> CLOUD_COLOR_CACHE = new ConcurrentHashMap<>();
+
+    private record ParticleEmitterSpec(
+            String type,
+            String anchor,
+            int amount,
+            double offX, double offY, double offZ,
+            double motX, double motY, double motZ,
+            double randOffX, double randOffY, double randOffZ,
+            double randMotX, double randMotY, double randMotZ,
+            boolean mirror,
+            int rgb
+    ) {}
 
     // Fallback 6 shoulder-pod offsets from iron_man_mk85.js converted to blocks (1px = 1/16 block)
     private static final float[][] MK85_POD_OFFSETS = {
@@ -91,32 +113,81 @@ public class HeroWorldEffectsRenderer {
     };
 
     private boolean appliedNightVision = false;
+    private float activeNightVisionFog = 0.0F;
+    private float wallInvertTimer = 0.0F;
+    private float prevWallInvertTimer = 0.0F;
+    private float smoothScopeFov = 0.0F;
+    private float lastScopeZoomMult = 1.0F;
 
     public static void clearBeamAspectCache() {
         BEAM_ASPECT_CACHE.clear();
+        PARTICLE_EMITTER_CACHE.clear();
+        CLOUD_COLOR_CACHE.clear();
     }
 
     @SubscribeEvent
     public void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.isPaused()) return;
-        HeroIteration iter = HeroTracker.iter(mc.player);
-        if (iter == null) return;
         float pt = (float) event.getPartialTick();
         JSEntity.setRenderPartialTick(pt);
-        HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-        float shake = spec != null ? spec.resolveCameraShake(mc.player) : 0.0F;
         HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
+
+        // Gun recoil camera kick (1.7.10 GunEffectManager.rotateCamera)
+        float recoil = data.getInterpolatedFloat("fiskheroes:recoil", pt);
+        float scopeTimer = data.getInterpolatedFloat("fiskheroes:scope_timer", pt);
+        if (mc.options.getCameraType().isFirstPerson() && Math.abs(recoil) > 0.001F) {
+            event.setPitch(event.getPitch() - recoil * 1.5F * (1.0F - scopeTimer * 0.4F));
+        }
+
+        // Ceiling wall-crawling & upside-down web rappel 180-deg Z-roll inversion (1.7.10 CameraHandler.orient)
+        float invert = Mth.lerp(pt, prevWallInvertTimer, wallInvertTimer);
+        if (invert != 0.0F) {
+            event.setRoll(event.getRoll() + invert * 180.0F);
+        }
+        float webRappel = data.getInterpolatedFloat("fiskheroes:web_rappel_timer", pt);
+        if (webRappel != 0.0F) {
+            event.setRoll(event.getRoll() + webRappel * 180.0F);
+        }
+
+        HeroIteration iter = HeroTracker.iter(mc.player);
+        if (iter == null) return;
+        HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+
+        // Velocity-scaled camera_shake: factor * Math.pow(vel, intensity) (zero shake when stationary!)
+        double vel = mc.player.getDeltaMovement().length();
+        float shake = 0.0F;
+        if (spec != null && vel > 1.0E-4) {
+            JSEntity jsPlayer = JSEntity.wrap(mc.player);
+            for (JSRendererProxies.JSProperty prop : spec.getPropertiesByType("fiskheroes:camera_shake")) {
+                boolean active = true;
+                if (prop.conditionFunc != null) {
+                    try {
+                        active = Boolean.TRUE.equals(prop.conditionFunc.call(null, jsPlayer));
+                    } catch (Throwable ignored) {
+                        active = false;
+                    }
+                }
+                if (!active || prop.factor <= 0.0) continue;
+                double f = prop.factor * Math.pow(vel, Math.max(0.0, prop.intensity));
+                if (Double.isFinite(f) && f > 0.0) {
+                    shake = Math.max(shake, (float) f);
+                }
+            }
+        }
         float beamTimer = data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", pt);
         if (beamTimer > 0.05F) {
             shake = Math.max(shake, beamTimer * 0.22F);
         }
         if (shake > 0.001F) {
-            float t = mc.player.tickCount + pt;
+            int ticks = mc.player.tickCount;
             float clamped = Math.min(shake, 1.5F);
-            event.setYaw(event.getYaw() + Mth.sin(t * 2.9F) * clamped * 1.4F);
-            event.setPitch(event.getPitch() + Mth.cos(t * 3.4F) * clamped * 1.1F);
-            event.setRoll(event.getRoll() + Mth.sin(t * 2.2F) * clamped * 0.8F);
+            float rx = hashSigned(ticks * 131 + 17);
+            float ry = hashSigned(ticks * 257 + 31);
+            float rz = hashSigned(ticks * 389 + 53);
+            event.setRoll(event.getRoll() + rz * clamped * 0.85F);
+            event.setYaw(event.getYaw() + ry * clamped * 1.25F);
+            event.setPitch(event.getPitch() + rx * clamped * 1.05F);
         }
 
         float rollTimer = data.getInterpolatedFloat("fiskheroes:flight_roll_timer", pt);
@@ -127,22 +198,112 @@ public class HeroWorldEffectsRenderer {
     }
 
     @SubscribeEvent
+    public void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
+        float f = activeNightVisionFog;
+        if (f <= 0.001F) return;
+        float r = Math.max(event.getRed(), 0.001F);
+        float g = Math.max(event.getGreen(), 0.001F);
+        float b = Math.max(event.getBlue(), 0.001F);
+        float invMin = Math.min(1.0F / r, Math.min(1.0F / g, 1.0F / b));
+        float clampedF = Mth.clamp(f, 0.0F, 1.0F);
+        event.setRed(r * (1.0F - clampedF) + r * invMin * clampedF);
+        event.setGreen(g * (1.0F - clampedF) + g * invMin * clampedF);
+        event.setBlue(b * (1.0F - clampedF) + b * invMin * clampedF);
+    }
+
+    @SubscribeEvent
     public void onComputeFov(ViewportEvent.ComputeFov event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return;
-        if (ItemLaserGun.isScopingChronos(mc.player)) {
-            event.setFOV(event.getFOV() * 0.35D);
-        } else if (mc.player.getMainHandItem().getItem() instanceof ItemFiskTagWeapon) {
-            HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
-            if (data.getBool("fiskheroes:scoping")) {
-                com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry.WeaponDef def =
-                        ItemFiskTagWeapon.getWeaponDef(mc.player.getMainHandItem());
-                if (def != null && def.canScope()) {
-                    double zoom = (def.scopeZoom() > 0.05F && def.scopeZoom() < 1.0F) ? def.scopeZoom() : 0.32D;
-                    event.setFOV(event.getFOV() * zoom);
+        Player player = mc.player;
+        if (player == null || mc.level == null) return;
+        float pt = (float) event.getPartialTick();
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        double fov = event.getFOV();
+
+        // 1. Dynamic Speedster FOV (scales with vel / topSpeed up to +0.5)
+        double fovMult = 1.0;
+        if (data.getBool("fiskheroes:speeding")) {
+            double vel = player.getDeltaMovement().length();
+            int speedLvl = Math.max(1, data.getByte("fiskheroes:speed"));
+            double topSpeed = Math.max(20.0, speedLvl * 50.0) * 50.0 / 60.0 / 60.0;
+            fovMult += 0.5 * Math.min(vel / topSpeed, 1.0);
+        }
+
+        // 2. Treadmill FOV
+        BlockPos pos = player.blockPosition();
+        if (mc.level.getBlockState(pos).is(ModBlocks.TREADMILL.get())
+                || mc.level.getBlockState(pos.below()).is(ModBlocks.TREADMILL.get())) {
+            fovMult += 0.5;
+        }
+
+        // 3. Web-Swinging FOV (+0.5 * web_swinging_timer * (1 - web_rappel_timer))
+        float webSwing = data.getInterpolatedFloat("fiskheroes:web_swinging_timer", pt);
+        float webRappel = data.getInterpolatedFloat("fiskheroes:web_rappel_timer", pt);
+        if (webSwing > 0.001F) {
+            fovMult += 0.5 * webSwing * (1.0F - webRappel);
+        }
+
+        // 4. Compound Bow draw FOV
+        if (player.isUsingItem() && player.getUseItem().is(ModItems.COMPOUND_BOW.get())) {
+            float draw = Mth.clamp(player.getTicksUsingItem() / 30.0F, 0.0F, 1.0F);
+            draw *= draw;
+            fovMult *= (1.0F - draw * 0.15F);
+        }
+
+        if (Double.isFinite(fovMult) && fovMult > 0.05) {
+            fov *= fovMult;
+        }
+
+        // 5. Smooth lerped Scope zoom (Chronos Rifle, Rip's Gun, FiskTag weapons, Firearms)
+        ItemStack held = player.getMainHandItem();
+        ItemStack off = player.getOffhandItem();
+        ItemStack scopeStack = ItemStack.EMPTY;
+        if (!held.isEmpty() && (ItemLaserGun.getScopeZoom(held) > 0.0F || ItemFirearm.isScopingWeapon(held))) {
+            scopeStack = held;
+        } else if (!off.isEmpty() && (ItemLaserGun.getScopeZoom(off) > 0.0F || ItemFirearm.isScopingWeapon(off))) {
+            scopeStack = off;
+        }
+
+        boolean isScoping = false;
+        float targetZoomMult = 1.0F;
+        if (mc.options.getCameraType().isFirstPerson() && !scopeStack.isEmpty()) {
+            float scopeTimer = data.getInterpolatedFloat("fiskheroes:scope_timer", pt);
+            boolean scopeBool = data.getBool("fiskheroes:scoping");
+            if (scopeBool || scopeTimer > 0.01F) {
+                float recoil = data.getInterpolatedFloat("fiskheroes:recoil", pt);
+                float laserZoom = ItemLaserGun.getScopeZoom(scopeStack);
+                if (laserZoom > 0.0F) {
+                    float zoom = laserZoom * 0.8F - 0.1F * recoil;
+                    targetZoomMult = Mth.clamp(1.0F - 0.9F * zoom, 0.1F, 1.0F);
+                    isScoping = true;
+                } else if (scopeStack.getItem() instanceof ItemFiskTagWeapon) {
+                    com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry.WeaponDef def =
+                            ItemFiskTagWeapon.getWeaponDef(scopeStack);
+                    if (def != null && def.canScope()) {
+                        float raw = (def.scopeZoom() > 0.05F && def.scopeZoom() < 1.0F) ? def.scopeZoom() : 0.32F;
+                        targetZoomMult = Mth.clamp(raw + 0.05F * recoil, 0.1F, 1.0F);
+                        isScoping = true;
+                    }
+                } else if (scopeStack.getItem() instanceof ItemFirearm && scopeBool) {
+                    targetZoomMult = Mth.clamp(0.72F + 0.04F * recoil, 0.1F, 1.0F);
+                    isScoping = true;
                 }
             }
         }
+
+        float targetBlend = isScoping ? Math.max(data.getInterpolatedFloat("fiskheroes:scope_timer", pt), data.getBool("fiskheroes:scoping") ? 1.0F : 0.0F) : 0.0F;
+        if (isScoping) {
+            lastScopeZoomMult = targetZoomMult;
+        }
+        smoothScopeFov = Mth.lerp(0.28F, smoothScopeFov, targetBlend);
+        if (Math.abs(smoothScopeFov - targetBlend) < 0.002F) {
+            smoothScopeFov = targetBlend;
+        }
+        if (smoothScopeFov > 0.001F) {
+            fov = Mth.lerp(smoothScopeFov, fov, fov * lastScopeZoomMult);
+        }
+
+        event.setFOV(fov);
     }
 
     @SubscribeEvent
@@ -150,13 +311,57 @@ public class HeroWorldEffectsRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) {
             appliedNightVision = false;
+            activeNightVisionFog = 0.0F;
+            wallInvertTimer = 0.0F;
+            prevWallInvertTimer = 0.0F;
+            smoothScopeFov = 0.0F;
+            lastScopeZoomMult = 1.0F;
             return;
         }
-        HeroIteration iter = HeroTracker.iter(mc.player);
-        HeroRendererSpec spec = iter != null ? HeroRendererRegistry.INSTANCE.get(iter) : null;
 
-        boolean wantNightVision = spec != null && spec.hasNightVision(mc.player);
-        if (wantNightVision) {
+        // Update smooth ceiling wall-crawl inversion timer (1.7.10 WallCrawling.onUpdate)
+        prevWallInvertTimer = wallInvertTimer;
+        HeroEntityData localData = mc.player.getData(ModAttachments.HERO_DATA);
+        boolean ceilingCrawl = localData.getBool("fiskheroes:wall_crawling")
+                && (localData.getBool("fiskheroes:wall_crawling_inverted")
+                || isUnderSolidCeiling(mc, mc.player));
+        if (ceilingCrawl && wallInvertTimer < 1.0F) {
+            wallInvertTimer = Math.min(1.0F, wallInvertTimer + (1.0F / 6.0F));
+        } else if (!ceilingCrawl && wallInvertTimer > 0.0F) {
+            wallInvertTimer = Math.max(0.0F, wallInvertTimer - (1.0F / 6.0F));
+        }
+
+        HeroIteration localIter = HeroTracker.iter(mc.player);
+        HeroRendererSpec localSpec = localIter != null ? HeroRendererRegistry.INSTANCE.get(localIter) : null;
+
+        // Enforce night_vision firstPersonOnly, underwaterOnly, factor, and fogStrength
+        float nvFactor = 0.0F;
+        float nvFog = 0.0F;
+        if (localSpec != null) {
+            JSEntity jsLocal = JSEntity.wrap(mc.player);
+            boolean isFirstPerson = mc.options.getCameraType().isFirstPerson();
+            boolean underwater = mc.player.isEyeInFluid(FluidTags.WATER);
+            for (JSRendererProxies.JSProperty prop : localSpec.getPropertiesByType("fiskheroes:night_vision")) {
+                if (prop.firstPersonOnly && !isFirstPerson) continue;
+                if (prop.underwaterOnly && !underwater) continue;
+                boolean active = true;
+                if (prop.conditionFunc != null) {
+                    try {
+                        Object res = prop.conditionFunc.call(null, jsLocal);
+                        active = Boolean.TRUE.equals(res) || (res instanceof Number n && n.doubleValue() > 0.0);
+                    } catch (Throwable ignored) {
+                        active = false;
+                    }
+                }
+                if (!active) continue;
+                float fac = prop.factor > 0.0 ? (float) prop.factor : 1.0F;
+                float fog = prop.fogStrength > 0.0 ? (float) prop.fogStrength : 1.0F;
+                nvFactor = Math.max(nvFactor, fac);
+                nvFog = Math.max(nvFog, fac * fog);
+            }
+        }
+        activeNightVisionFog = Mth.clamp(nvFog, 0.0F, 1.0F);
+        if (nvFactor > 0.01F) {
             MobEffectInstance current = mc.player.getEffect(MobEffects.NIGHT_VISION);
             if (current == null || (appliedNightVision && current.getDuration() < 240)) {
                 mc.player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 400, 0, false, false, false));
@@ -167,40 +372,364 @@ public class HeroWorldEffectsRenderer {
             appliedNightVision = false;
         }
 
-        if (mc.isPaused() || spec == null) return;
-        HeroEntityData data = mc.player.getData(ModAttachments.HERO_DATA);
+        if (mc.isPaused()) return;
 
+        // RenderProps particles, clouds, telekinesis aura/chains & teleportation breaches for ALL players (local & remote!)
+        for (Player player : mc.level.players()) {
+            if (!player.isAlive() || player.distanceToSqr(mc.player) > 64.0 * 64.0) continue;
+            HeroIteration iter = HeroTracker.iter(player);
+            HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+            HeroRendererSpec spec = iter != null ? HeroRendererRegistry.INSTANCE.get(iter) : null;
+            boolean isLocalFP = player == mc.player && mc.options.getCameraType().isFirstPerson();
+
+            if (spec != null) {
+                JSEntity jsPlayer = JSEntity.wrap(player);
+                // 1. JSON-driven PARTICLE_EMITTERs (with themed fallback)
+                tickParticleEmitters(mc, player, data, spec, jsPlayer, isLocalFP);
+                // 2. particle_cloud (shadow_smoke / breach / custom cloud)
+                tickParticleClouds(mc, player, spec, jsPlayer, isLocalFP);
+                // 3. telekinesis aura & telekinesis_chain particle chains
+                tickTelekinesisClouds(mc, player, data, spec, jsPlayer, isLocalFP);
+                // 4. teleportation breach cloud
+                tickTeleportationClouds(mc, player, data, spec, jsPlayer);
+            }
+
+            if (data.getBool("fiskheroes:shadowform") && mc.level.random.nextFloat() < 0.45F) {
+                double px = player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.9;
+                double py = player.getY() + mc.level.random.nextDouble() * 1.7;
+                double pz = player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.9;
+                mc.level.addParticle(ParticleTypes.LARGE_SMOKE, px, py, pz, 0.0, 0.015, 0.0);
+            }
+        }
+    }
+
+    private static boolean isUnderSolidCeiling(Minecraft mc, Player player) {
+        BlockPos above = BlockPos.containing(player.getX(), player.getBoundingBox().maxY + 0.25, player.getZ());
+        return !mc.level.getBlockState(above).getCollisionShape(mc.level, above).isEmpty();
+    }
+
+    private static void tickParticleEmitters(Minecraft mc, Player player, HeroEntityData data,
+                                             HeroRendererSpec spec, JSEntity jsPlayer, boolean isLocalFP) {
         List<JSRendererProxies.JSProperty> particleProps = spec.getPropertiesByType("fiskheroes:particles");
         for (JSRendererProxies.JSProperty prop : particleProps) {
             if (prop.particlesKey == null) continue;
-            boolean active = true;
-            if (prop.conditionFunc != null) {
-                try {
-                    active = Boolean.TRUE.equals(prop.conditionFunc.call(null, JSEntity.wrap(mc.player)));
-                } catch (Throwable ignored) {
-                    active = false;
+            if (!isPropConditionActive(prop, jsPlayer)) continue;
+
+            List<ParticleEmitterSpec> emitters = loadParticleEmitters(prop.particlesKey);
+            if (!emitters.isEmpty()) {
+                float yawRad = (float) Math.toRadians(-player.yBodyRot);
+                for (ParticleEmitterSpec em : emitters) {
+                    ParticleOptions opts = resolveEmitterParticle(em);
+                    if (opts == null) continue;
+                    int sides = em.mirror ? 2 : 1;
+                    for (int s = 0; s < sides; s++) {
+                        double sign = (s == 0) ? 1.0 : -1.0;
+                        Vec3 localOff = new Vec3(em.offX * sign, em.offY, em.offZ);
+                        Vec3 worldPos = player.position().add(0, player.getBbHeight() * 0.5, 0).add(localOff.yRot(yawRad));
+                        Vec3 worldMot = new Vec3(em.motX * sign, em.motY, em.motZ).yRot(yawRad);
+                        int count = Math.min(em.amount, isLocalFP ? 2 : 4);
+                        for (int i = 0; i < count; i++) {
+                            double px = worldPos.x + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randOffX;
+                            double py = worldPos.y + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randOffY;
+                            double pz = worldPos.z + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randOffZ;
+                            double mx = worldMot.x + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randMotX;
+                            double my = worldMot.y + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randMotY;
+                            double mz = worldMot.z + (mc.level.random.nextDouble() * 2.0 - 1.0) * em.randMotZ;
+                            mc.level.addParticle(opts, px, py, pz, mx, my, mz);
+                        }
+                    }
                 }
-            }
-            if (!active) continue;
-            if (mc.level.random.nextFloat() < 0.35F) {
-                double px = mc.player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.8;
-                double py = mc.player.getY() + 0.3 + mc.level.random.nextDouble() * 1.4;
-                double pz = mc.player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.8;
+            } else if (mc.level.random.nextFloat() < (isLocalFP ? 0.25F : 0.45F)) {
+                double px = player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.8;
+                double py = player.getY() + 0.3 + mc.level.random.nextDouble() * 1.4;
+                double pz = player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.8;
+                String lowerKey = prop.particlesKey.toLowerCase(Locale.ROOT);
                 if (data.getBool("fiskheroes:flying")) {
-                    mc.level.addParticle(ParticleTypes.FLAME, px, mc.player.getY() + 0.1, pz, 0.0, -0.08, 0.0);
-                } else if (prop.particlesKey.contains("shadow") || data.getBool("fiskheroes:shadowform")) {
+                    mc.level.addParticle(ParticleTypes.FLAME, px, player.getY() + 0.1, pz, 0.0, -0.08, 0.0);
+                } else if (lowerKey.contains("shadow") || data.getBool("fiskheroes:shadowform")) {
                     mc.level.addParticle(ParticleTypes.LARGE_SMOKE, px, py, pz, 0.0, 0.02, 0.0);
+                } else if (lowerKey.contains("breach") || lowerKey.contains("portal")) {
+                    mc.level.addParticle(ParticleTypes.PORTAL, px, py, pz, 0.0, 0.03, 0.0);
+                } else if (lowerKey.contains("ice") || lowerKey.contains("cryo") || lowerKey.contains("cold")) {
+                    mc.level.addParticle(ParticleTypes.SNOWFLAKE, px, py, pz, 0.0, 0.01, 0.0);
                 } else {
                     mc.level.addParticle(ParticleTypes.ELECTRIC_SPARK, px, py, pz, 0.0, 0.03, 0.0);
                 }
             }
         }
-        if (data.getBool("fiskheroes:shadowform") && mc.level.random.nextFloat() < 0.45F) {
-            double px = mc.player.getX() + (mc.level.random.nextDouble() - 0.5) * 0.9;
-            double py = mc.player.getY() + mc.level.random.nextDouble() * 1.7;
-            double pz = mc.player.getZ() + (mc.level.random.nextDouble() - 0.5) * 0.9;
-            mc.level.addParticle(ParticleTypes.LARGE_SMOKE, px, py, pz, 0.0, 0.015, 0.0);
+    }
+
+    private static void tickParticleClouds(Minecraft mc, Player player, HeroRendererSpec spec,
+                                           JSEntity jsPlayer, boolean isLocalFP) {
+        List<JSRendererProxies.JSProperty> cloudProps = spec.getPropertiesByType("fiskheroes:particle_cloud");
+        for (JSRendererProxies.JSProperty prop : cloudProps) {
+            if (!isPropConditionActive(prop, jsPlayer)) continue;
+            String cloudKey = prop.cloudKey != null ? prop.cloudKey.toLowerCase(Locale.ROOT) : "shadow_smoke";
+            double spread = isLocalFP ? 1.2 : 0.25;
+            double m = isLocalFP ? -0.5 : 0.25;
+            int thickness = isLocalFP ? 1 : 4;
+            double cx = player.getX();
+            double cy = player.getY() + player.getBbHeight() * 0.5;
+            double cz = player.getZ();
+            Vec3 vel = player.getDeltaMovement();
+
+            int cloudRgb = resolveCloudColor(cloudKey);
+            ParticleOptions opt = resolveCloudParticle(cloudKey, cloudRgb);
+            for (int i = 0; i < thickness; i++) {
+                double px = cx + (mc.level.random.nextDouble() * 2.0 - 1.0) * spread;
+                double py = cy + (mc.level.random.nextDouble() * 2.0 - 1.0) * spread;
+                double pz = cz + (mc.level.random.nextDouble() * 2.0 - 1.0) * spread;
+                mc.level.addParticle(opt, px, py, pz, vel.x * m, vel.y * m, vel.z * m);
+            }
         }
+    }
+
+    private static void tickTelekinesisClouds(Minecraft mc, Player player, HeroEntityData data,
+                                              HeroRendererSpec spec, JSEntity jsPlayer, boolean isLocalFP) {
+        if (!data.getBool("fiskheroes:telekinesis")) return;
+        int grabId = data.getInt("fiskheroes:grab_id");
+        Entity grabbed = grabId >= 0 ? mc.level.getEntity(grabId) : null;
+
+        // Aura around player hands and grabbed entity
+        List<JSRendererProxies.JSProperty> tkProps = spec.getPropertiesByType("fiskheroes:telekinesis");
+        for (JSRendererProxies.JSProperty prop : tkProps) {
+            if (!isPropConditionActive(prop, jsPlayer)) continue;
+            String cloudKey = prop.cloudKey != null ? prop.cloudKey.toLowerCase(Locale.ROOT) : "telekinesis_monitor";
+            int rgb = resolveCloudColor(cloudKey);
+            ParticleOptions opt = resolveCloudParticle(cloudKey, rgb);
+            if (grabbed != null && grabbed.isAlive()) {
+                double r = Math.max(0.35, grabbed.getBbWidth() * 0.65);
+                for (int i = 0; i < 3; i++) {
+                    double px = grabbed.getX() + (mc.level.random.nextDouble() * 2.0 - 1.0) * r;
+                    double py = grabbed.getY() + mc.level.random.nextDouble() * grabbed.getBbHeight();
+                    double pz = grabbed.getZ() + (mc.level.random.nextDouble() * 2.0 - 1.0) * r;
+                    mc.level.addParticle(opt, px, py, pz, 0.0, 0.02, 0.0);
+                }
+            }
+            if (!isLocalFP) {
+                double px = player.getX() + (mc.level.random.nextDouble() * 2.0 - 1.0) * 0.45;
+                double py = player.getY() + player.getBbHeight() * 0.6 + (mc.level.random.nextDouble() - 0.5) * 0.35;
+                double pz = player.getZ() + (mc.level.random.nextDouble() * 2.0 - 1.0) * 0.45;
+                mc.level.addParticle(opt, px, py, pz, 0.0, 0.015, 0.0);
+            }
+        }
+
+        // Particle chain between caster anchor and grabbed entity (1.7.10 EntitySHChainFX bezier curve)
+        if (grabbed != null && grabbed.isAlive()) {
+            List<JSRendererProxies.JSProperty> chainProps = spec.getPropertiesByType("fiskheroes:telekinesis_chain");
+            for (JSRendererProxies.JSProperty prop : chainProps) {
+                if (!isPropConditionActive(prop, jsPlayer)) continue;
+                String cloudKey = prop.cloudKey != null ? prop.cloudKey.toLowerCase(Locale.ROOT) : "shadow_smoke";
+                int rgb = resolveCloudColor(cloudKey);
+                ParticleOptions opt = resolveCloudParticle(cloudKey, rgb);
+
+                Vec3 look = player.getViewVector(1.0F).normalize();
+                Vec3 right = look.cross(new Vec3(0, 1, 0));
+                if (right.lengthSqr() < 1e-4) right = new Vec3(1, 0, 0);
+                else right = right.normalize();
+                Vec3 up = right.cross(look).normalize();
+
+                Vec3 src;
+                if (isLocalFP) {
+                    src = player.getEyePosition().add(right.scale(0.32)).add(up.scale(-0.22)).add(look.scale(0.55));
+                } else {
+                    float yawRad = (float) Math.toRadians(-player.yBodyRot);
+                    double ox = (-prop.offsetX / 16.0);
+                    double oy = (1.35 - prop.offsetY / 16.0);
+                    double oz = (-prop.offsetZ / 16.0);
+                    if (Math.abs(prop.offsetX) < 1e-4 && Math.abs(prop.offsetY) < 1e-4) {
+                        ox = -0.35;
+                    }
+                    src = player.position().add(new Vec3(ox, 0, oz).yRot(yawRad)).add(0, oy, 0);
+                }
+
+                Vec3 dst = grabbed.position().add(0, grabbed.getBbHeight() * 0.5, 0);
+                double dist = src.distanceTo(dst);
+                Vec3 mid = player.getEyePosition().add(look.scale(Math.max(1.0, dist * 0.65)));
+
+                int steps = Mth.clamp((int) Math.ceil(dist * 2.5), 6, 20);
+                for (int i = 0; i <= steps; i++) {
+                    float t = (float) i / steps;
+                    Vec3 p = quadBez(src, mid, dst, t);
+                    mc.level.addParticle(opt,
+                            p.x + (mc.level.random.nextDouble() - 0.5) * 0.08,
+                            p.y + (mc.level.random.nextDouble() - 0.5) * 0.08,
+                            p.z + (mc.level.random.nextDouble() - 0.5) * 0.08,
+                            0.0, 0.01, 0.0);
+                }
+            }
+        }
+    }
+
+    private static void tickTeleportationClouds(Minecraft mc, Player player, HeroEntityData data,
+                                                HeroRendererSpec spec, JSEntity jsPlayer) {
+        float tpTimer = data.getFloat("fiskheroes:teleport_timer");
+        byte tpDelay = data.getByte("fiskheroes:teleport_delay");
+        if (tpTimer <= 0.02F && tpDelay <= 0) return;
+
+        List<JSRendererProxies.JSProperty> tpProps = spec.getPropertiesByType("fiskheroes:teleportation");
+        for (JSRendererProxies.JSProperty prop : tpProps) {
+            if (!isPropConditionActive(prop, jsPlayer)) continue;
+            String cloudKey = prop.cloudKey != null ? prop.cloudKey.toLowerCase(Locale.ROOT) : "breach";
+            int rgb = resolveCloudColor(cloudKey);
+            ParticleOptions opt = resolveCloudParticle(cloudKey, rgb);
+            double r = 0.55 + tpTimer * 0.65;
+            double cy = player.getY() + player.getBbHeight() * 0.5;
+            for (int i = 0; i < 6; i++) {
+                double ang = (player.tickCount * 0.35) + (i * Math.PI * 2.0 / 6.0);
+                double px = player.getX() + Math.cos(ang) * r;
+                double py = cy + (mc.level.random.nextDouble() - 0.5) * player.getBbHeight();
+                double pz = player.getZ() + Math.sin(ang) * r;
+                mc.level.addParticle(opt, px, py, pz, Math.cos(ang) * 0.04, 0.02, Math.sin(ang) * 0.04);
+            }
+        }
+    }
+
+    private static boolean isPropConditionActive(JSRendererProxies.JSProperty prop, JSEntity jsPlayer) {
+        if (prop.conditionFunc == null) return true;
+        try {
+            Object res = prop.conditionFunc.call(null, jsPlayer);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static int resolveCloudColor(String rawKey) {
+        if (rawKey == null || rawKey.isEmpty()) return 0x33D2FF;
+        String key = rawKey.toLowerCase(Locale.ROOT);
+        return CLOUD_COLOR_CACHE.computeIfAbsent(key, k -> {
+            try {
+                int colon = k.indexOf(':');
+                String domain = colon > 0 ? k.substring(0, colon) : "fiskheroes";
+                String p = colon > 0 ? k.substring(colon + 1) : k;
+                if (p.endsWith(".json")) p = p.substring(0, p.length() - 5);
+                String json = HeroPackResourceIndex.INSTANCE.readString(domain, "models/clouds/" + p + ".json");
+                if (json == null) json = HeroPackResourceIndex.INSTANCE.readString(domain, "renderers/clouds/" + p + ".json");
+                if (json != null) {
+                    JsonObject obj = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+                    if (obj.has("color") && obj.get("color").isJsonPrimitive()) {
+                        String hex = obj.get("color").getAsString().trim();
+                        if (hex.startsWith("#")) hex = hex.substring(1);
+                        else if (hex.startsWith("0x") || hex.startsWith("0X")) hex = hex.substring(2);
+                        return Integer.parseInt(hex, 16) & 0xFFFFFF;
+                    }
+                    if (obj.has("colors") && obj.get("colors").isJsonArray() && obj.getAsJsonArray("colors").size() > 0) {
+                        JsonElement first = obj.getAsJsonArray("colors").get(0);
+                        if (first.isJsonPrimitive()) {
+                            String hex = first.getAsString().trim();
+                            if (hex.startsWith("#")) hex = hex.substring(1);
+                            else if (hex.startsWith("0x") || hex.startsWith("0X")) hex = hex.substring(2);
+                            return Integer.parseInt(hex, 16) & 0xFFFFFF;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (k.contains("shadow")) return 0x1A1A22;
+            if (k.contains("breach")) return 0x2299FF;
+            if (k.contains("monitor")) return 0x44CCFF;
+            if (k.contains("antimatter") || k.contains("anti_monitor")) return 0xFF3322;
+            return 0x66BBFF;
+        });
+    }
+
+    private static ParticleOptions resolveCloudParticle(String cloudKey, int rgb) {
+        if (cloudKey != null) {
+            if (cloudKey.contains("shadow")) {
+                return ParticleTypes.LARGE_SMOKE;
+            }
+            if (cloudKey.contains("breach")) {
+                float r = ((rgb >> 16) & 0xFF) / 255.0F;
+                float g = ((rgb >> 8) & 0xFF) / 255.0F;
+                float b = (rgb & 0xFF) / 255.0F;
+                return new DustParticleOptions(new Vector3f(r, g, b), 1.35F);
+            }
+        }
+        float r = ((rgb >> 16) & 0xFF) / 255.0F;
+        float g = ((rgb >> 8) & 0xFF) / 255.0F;
+        float b = (rgb & 0xFF) / 255.0F;
+        return new DustParticleOptions(new Vector3f(r, g, b), 1.05F);
+    }
+
+    private static List<ParticleEmitterSpec> loadParticleEmitters(String rawKey) {
+        if (rawKey == null || rawKey.isEmpty()) return Collections.emptyList();
+        return PARTICLE_EMITTER_CACHE.computeIfAbsent(rawKey.toLowerCase(Locale.ROOT), key -> {
+            try {
+                int colon = key.indexOf(':');
+                String domain = colon > 0 ? key.substring(0, colon) : "fiskheroes";
+                String p = colon > 0 ? key.substring(colon + 1) : key;
+                if (p.endsWith(".json")) p = p.substring(0, p.length() - 5);
+                String json = HeroPackResourceIndex.INSTANCE.readString(domain, "models/particles/" + p + ".json");
+                if (json == null) json = HeroPackResourceIndex.INSTANCE.readString(domain, "models/particles/emitters/" + p + ".json");
+                if (json == null) json = HeroPackResourceIndex.INSTANCE.readString("fiskheroes", "models/particles/" + p + ".json");
+                if (json == null) return Collections.emptyList();
+
+                JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
+                if (!root.has("emitters") || !root.get("emitters").isJsonArray()) return Collections.emptyList();
+                List<ParticleEmitterSpec> list = new ArrayList<>();
+                for (JsonElement el : root.getAsJsonArray("emitters")) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject eo = el.getAsJsonObject();
+                    String type = eo.has("type") && eo.get("type").isJsonPrimitive()
+                            ? eo.get("type").getAsString().toLowerCase(Locale.ROOT) : "spark";
+                    String anchor = eo.has("anchor") && eo.get("anchor").isJsonPrimitive()
+                            ? eo.get("anchor").getAsString() : "body";
+                    int amount = eo.has("amount") && eo.get("amount").isJsonPrimitive()
+                            ? Math.max(1, eo.get("amount").getAsInt()) : 1;
+                    boolean mirror = eo.has("mirror") && eo.get("mirror").isJsonPrimitive() && eo.get("mirror").getAsBoolean();
+                    double[] off = readJsonVec3(eo, "offset");
+                    double[] mot = readJsonVec3(eo, "motion");
+                    double[] roff = readJsonVec3(eo, "randOffset");
+                    double[] rmot = readJsonVec3(eo, "randMotion");
+                    int rgb = 0xFFFFFF;
+                    if (eo.has("color") && eo.get("color").isJsonPrimitive()) {
+                        String hex = eo.get("color").getAsString().trim();
+                        if (hex.startsWith("#")) hex = hex.substring(1);
+                        else if (hex.startsWith("0x") || hex.startsWith("0X")) hex = hex.substring(2);
+                        try {
+                            rgb = Integer.parseInt(hex, 16) & 0xFFFFFF;
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    list.add(new ParticleEmitterSpec(type, anchor, amount,
+                            off[0] / 16.0, off[1] / 16.0, off[2] / 16.0,
+                            mot[0], mot[1], mot[2],
+                            roff[0] / 16.0, roff[1] / 16.0, roff[2] / 16.0,
+                            rmot[0], rmot[1], rmot[2],
+                            mirror, rgb));
+                }
+                return list;
+            } catch (Throwable ignored) {
+                return Collections.emptyList();
+            }
+        });
+    }
+
+    private static double[] readJsonVec3(JsonObject obj, String field) {
+        double[] out = new double[]{0.0, 0.0, 0.0};
+        if (obj.has(field) && obj.get(field).isJsonArray()) {
+            JsonArray arr = obj.getAsJsonArray(field);
+            for (int i = 0; i < Math.min(3, arr.size()); i++) {
+                if (arr.get(i).isJsonPrimitive()) out[i] = arr.get(i).getAsDouble();
+            }
+        }
+        return out;
+    }
+
+    private static ParticleOptions resolveEmitterParticle(ParticleEmitterSpec em) {
+        String t = em.type;
+        if (t.contains("flame") || t.contains("fire")) return ParticleTypes.FLAME;
+        if (t.contains("shadow") || t.contains("smoke")) return ParticleTypes.LARGE_SMOKE;
+        if (t.contains("cryo") || t.contains("freeze") || t.contains("ice")) return ParticleTypes.SNOWFLAKE;
+        if (t.contains("breach") || t.contains("portal")) return ParticleTypes.PORTAL;
+        if (t.contains("spark")) return ParticleTypes.ELECTRIC_SPARK;
+        if (em.rgb != 0xFFFFFF) {
+            return new DustParticleOptions(new Vector3f(
+                    ((em.rgb >> 16) & 0xFF) / 255.0F,
+                    ((em.rgb >> 8) & 0xFF) / 255.0F,
+                    (em.rgb & 0xFF) / 255.0F
+            ), 1.0F);
+        }
+        return ParticleTypes.ELECTRIC_SPARK;
     }
 
     @SubscribeEvent
@@ -216,8 +745,7 @@ public class HeroWorldEffectsRenderer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
         if (HeroTracker.get(mc.player) == null) return;
-        // Support both MAIN_HAND and OFF_HAND FSK transforms (fixes left-hand infinity_gauntlet!)
-        if (!mc.player.getItemInHand(event.getHand()).isEmpty()) return;
+        // Support both MAIN_HAND and OFF_HAND FSK transforms, including when holding items!
         FskModelRunner.applyFirstPersonTransforms(mc.player, event.getPoseStack(), event.getPartialTick());
     }
 

@@ -185,6 +185,14 @@ public class ModBlocks {
             () -> new BlockBoxedPizza(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_LIGHT_GRAY).strength(0.1F).sound(SoundType.WOOD).noOcclusion()));
     public static final DeferredBlock<Block> CREETLE_JAR = registerBlock("creetle_jar",
             () -> new BlockCreetleJar(BlockBehaviour.Properties.of().mapColor(MapColor.NONE).strength(0.3F).sound(SoundType.GLASS).noOcclusion()));
+    public static final DeferredBlock<Block> ICE_LAYER = registerBlock("ice_layer",
+            () -> new BlockIceLayer(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.ICE)
+                    .friction(0.98F)
+                    .strength(0.2F)
+                    .sound(SoundType.GLASS)
+                    .noOcclusion()
+                    .randomTicks()));
 
     // Display Stands
     public static final DeferredBlock<Block> DISPLAY_STAND = registerDisplayStandBlock("display_stand",

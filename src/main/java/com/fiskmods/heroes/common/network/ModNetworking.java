@@ -70,6 +70,11 @@ public class ModNetworking {
                 SuitDatabaseStatePayload.STREAM_CODEC,
                 SuitDatabaseStatePayload::handleServer
         );
+        registrar.playToServer(
+                DisguisePayload.TYPE,
+                DisguisePayload.STREAM_CODEC,
+                DisguisePayload::handleServer
+        );
     }
 
     public static void syncFabricatorData(ServerPlayer player) {

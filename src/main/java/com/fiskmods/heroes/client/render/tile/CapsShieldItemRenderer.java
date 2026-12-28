@@ -25,6 +25,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
@@ -287,8 +288,14 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
     public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,
                                          int packedLight, int packedOverlay, boolean showArmStraps,
                                          ItemDisplayContext ctx) {
+        renderShieldModel(stack, poseStack, buffer, packedLight, packedOverlay, showArmStraps, ctx, null);
+    }
+
+    public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,
+                                         int packedLight, int packedOverlay, boolean showArmStraps,
+                                         ItemDisplayContext ctx, LivingEntity holder) {
         ensureBuilt();
-        ResourceLocation shieldTex = resolveShieldTexture(stack, ctx);
+        ResourceLocation shieldTex = resolveShieldTexture(stack, holder, ctx);
         VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(shieldTex));
         boolean electromagnetic = ItemCapsShield.isElectromagnetic(stack);
         poseStack.pushPose();
@@ -312,7 +319,17 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
         }
     }
 
-    private static ResourceLocation resolveShieldTexture(ItemStack stack, ItemDisplayContext ctx) {
+    /**
+     * Thread-local holder override so 3rd-person {@code ItemInHandLayer} or external callers
+     * can pass the exact rendering entity without leaking local-player livery onto others.
+     */
+    public static final ThreadLocal<LivingEntity> CURRENT_HOLDER = new ThreadLocal<>();
+
+    public static ResourceLocation resolveShieldTexture(ItemStack stack, ItemDisplayContext ctx) {
+        return resolveShieldTexture(stack, CURRENT_HOLDER.get(), ctx);
+    }
+
+    public static ResourceLocation resolveShieldTexture(ItemStack stack, LivingEntity explicitHolder, ItemDisplayContext ctx) {
         // 1. Prefer the item's own CustomData HeroType/Suit so display stands, thrown shields, GUI, and other players render independently
         if (stack != null && !stack.isEmpty()) {
             CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
@@ -323,7 +340,7 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
                 if (iter != null) {
                     HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
                     if (spec != null) {
-                        ResourceLocation liveryTex = spec.resolveShieldLivery(null, stack);
+                        ResourceLocation liveryTex = spec.resolveShieldLivery(explicitHolder, stack);
                         if (liveryTex != null) {
                             return liveryTex;
                         }
@@ -331,11 +348,29 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
                 }
             }
         }
-        // 2. Only fall back to local player's suit livery when rendering in the local player's first-person hands
+        // 2. Explicit holder (thrower on EntityThrownShield, or third-person bearer via CURRENT_HOLDER)
+        if (explicitHolder != null) {
+            HeroIteration iter = HeroTracker.iter(explicitHolder);
+            if (iter != null) {
+                HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                if (spec != null) {
+                    ResourceLocation liveryTex = spec.resolveShieldLivery(explicitHolder, stack);
+                    if (liveryTex != null) {
+                        return liveryTex;
+                    }
+                }
+            }
+        }
+        // 3. Fallback to local player's suit livery when rendering in hands or thrown/FIXED local view
         if (ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
-                || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND) {
+                || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                || ctx == ItemDisplayContext.FIXED) {
             Player player = Minecraft.getInstance().player;
-            if (player != null && (player.getMainHandItem() == stack || player.getOffhandItem() == stack)) {
+            if (player != null && (ctx == ItemDisplayContext.FIXED
+                    || player.getMainHandItem() == stack
+                    || player.getOffhandItem() == stack)) {
                 HeroIteration iter = HeroTracker.iter(player);
                 if (iter != null) {
                     HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);

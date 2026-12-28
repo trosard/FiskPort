@@ -175,6 +175,16 @@ public enum JSDataManager {
             }
         }
 
+        public void setIntArray(String key, Object val) {
+            int[] arr = toIntArray(val);
+            if (backingTag != null) {
+                backingTag.putIntArray(key, arr);
+                flush();
+            } else {
+                map.put(key, arr);
+            }
+        }
+
         public void setFloat(String key, double val) {
             if (backingTag != null) {
                 backingTag.putFloat(key, (float) val);
@@ -248,6 +258,7 @@ public enum JSDataManager {
             else if (val instanceof Float f) setFloat(key, f);
             else if (val instanceof Double d) setDouble(key, d);
             else if (val instanceof byte[] ba) setByteArray(key, ba);
+            else if (val instanceof int[] ia) setIntArray(key, ia);
             else if (val instanceof String s) setString(key, s);
             else if (val instanceof JSCompoundTag || val instanceof CompoundTag) setCompoundTag(key, val);
             else if (val instanceof JSTagList || val instanceof ListTag) setTagList(key, val);
@@ -296,6 +307,11 @@ public enum JSDataManager {
         public byte[] getByteArray(String key) {
             if (backingTag != null) return backingTag.getByteArray(key);
             return map.get(key) instanceof byte[] ba ? ba : new byte[0];
+        }
+
+        public int[] getIntArray(String key) {
+            if (backingTag != null) return backingTag.getIntArray(key);
+            return map.get(key) instanceof int[] ia ? ia : new int[0];
         }
 
         public float getFloat(String key) {
@@ -382,6 +398,21 @@ public enum JSDataManager {
             return map.get(key) instanceof JSTagList l ? l : new JSTagList();
         }
 
+        public JSTagList getIntArrayList(String key) {
+            if (backingTag != null) {
+                if (backingTag.contains(key, Tag.TAG_LIST)) {
+                    ListTag lt = backingTag.getList(key, Tag.TAG_INT_ARRAY);
+                    JSTagList out = new JSTagList();
+                    for (int i = 0; i < lt.size(); i++) {
+                        out.appendIntArray(lt.getIntArray(i));
+                    }
+                    return out;
+                }
+                return new JSTagList();
+            }
+            return map.get(key) instanceof JSTagList l ? l : new JSTagList();
+        }
+
         public Object get(String key) {
             if (backingTag != null) return backingTag.get(key);
             return map.get(key);
@@ -404,6 +435,7 @@ public enum JSDataManager {
                 else if (v instanceof Float f) ct.putFloat(e.getKey(), f);
                 else if (v instanceof Double d) ct.putDouble(e.getKey(), d);
                 else if (v instanceof byte[] ba) ct.putByteArray(e.getKey(), ba);
+                else if (v instanceof int[] ia) ct.putIntArray(e.getKey(), ia.clone());
                 else if (v instanceof String s) ct.putString(e.getKey(), s);
                 else if (v instanceof JSCompoundTag t) ct.put(e.getKey(), t.toCompoundTag());
                 else if (v instanceof JSTagList l) ct.put(e.getKey(), l.toListTag());
@@ -524,6 +556,15 @@ public enum JSDataManager {
             }
         }
 
+        public void appendIntArray(Object val) {
+            int[] arr = toIntArray(val);
+            list.add(arr);
+            if (backingList != null) {
+                backingList.add(new IntArrayTag(arr.clone()));
+                if (parentRoot != null) parentRoot.flush();
+            }
+        }
+
         public void removeTag(int index) {
             if (index >= 0 && index < list.size()) {
                 list.remove(index);
@@ -593,6 +634,15 @@ public enum JSDataManager {
                 }
             }
             return 0.0F;
+        }
+
+        public int[] getIntArray(int i) {
+            if (i >= 0 && i < list.size()) {
+                Object o = list.get(i);
+                if (o instanceof int[] ia) return ia;
+                if (o instanceof IntArrayTag iaTag) return iaTag.getAsIntArray();
+            }
+            return new int[0];
         }
 
         public Object get(int i) { return (i >= 0 && i < list.size()) ? list.get(i) : null; }
@@ -780,6 +830,46 @@ public enum JSDataManager {
         return new byte[0];
     }
 
+    private static int[] toIntArray(Object value) {
+        if (value instanceof int[] ia) {
+            return ia.clone();
+        }
+        if (value instanceof Collection<?> col) {
+            List<Integer> ints = new ArrayList<>();
+            for (Object item : col) {
+                if (item instanceof Number n) {
+                    ints.add(n.intValue());
+                }
+            }
+            int[] out = new int[ints.size()];
+            for (int i = 0; i < out.length; i++) out[i] = ints.get(i);
+            return out;
+        }
+        if (value instanceof Map<?, ?> m) {
+            List<Integer> ints = new ArrayList<>();
+            for (Object item : m.values()) {
+                if (item instanceof Number n) {
+                    ints.add(n.intValue());
+                }
+            }
+            int[] out = new int[ints.size()];
+            for (int i = 0; i < out.length; i++) out[i] = ints.get(i);
+            return out;
+        }
+        if (value instanceof Object[] arr) {
+            List<Integer> ints = new ArrayList<>();
+            for (Object item : arr) {
+                if (item instanceof Number n) {
+                    ints.add(n.intValue());
+                }
+            }
+            int[] out = new int[ints.size()];
+            for (int i = 0; i < out.length; i++) out[i] = ints.get(i);
+            return out;
+        }
+        return new int[0];
+    }
+
     public void setInteger(Object tag, String key, int val) {
         if (tag instanceof JSCompoundTag t) t.setInteger(key, val);
     }
@@ -790,6 +880,10 @@ public enum JSDataManager {
 
     public void setByteArray(Object tag, String key, Object val) {
         if (tag instanceof JSCompoundTag t) t.setByteArray(key, val);
+    }
+
+    public void setIntArray(Object tag, String key, Object val) {
+        if (tag instanceof JSCompoundTag t) t.setIntArray(key, val);
     }
 
     public void setFloat(Object tag, String key, double val) {
@@ -826,6 +920,10 @@ public enum JSDataManager {
 
     public void appendDouble(Object list, double val) {
         if (list instanceof JSTagList l) l.appendDouble(val);
+    }
+
+    public void appendIntArray(Object list, Object val) {
+        if (list instanceof JSTagList l) l.appendIntArray(val);
     }
 
     public void removeTag(Object tagOrList, Object keyOrIdx) {

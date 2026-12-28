@@ -82,7 +82,7 @@ public class ModItems {
     public static final DeferredItem<Item> CRYSTALLINE_TUTRITE = regItem("crystalline_tutrite", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> OLIVINE = regItem("olivine", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> OLIVINE_DUST = regItem("olivine_dust", () -> new Item(new Item.Properties()));
-    public static final DeferredItem<Item> RADIANT_OLIVINE_DUST = regItem("radiant_olivine_dust", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> RADIANT_OLIVINE_DUST = regItem("radiant_olivine_dust", () -> new ItemRadiantOlivineDust(new Item.Properties()));
     public static final DeferredItem<Item> GUN_BASE = regItem("gun_base", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> RIFLE_BASE = regItem("rifle_base", () -> new Item(new Item.Properties()));
     public static final DeferredItem<Item> SWORD_BLADE = regItem("sword_blade", () -> new ItemVariantSimple(new Item.Properties(),
@@ -115,7 +115,7 @@ public class ModItems {
             new Item.Properties().attributes(PickaxeItem.createAttributes(TIER_TUTRIDIUM, 1.0F, -2.8F))));
     public static final DeferredItem<Item> TUTRIDIUM_SHOVEL = regEquip("tutridium_shovel", () -> new ShovelItem(TIER_TUTRIDIUM,
             new Item.Properties().attributes(ShovelItem.createAttributes(TIER_TUTRIDIUM, 1.5F, -3.0F))));
-    public static final DeferredItem<Item> TACHYON_BATTERY = regEquip("tachyon_battery", () -> new Item(new Item.Properties()));
+    public static final DeferredItem<Item> TACHYON_BATTERY = regEquip("tachyon_battery", () -> new ItemTachyonBattery(new Item.Properties()));
     public static final DeferredItem<Item> SUBATOMIC_BATTERY = regEquip("subatomic_battery", () -> new ItemSubatomicBattery(new Item.Properties()));
     public static final DeferredItem<Item> ELECTROMAGNET_ATTACHMENT = regEquip("electromagnet_attachment", () -> new Item(new Item.Properties()));
 
@@ -127,9 +127,9 @@ public class ModItems {
             new Item.Properties().durability(SHConstants.MAX_DMG_CHOKUTO).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.2F))));
     public static final DeferredItem<Item> SCIMITAR = regEquip("scimitar", () -> new SwordItem(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_SCIMITAR).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.3F))));
-    public static final DeferredItem<Item> TACTICAL_TONFA = regEquip("tactical_tonfa", () -> new ItemDualSword(TIER_TUTRIDIUM,
+    public static final DeferredItem<Item> TACTICAL_TONFA = regEquip("tactical_tonfa", () -> new ItemTacticalTonfa(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_TONFA).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 3, -2.0F))));
-    public static final DeferredItem<Item> BO_STAFF = regEquip("bo_staff", () -> new SwordItem(TIER_TUTRIDIUM,
+    public static final DeferredItem<Item> BO_STAFF = regEquip("bo_staff", () -> new ItemBoStaff(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_BO_STAFF).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 3, -2.4F))));
     public static final DeferredItem<Item> RUPTURES_SCYTHE = regEquip("ruptures_scythe", () -> new SwordItem(TIER_TUTRIDIUM,
             new Item.Properties().durability(SHConstants.MAX_DMG_RUPTURE_SCYTHE).attributes(SwordItem.createAttributes(TIER_TUTRIDIUM, 4, -2.6F))));

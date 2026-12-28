@@ -4,10 +4,13 @@ import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.data.DataVarRegistry;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.entity.EntityCactus;
+import com.fiskmods.heroes.common.entity.EntityShadowDome;
 import com.fiskmods.heroes.common.event.HeroPowerEngine;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.sound.ModSounds;
+import com.fiskmods.heroes.pack.JSHero;
 import com.fiskmods.heroes.pack.accessor.JSItem;
 import com.fiskmods.heroes.pack.accessor.JSVector2;
 import com.fiskmods.heroes.pack.accessor.JSVector3;
@@ -26,9 +29,15 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.Sheep;
+import net.minecraft.world.entity.monster.AbstractSkeleton;
+import net.minecraft.world.entity.monster.Slime;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
+import java.lang.reflect.Field;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +47,8 @@ public class JSEntity {
     public static final JSEntity NULL = new JSEntity(null);
     private static final ThreadLocal<Float> PARTIAL_TICK = ThreadLocal.withInitial(() -> 1.0F);
     private static final ThreadLocal<String> DISPLAY_TYPE = new ThreadLocal<>();
+    private static volatile Field JS_HERO_DAMAGE_PROFILES_FIELD;
+    private static volatile boolean jsHeroDamageProfilesResolved;
     private static final Set<String> BUILTIN_ZERO_FLOAT_NON_RESET = Set.of(
             "fiskheroes:swing_progress",
             "fiskheroes:tachyon_charge",
@@ -128,6 +139,13 @@ public class JSEntity {
         if ("DISPLAY".equals(t)) return entity == null || DISPLAY_TYPE.get() != null;
         if ("OWNABLE".equals(t)) return entity instanceof OwnableEntity;
         if ("TENTACLE".equals(t)) return entity instanceof com.fiskmods.heroes.common.entity.EntityTentacle;
+        if ("ANIMAL".equals(t)) return entity instanceof Animal;
+        if ("TAMEABLE".equals(t)) return entity instanceof TamableAnimal;
+        if ("SHEEP".equals(t)) return entity instanceof Sheep;
+        if ("SKELETON".equals(t)) return entity instanceof AbstractSkeleton;
+        if ("SLIME".equals(t)) return entity instanceof Slime;
+        if ("CACTUS".equals(t)) return entity instanceof EntityCactus;
+        if ("SHADOWDOME".equals(t)) return entity instanceof EntityShadowDome;
         return false;
     }
 
@@ -145,6 +163,11 @@ public class JSEntity {
         }
         if ("TENTACLE".equals(t)) {
             return entity instanceof com.fiskmods.heroes.common.entity.EntityTentacle tent ? new JSTentacle(tent) : JSTentacle.NULL;
+        }
+        if ("ANIMAL".equals(t) || "TAMEABLE".equals(t) || "SHEEP".equals(t)
+                || "SKELETON".equals(t) || "SLIME".equals(t)
+                || "CACTUS".equals(t) || "SHADOWDOME".equals(t)) {
+            return is(t) ? this : NULL;
         }
         return is(type) ? this : NULL;
     }
@@ -208,18 +231,14 @@ public class JSEntity {
         if (norm.startsWith("fiskheroes:")) {
             norm = norm.substring("fiskheroes:".length());
         }
-        return switch (norm) {
-            case "velocity_nine" -> {
-                HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-                yield data.getVelocity9Ticks() > 0
-                        || entity.getPersistentData().getInt("fiskheroes_effect_velocity_nine") > 0;
-            }
-            case "eternium" -> entity.getPersistentData().getInt("fiskheroes_effect_eternium") > 0
-                    || (entity instanceof LivingEntity living && living.hasEffect(MobEffects.WEAKNESS));
-            case "speed_sickness", "stealth", "phase_suppressant", "speed_dampener" ->
-                    entity.getPersistentData().getInt("fiskheroes_effect_" + norm) > 0;
-            default -> entity.getPersistentData().getInt("fiskheroes_effect_" + norm) > 0;
-        };
+        HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
+        if (data.hasStatusEffect(norm)) {
+            return true;
+        }
+        if ("velocity_nine".equals(norm) && data.getVelocity9Ticks() > 0) {
+            return true;
+        }
+        return entity.getPersistentData().getInt("fiskheroes_effect_" + norm) > 0;
     }
 
     public double getHealth() { return entity instanceof LivingEntity l ? l.getHealth() : 0.0; }
@@ -390,22 +409,24 @@ public class JSEntity {
     public Object getInterpolatedData(String key) {
         if (entity == null) return DataVarRegistry.getDefaultValue(key);
         HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-        Object raw = data.getRaw(key);
+        String norm = HeroEntityData.normalizeKey(key);
+        Object raw = data.getRaw(norm);
+        if (raw instanceof Double || (raw instanceof Number && DataVarRegistry.isDoubleInterpKey(norm))) {
+            return data.getInterpolatedDouble(norm, PARTIAL_TICK.get());
+        }
         if (raw instanceof Number) {
-            return data.getInterpolatedFloat(key, PARTIAL_TICK.get());
+            return data.getInterpolatedFloat(norm, PARTIAL_TICK.get());
         }
         return raw;
     }
 
     private static boolean isRegisteredKey(HeroEntityData data, String normKey) {
         if (data.getAllValues().containsKey(normKey)) return true;
-        if (DataVarRegistry.getResetWithoutSuitKeys().contains(normKey)
-                || DataVarRegistry.getResetOnDeathKeys().contains(normKey)
+        if (DataVarRegistry.isRegisteredKey(normKey)
                 || BUILTIN_ZERO_FLOAT_NON_RESET.contains(normKey)) {
             return true;
         }
-        Object def = DataVarRegistry.getDefaultValue(normKey);
-        return def != null && !(def instanceof Float f && f == 0.0F);
+        return false;
     }
 
     public Object getDataOrDefault(String key, Object defVal) {
@@ -427,6 +448,9 @@ public class JSEntity {
             return defVal;
         }
         Object raw = data.getRaw(norm);
+        if (raw instanceof Double || (raw instanceof Number && DataVarRegistry.isDoubleInterpKey(norm))) {
+            return data.getInterpolatedDouble(norm, PARTIAL_TICK.get());
+        }
         if (raw instanceof Number) {
             return data.getInterpolatedFloat(norm, PARTIAL_TICK.get());
         }
@@ -460,14 +484,40 @@ public class JSEntity {
         applyHurt(hero, damageProfile, deathMessage, amount, attacker);
     }
 
+    private static DamageProfile resolveDamageProfile(Object hero, String damageProfile) {
+        if (hero == null || damageProfile == null) return null;
+        if (hero instanceof Hero h) {
+            return h.getDamageProfileByName(damageProfile);
+        }
+        if (hero instanceof JSHero jsHero) {
+            try {
+                if (!jsHeroDamageProfilesResolved) {
+                    Field f = JSHero.class.getDeclaredField("damageProfiles");
+                    f.setAccessible(true);
+                    JS_HERO_DAMAGE_PROFILES_FIELD = f;
+                    jsHeroDamageProfilesResolved = true;
+                }
+                Field f = JS_HERO_DAMAGE_PROFILES_FIELD;
+                if (f != null) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, DamageProfile> map = (Map<String, DamageProfile>) f.get(jsHero);
+                    if (map != null) {
+                        return map.get(damageProfile);
+                    }
+                }
+            } catch (Throwable ignored) {
+                jsHeroDamageProfilesResolved = true;
+            }
+        }
+        return null;
+    }
+
     private void applyHurt(Object hero, String damageProfile, String deathMessage, float amount, JSEntity attacker) {
         if (entity == null || entity.level().isClientSide || amount <= 0.0F) return;
         Entity attackerEntity = attacker != null ? attacker.entity : null;
         LivingEntity livingAttacker = attackerEntity instanceof LivingEntity l ? l : null;
 
-        DamageProfile base = (hero instanceof Hero h && damageProfile != null)
-                ? h.getDamageProfileByName(damageProfile)
-                : null;
+        DamageProfile base = resolveDamageProfile(hero, damageProfile);
 
         DamageProfile profile;
         if (base != null) {

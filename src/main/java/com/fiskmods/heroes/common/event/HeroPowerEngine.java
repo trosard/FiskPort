@@ -1,6 +1,7 @@
 package com.fiskmods.heroes.common.event;
 
 import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.config.Rule;
 import com.fiskmods.heroes.common.damage.DamageProfile;
@@ -11,11 +12,13 @@ import com.fiskmods.heroes.common.hero.*;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ItemMiniSuit;
 import com.fiskmods.heroes.common.item.ItemQuiver;
+import com.fiskmods.heroes.common.item.ItemTachyonDevice;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
 import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
 import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
+import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
 import com.fiskmods.heroes.common.network.AbilityActionPayload;
 import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.common.sound.ModSounds;
@@ -180,15 +183,35 @@ public class HeroPowerEngine {
             decrementStatusTimer(entity, "fiskheroes_effect_phase_suppressant");
             decrementStatusTimer(entity, "fiskheroes_effect_speed_dampener");
             decrementStatusTimer(entity, "fiskheroes_effect_tutridium");
+            data.tickStatusEffects();
         }
 
-        Hero hero = HeroTracker.get(entity);
+        HeroIteration iter = HeroTracker.iter(entity);
+        Hero hero = iter != null ? iter.hero : null;
         if (hero == null) {
             clearSuitAttributes(entity);
             return;
         }
         hero.onTick(entity);
         applySuitAttributes(entity, hero, data);
+        tickTransformationsAndCooldowns(entity, hero, data);
+
+        // Tick core timers on non-player suit wearers (Iron Man Sentry, armor-wearing mobs)
+        boolean maskOpen = data.getBool("fiskheroes:mask_open");
+        data.incrementFloat("fiskheroes:mask_open_timer2", iter.maskToggleTicks, iter.maskToggleTicks, maskOpen, !maskOpen);
+        byte mTimer = data.getByte("fiskheroes:mask_open_timer");
+        if (maskOpen && mTimer < 5) data.setByte("fiskheroes:mask_open_timer", (byte) (mTimer + 1));
+        else if (!maskOpen && mTimer > 0) data.setByte("fiskheroes:mask_open_timer", (byte) (mTimer - 1));
+        boolean flying = data.getBool("fiskheroes:flying");
+        data.incrementFloat("fiskheroes:flight_timer", 10.0F, 10.0F, flying, !flying);
+        data.incrementFloat("fiskheroes:aiming_timer", 4.0F, 4.0F, data.getBool("fiskheroes:aiming"), !data.getBool("fiskheroes:aiming"));
+        data.incrementFloat("fiskheroes:heat_vision_timer", 4.0F, 4.0F, data.getBool("fiskheroes:heat_vision"), !data.getBool("fiskheroes:heat_vision"));
+        data.incrementFloat("fiskheroes:blade_timer", 6.0F, 6.0F, data.getBool("fiskheroes:blade"), !data.getBool("fiskheroes:blade"));
+        data.incrementFloat("fiskheroes:shield_timer", 10.0F, 10.0F, data.getBool("fiskheroes:shield"), !data.getBool("fiskheroes:shield"));
+        data.incrementFloat("fiskheroes:shadowform_timer", 5.0F, 5.0F, data.getBool("fiskheroes:shadowform"), !data.getBool("fiskheroes:shadowform"));
+        data.incrementFloat("fiskheroes:invisibility_timer", 10.0F, 10.0F, data.getBool("fiskheroes:invisible"), !data.getBool("fiskheroes:invisible"));
+        data.incrementFloat("fiskheroes:intangibility_timer", 10.0F, 10.0F, data.getBool("fiskheroes:intangible"), !data.getBool("fiskheroes:intangible"));
+
         if (server) {
             tickFireWeakness(entity, hero, data);
             if (hero.hasEnabledModifier(entity, Modifier.WATER_BREATHING)) {
@@ -201,7 +224,6 @@ public class HeroPowerEngine {
             }
             if (hero.hasEnabledModifier(entity, Modifier.SHADOWFORM) && data.getBool("fiskheroes:shadowform")) {
                 entity.clearFire();
-                entity.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 15, 0, false, false));
             }
             ModifierEntry potImm = hero.getEnabledModifier(entity, Modifier.POTION_IMMUNITY);
             if (potImm != null) {
@@ -263,6 +285,7 @@ public class HeroPowerEngine {
             decrementStatusTimer(player, "fiskheroes_effect_phase_suppressant");
             decrementStatusTimer(player, "fiskheroes_effect_speed_dampener");
             decrementStatusTimer(player, "fiskheroes_effect_tutridium");
+            data.tickStatusEffects();
         }
 
         // Scan inventory for ItemQuiver and update equipped_quiver / equipped_quiver_slot
@@ -369,8 +392,11 @@ public class HeroPowerEngine {
                 player.getAbilities().flying = false;
                 player.onUpdateAbilities();
             }
-            if (data.getVelocity9Ticks() > 0) {
+            if (data.getVelocity9Ticks() > 0 || data.hasStatusEffect("velocity_nine")) {
                 applyVelocity9Only(player, data, actualVel);
+            }
+            if (server && data.getVelocity9Ticks() == 1) {
+                data.setStatusEffect("speed_sickness", 600);
             }
         } else {
             // 1. Run hero JS tick handler (increments dyn/* timers like booster_timer, superhero_landing_timer, speed_sprint_timer)
@@ -463,7 +489,7 @@ public class HeroPowerEngine {
         }
     }
 
-    private static void tickTransformationsAndCooldowns(Player player, Hero hero, HeroEntityData data) {
+    private static void tickTransformationsAndCooldowns(LivingEntity player, Hero hero, HeroEntityData data) {
         for (ModifierEntry entry : hero.getModifierEntries().toList()) {
             if (entry.modifier == Modifier.TRANSFORMATION) {
                 // Exact 1.7.10 ModifierTransformation.java: timer ALWAYS ticks regardless of enabled state
@@ -602,7 +628,7 @@ public class HeroPowerEngine {
             data.setBool("fiskheroes:hovering", false);
         }
 
-        boolean hasFlightMod = ctrlFlight != null || stdFlight != null || propFlight != null || (hoverMod != null && data.getBool("fiskheroes:hovering"));
+        boolean hasFlightMod = ctrlFlight != null || stdFlight != null || (hoverMod != null && data.getBool("fiskheroes:hovering"));
         if (!player.getAbilities().instabuild && !player.isSpectator()) {
             if (hasFlightMod) {
                 if (!player.getAbilities().mayfly) {
@@ -616,7 +642,7 @@ public class HeroPowerEngine {
             }
         }
 
-        if (!hasFlightMod && data.getBool("fiskheroes:flying")) {
+        if (!hasFlightMod && propFlight == null && data.getBool("fiskheroes:flying")) {
             data.setBool("fiskheroes:flying", false);
         }
 
@@ -650,7 +676,14 @@ public class HeroPowerEngine {
             }
         }
 
-        boolean isJetpackingNow = isFlyingNow && propFlight != null;
+        boolean isJetpackingNow = propFlight != null && !player.onGround() && !player.getAbilities().flying
+                && (actualVel.y > 0.02 || data.getBool("fiskheroes:jetpacking"))
+                && !data.getBool("fiskheroes:hovering");
+        if (propFlight != null && !player.onGround() && !player.getAbilities().flying && !player.isShiftKeyDown()) {
+            // Subtle upward thrust tracking (client applies real jump-held thrust)
+            isJetpackingNow = actualVel.y > -0.1 && player.zza >= 0;
+            if (isJetpackingNow) player.resetFallDistance();
+        }
         data.setBool("fiskheroes:jetpacking", isJetpackingNow);
         data.incrementFloat("fiskheroes:jetpacking_timer", 6.0F, 6.0F, isJetpackingNow, !isJetpackingNow);
 
@@ -694,10 +727,10 @@ public class HeroPowerEngine {
                 if (server && prevBoost && activeFlightMod != null) {
                     ModNetworking.dispatchModifierSound(player, activeFlightMod, "BOOST_STOP", false);
                 }
-                // Smooth hovering speed scaled by hero's flight speed
-                player.getAbilities().setFlyingSpeed(Math.max(0.055F, baseSpeed * 0.85F));
+                // Respect boostSpeed while sprinting even when canBoost is false
+                float effSpeed = (!canBoost && player.isSprinting()) ? boostSpeed : baseSpeed;
+                player.getAbilities().setFlyingSpeed(Math.max(0.055F, effSpeed * 0.85F));
                 if (!player.getAbilities().flying && !player.onGround()) {
-                    // Hover stabilization when using non-creative FiskHeroes flight toggle
                     Vec3 m = player.getDeltaMovement();
                     double bobY = Math.sin(player.tickCount / 10.0) * 0.02;
                     player.setDeltaMovement(m.x * 0.91, m.y < -0.05 ? m.y * 0.5 : bobY, m.z * 0.91);
@@ -811,26 +844,44 @@ public class HeroPowerEngine {
             }
         }
 
-        // Gliding (Batman cape glider / Spider-Man Web Wings / Kite Man powered kite)
+        // Gliding (Batman cape glider / Spider-Man Web Wings / Falcon / Vulture / Kite Man aerodynamic glide)
         if (glideMod != null && data.getBool("fiskheroes:gliding") && !player.onGround() && !isFlyingNow) {
             boolean isPowered = glideMod.getBoolean("isPowered", false);
+            boolean isControlled = glideMod.getBoolean("isControlled", false);
+            float gSpeed = glideMod.getFloat("speed", isPowered ? 0.95F : 0.72F);
+            float gLift = glideMod.getFloat("lift", 0.05F);
+            float gGrav = glideMod.getFloat("gravity", 0.04F);
+            boolean glideFlying = isControlled && (player.isSprinting() || player.getXRot() > 10.0F);
+            data.setBool("fiskheroes:glide_flying", glideFlying);
             Vec3 vel = player.getDeltaMovement();
             Vec3 look = player.getLookAngle();
-            if (isPowered) {
+            if (isPowered || glideFlying) {
                 boolean hasThrust = player.isSprinting() || actualVel.horizontalDistanceSqr() > 0.04;
-                double fwdSpeed = player.isSprinting() ? 0.95 : 0.65;
-                double targetY = (hasThrust && look.y > 0.15) ? Math.min(0.22, look.y * 0.35) : -0.04;
+                double fwdSpeed = player.isSprinting() ? Math.max(0.85, gSpeed) : Math.max(0.55, gSpeed * 0.7);
+                double targetY = (hasThrust && look.y > 0.05) ? Math.min(0.28, look.y * (0.35 + gLift * 2.0)) : -Math.max(0.03, gGrav);
                 double nextY = vel.y < targetY ? Mth.lerp(0.35, vel.y, targetY) : vel.y * 0.92;
                 player.setDeltaMovement(vel.x * 0.72 + look.x * fwdSpeed * 0.28, nextY, vel.z * 0.72 + look.z * fwdSpeed * 0.28);
                 player.resetFallDistance();
                 player.hurtMarked = true;
-            } else if (vel.y < -0.10) {
-                double fwdSpeed = player.isSprinting() ? 0.72 : 0.48;
-                player.setDeltaMovement(vel.x * 0.72 + look.x * fwdSpeed * 0.28, -0.09, vel.z * 0.72 + look.z * fwdSpeed * 0.28);
+            } else {
+                // True dive-to-accelerate / pull-up-to-climb aerodynamic gliding
+                float pitchRad = player.getXRot() * Mth.DEG_TO_RAD;
+                double horiz = vel.horizontalDistance();
+                double diveBoost = Math.max(0.0, Math.sin(pitchRad)) * 0.08 * Math.max(0.5, gSpeed);
+                double stallFactor = pitchRad < -0.2 ? Math.max(0.0, -Math.sin(pitchRad)) * Math.min(horiz, 1.0) * (0.09 + gLift) : 0.0;
+                double fwd = Math.min(Math.max(0.42, gSpeed * 1.15), Math.max(0.32, horiz + diveBoost));
+                double nextY = vel.y + stallFactor - gGrav;
+                if (nextY < -0.09 - Math.max(0.0, Math.sin(pitchRad)) * 0.35) {
+                    nextY = -0.09 - Math.max(0.0, Math.sin(pitchRad)) * 0.35;
+                }
+                player.setDeltaMovement(vel.x * 0.68 + look.x * fwd * 0.32, nextY, vel.z * 0.68 + look.z * fwd * 0.32);
                 player.resetFallDistance();
             }
         } else if (data.getBool("fiskheroes:gliding") && player.onGround()) {
             data.setBool("fiskheroes:gliding", false);
+            data.setBool("fiskheroes:glide_flying", false);
+        } else if (data.getBool("fiskheroes:glide_flying")) {
+            data.setBool("fiskheroes:glide_flying", false);
         }
 
         // --- SENTRY MODE 5-TICK SUIT-OPEN ANIMATION (exact port of ModifierSentryMode!) ---
@@ -1154,9 +1205,9 @@ public class HeroPowerEngine {
             if (curLvl != data.getByte("fiskheroes:speed")) {
                 data.setByte("fiskheroes:speed", (byte) curLvl);
             }
-            if (curLvl >= 3 && actualVel.horizontalDistanceSqr() > 0.04) {
+            if (curLvl >= 4 && player.isSprinting() && !player.isShiftKeyDown() && actualVel.horizontalDistanceSqr() > 0.04) {
                 BlockPos below = BlockPos.containing(player.getX(), player.getY() - 0.1, player.getZ());
-                if (level.getFluidState(below).isSource() && !player.isShiftKeyDown()) {
+                if (level.getFluidState(below).is(net.minecraft.tags.FluidTags.WATER)) {
                     Vec3 m = player.getDeltaMovement();
                     if (m.y < 0.0) {
                         player.setDeltaMovement(m.x, 0.02, m.z);
@@ -1164,8 +1215,8 @@ public class HeroPowerEngine {
                     }
                 }
             }
-            // Super Speed Wall Running
-            if (curLvl >= 1 && player.isSprinting() && horizColl) {
+            // Super Speed Wall Running (speed >= 4)
+            if (curLvl >= 4 && player.isSprinting() && horizColl) {
                 Vec3 m = player.getDeltaMovement();
                 double vy = Mth.clamp(0.32 + curLvl * 0.04, 0.32, 0.65);
                 player.setDeltaMovement(m.x, Math.max(m.y, vy), m.z);
@@ -1175,6 +1226,9 @@ public class HeroPowerEngine {
                     sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, player.getX(), player.getY() + 0.5, player.getZ(),
                             3, 0.25, 0.35, 0.25, 0.06);
                 }
+            }
+            if (server && superSpeed.getBoolean("canUseTachyons", true)) {
+                ItemTachyonDevice.tickTachyonDrain(player);
             }
             if (server && level instanceof ServerLevel sl && actualVel.horizontalDistanceSqr() > 0.02) {
                 if (player.tickCount % 2 == 0) {
@@ -1220,9 +1274,10 @@ public class HeroPowerEngine {
             if (healFactor != null) {
                 int delay = healFactor.getInt("delay", 80);
                 float healAmt = Math.max(0.5F, healFactor.getFloat("healAmount", 1.0F));
-                if (data.getInt("fiskheroes:time_since_damaged") >= delay && player.getHealth() < player.getMaxHealth() && player.tickCount % 2 == 0) {
+                int tsd = data.getInt("fiskheroes:time_since_damaged");
+                if (tsd >= delay && player.getHealth() < player.getMaxHealth()) {
                     player.heal(healAmt);
-                    if (player.tickCount % 20 == 0) {
+                    if (tsd == delay) {
                         ModNetworking.dispatchModifierSound(player, healFactor, "HEAL", false);
                     }
                 }
@@ -1252,6 +1307,7 @@ public class HeroPowerEngine {
         }
 
         // --- INVISIBILITY & SHADOWFORM ---
+        // Do NOT apply instant vanilla MobEffects.INVISIBILITY so HeroSuitLayer's smooth opacity fade & Martian Vision work!
         if (server) {
             boolean shadowOn = hero.hasEnabledModifier(player, Modifier.SHADOWFORM) && data.getBool("fiskheroes:shadowform");
             if (shadowOn) {
@@ -1259,7 +1315,12 @@ public class HeroPowerEngine {
             }
             boolean invis = (hero.hasEnabledModifier(player, Modifier.INVISIBILITY) && data.getBool("fiskheroes:invisible")) || shadowOn;
             if (invis) {
-                player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 15, 0, false, false));
+                // Drop hostile mob aggro while invisible/shadowform (replacing vanilla invisibility aggro suppression)
+                if (player.tickCount % 10 == 0) {
+                    for (Mob mob : level.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(24.0), m -> m.getTarget() == player)) {
+                        mob.setTarget(null);
+                    }
+                }
                 if (shadowOn && level instanceof ServerLevel sl && player.tickCount % 3 == 0) {
                     sl.sendParticles(ParticleTypes.LARGE_SMOKE, player.getX(), player.getY() + 1.0, player.getZ(), 2, 0.3, 0.5, 0.3, 0.01);
                 }
@@ -1293,12 +1354,24 @@ public class HeroPowerEngine {
             }
         }
 
-        // --- WALL CRAWLING ---
-        boolean wallCrawling = hero.hasEnabledModifier(player, Modifier.WALL_CRAWLING) && horizColl && !player.onGround();
+        // --- WALL CRAWLING (walls + ceiling adhesion via pitch-directed motion & jump+sneak ceiling stick) ---
+        boolean hasWallCrawl = hero.hasEnabledModifier(player, Modifier.WALL_CRAWLING);
+        boolean ceilAbove = !level.isEmptyBlock(BlockPos.containing(player.getX(), player.getY() + player.getBbHeight() + 0.15, player.getZ()));
+        boolean stickCeiling = hasWallCrawl && ceilAbove && !player.onGround() && (player.isShiftKeyDown() || data.getBool("fiskheroes:wall_crawling")) && player.getXRot() < -25.0F;
+        boolean wallCrawling = hasWallCrawl && !player.onGround() && (horizColl || stickCeiling);
         data.setBool("fiskheroes:wall_crawling", wallCrawling);
         if (wallCrawling) {
             Vec3 m = player.getDeltaMovement();
-            double y = player.isShiftKeyDown() ? 0.0 : 0.22;
+            double y;
+            if (stickCeiling) {
+                y = player.isShiftKeyDown() ? 0.08 : 0.04;
+            } else if (player.isShiftKeyDown()) {
+                y = 0.0;
+            } else if (player.zza < -0.05F || player.getXRot() > 35.0F) {
+                y = -0.20;
+            } else {
+                y = 0.22;
+            }
             player.setDeltaMovement(m.x, y, m.z);
             player.resetFallDistance();
         }
@@ -1467,41 +1540,50 @@ public class HeroPowerEngine {
             data.setInt("fiskheroes:grab_id", -1);
         }
 
-        // --- GRAVITY MANIPULATION (exact port of ModifierGravityManipulation.java) ---
+        // Update scope_timer, weapon_animation_timer & spodermen
+        boolean scoping = data.getBool("fiskheroes:scoping") || ItemLaserGun.isScoping(player);
+        data.incrementFloat("fiskheroes:scope_timer", 4.0F, 4.0F, scoping, !scoping);
+        float weaponAnim = data.getFloat("fiskheroes:weapon_animation_timer");
+        if (weaponAnim > 0.0F) {
+            data.incrementFloat("fiskheroes:weapon_animation_timer", 6.0F, 6.0F, false, true);
+        }
+        if (server && hero.getRegistryName() != null && hero.getRegistryName().toString().contains("spodermen") && !data.getBool("fiskheroes:spodermen")) {
+            data.setBool("fiskheroes:spodermen", true);
+        }
+        if (server && data.getBool("fiskheroes:penetrate_martian_invis") && hero.getEnabledModifier(player, Modifier.HEAT_VISION) == null && !data.getBool("fiskheroes:heat_vision")) {
+            // Left driven by hero tick / suit if set
+        }
+        if (server && data.getVelocity9Ticks() > 0) {
+            data.setFloat("fiskheroes:vel9_convert", Math.min(1.0F, data.getFloat("fiskheroes:vel9_convert") + 0.05F));
+            if (data.getVelocity9Ticks() == 1) {
+                data.setStatusEffect("speed_sickness", 600);
+            }
+        } else if (data.getFloat("fiskheroes:vel9_convert") > 0.0F) {
+            data.setFloat("fiskheroes:vel9_convert", Math.max(0.0F, data.getFloat("fiskheroes:vel9_convert") - 0.05F));
+        }
+
+        // --- GRAVITY MANIPULATION (exact port of ModifierGravityManipulation.java with persistent timed gravity) ---
         ModifierEntry gravMod = hero.getEnabledModifier(player, Modifier.GRAVITY_MANIPULATION);
         if (server && gravMod != null && data.getBool("fiskheroes:gravity_manip") && player.tickCount % 8 == 0 && level instanceof ServerLevel sl) {
             float radius = gravMod.getFloat("radius", 16.0F);
             float range = gravMod.getFloat("range", 24.0F);
             if (radius > 0.0F && range > 0.0F) {
-                float minG = gravMod.getFloat("minGravity", 1.0F);
+                float minG = gravMod.getFloat("minGravity", 0.0F);
                 float maxG = gravMod.getFloat("maxGravity", 2.0F);
                 boolean affectsUser = gravMod.getBoolean("affectsUser", false);
                 float f = data.getFloat("fiskheroes:gravity_amount");
-                float gAmt = f > 0.0F ? Mth.lerp(f, 1.0F, maxG) : (f < 0.0F ? Mth.lerp(-f, 1.0F, minG) : 1.0F);
+                float gAmt = f > 0.0F ? Mth.lerp(f, 1.0F, maxG) : (f < 0.0F ? Mth.lerp(-f, 1.0F, minG) : minG);
 
                 Vec3 start = player.getEyePosition();
                 Vec3 end = start.add(player.getLookAngle().scale(range));
                 BlockHitResult bhr = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
                 Vec3 center = bhr.getType() != HitResult.Type.MISS ? bhr.getLocation() : end;
 
-                AABB area = AABB.ofSize(center, radius * 2.0, radius * 1.5, radius * 2.0);
-                double impulseY = (1.0 - gAmt) * 0.45;
-                if (Math.abs(impulseY) > 1e-4) {
-                    for (Entity ent : level.getEntities(player, area)) {
-                        if (!ent.isAlive()) continue;
-                        ent.setDeltaMovement(ent.getDeltaMovement().add(0.0, impulseY, 0.0));
-                        if (impulseY > 0) ent.resetFallDistance();
-                        ent.hurtMarked = true;
-                    }
-                    if (affectsUser && player.position().distanceToSqr(center) <= radius * radius) {
-                        player.setDeltaMovement(player.getDeltaMovement().add(0.0, impulseY * 0.65, 0.0));
-                        if (impulseY > 0) player.resetFallDistance();
-                        player.hurtMarked = true;
-                    }
-                }
-                sl.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y + 0.5, center.z, 24, radius * 0.25, 0.4, radius * 0.25, 0.05);
-                EntityGravityWave wave = new EntityGravityWave(level, center.x, center.y + 0.1, center.z, radius);
+                int gravColor = 0xAA33FF;
+                EntityGravityWave wave = new EntityGravityWave(level, player, center.x, center.y + 0.1, center.z,
+                        radius, gAmt, gravColor, affectsUser, 60);
                 level.addFreshEntity(wave);
+                sl.sendParticles(ParticleTypes.REVERSE_PORTAL, center.x, center.y + 0.5, center.z, 24, radius * 0.25, 0.4, radius * 0.25, 0.05);
                 ModNetworking.dispatchModifierSound(player, gravMod, "WAVE", false);
             }
         }
@@ -1519,31 +1601,42 @@ public class HeroPowerEngine {
 
             for (ModifierEntry entry : hero.getEnabledModifiers(player)) {
                 if (entry.modifier == Modifier.HEAT_VISION && hvActive) {
-                    fireBeamTick(sl, player, entry, ParticleTypes.SMOKE, 7.0F, 32.0F, true, 0, false);
+                    double beamLen = fireBeamTick(sl, player, entry, ParticleTypes.SMOKE, 7.0F, 32.0F, true, 0, false, 0.0F);
+                    data.set("fiskheroes:heat_vision_length", beamLen);
                     if (!playedHvFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("ENABLE").isEmpty() && player.tickCount % 8 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_HEAT_VISION.get(), SoundSource.PLAYERS, 0.65F, 1.35F);
                         playedHvFallback = true;
                     }
                 } else if (entry.modifier == Modifier.ENERGY_PROJECTION && epActive) {
-                    fireBeamTick(sl, player, entry, ParticleTypes.ELECTRIC_SPARK, 3.0F, 10.0F, false, 4, false);
+                    fireBeamTick(sl, player, entry, ParticleTypes.ELECTRIC_SPARK, 3.0F, 10.0F, false, 4, false, 0.0F);
                     if (!playedEpFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("ENABLE").isEmpty() && player.tickCount % 8 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_BEAM_LOOP.get(), SoundSource.PLAYERS, 0.75F, 1.35F);
                         playedEpFallback = true;
                     }
                 } else if (entry.modifier == Modifier.SONIC_WAVES && swActive) {
                     float kb = entry.getFloat("knockback", 0.025F);
-                    fireBeamTick(sl, player, entry, ParticleTypes.SONIC_BOOM, 7.0F, 24.0F, false, 0, kb > 0.0F, kb);
+                    boolean breakGlass = entry.getBoolean("canBreakGlass", true);
+                    DamageProfile swProfile = entry.getDamageProfile(7.0F);
+                    if (player.tickCount % 3 == 0) {
+                        EntitySonicWave wave = new EntitySonicWave(sl, player, swProfile, Math.max(0.25F, kb * 12.0F), breakGlass);
+                        wave.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
+                        wave.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.6F, 0.0F);
+                        sl.addFreshEntity(wave);
+                    }
                     if (!playedSwFallback && entry.getSoundEvents("ENABLE").isEmpty() && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && player.tickCount % 12 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_SONIC_WAVE.get(), SoundSource.PLAYERS, 0.85F, 1.15F);
                         playedSwFallback = true;
                     }
                 } else if (entry.modifier == Modifier.FLAME_BLAST && fbActive) {
-                    fireBeamTick(sl, player, entry, ParticleTypes.SMOKE, 5.0F, 10.0F, true, 0, false);
+                    fireBeamTick(sl, player, entry, ParticleTypes.SMOKE, 5.0F, 10.0F, true, 0, true, 0.18F);
                     if (!playedFbFallback && entry.getSoundEvents("SHOOT").isEmpty() && player.tickCount % 8 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_HEAT_VISION.get(), SoundSource.PLAYERS, 0.65F, 0.9F);
                         playedFbFallback = true;
                     }
                 }
+            }
+            if (!hvActive && data.getDouble("fiskheroes:heat_vision_length") > 0.0) {
+                data.set("fiskheroes:heat_vision_length", 0.0);
             }
         }
         // Sonic Waves downward-pitch hover lift / fall reduction (runs both sides smoothly)
@@ -1558,11 +1651,11 @@ public class HeroPowerEngine {
         }
     }
 
-    private static void fireBeamTick(ServerLevel level, Player player, ModifierEntry entry, ParticleOptions particle, float defaultDmg, float defaultRange, boolean igniteBlock, int resetHitInterval, boolean applyKnockback) {
-        fireBeamTick(level, player, entry, particle, defaultDmg, defaultRange, igniteBlock, resetHitInterval, applyKnockback, 0.2F);
+    private static double fireBeamTick(ServerLevel level, Player player, ModifierEntry entry, ParticleOptions particle, float defaultDmg, float defaultRange, boolean igniteBlock, int resetHitInterval, boolean applyKnockback) {
+        return fireBeamTick(level, player, entry, particle, defaultDmg, defaultRange, igniteBlock, resetHitInterval, applyKnockback, 0.2F);
     }
 
-    private static void fireBeamTick(ServerLevel level, Player player, ModifierEntry entry, ParticleOptions particle, float defaultDmg, float defaultRange, boolean igniteBlock, int resetHitInterval, boolean applyKnockback, float knockbackStrength) {
+    private static double fireBeamTick(ServerLevel level, Player player, ModifierEntry entry, ParticleOptions particle, float defaultDmg, float defaultRange, boolean igniteBlock, int resetHitInterval, boolean applyKnockback, float knockbackStrength) {
         double range = entry.getFloat("range", defaultRange);
         double radius = Math.max(0.35, entry.getFloat("radius", 0.1F));
         Vec3 start = player.getEyePosition();
@@ -1572,10 +1665,27 @@ public class HeroPowerEngine {
         BlockHitResult bhr = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         Vec3 hitPos = bhr.getType() != HitResult.Type.MISS ? bhr.getLocation() : end;
 
-        // Actual glowing 3D beam geometry is rendered client-side by HeroWorldEffectsRenderer;
-        // emit only subtle impact sparks/smoke at the hit point instead of filling the ray with flame particles.
-        if (bhr.getType() != HitResult.Type.MISS && player.tickCount % 2 == 0) {
-            level.sendParticles(particle, hitPos.x, hitPos.y, hitPos.z, 2, 0.08, 0.08, 0.08, 0.02);
+        if (bhr.getType() != HitResult.Type.MISS) {
+            if (player.tickCount % 2 == 0) {
+                level.sendParticles(particle, hitPos.x, hitPos.y, hitPos.z, 2, 0.08, 0.08, 0.08, 0.02);
+            }
+            // Beam block griefing (melting ice/snow, igniting flammables) when allowed
+            boolean canGrief = entry.getBoolean("canDoGriefing", igniteBlock)
+                    && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);
+            if (canGrief && igniteBlock && player.tickCount % 6 == 0) {
+                BlockPos bp = bhr.getBlockPos();
+                BlockState bs = level.getBlockState(bp);
+                if (bs.is(Blocks.ICE) || bs.is(Blocks.FROSTED_ICE)) {
+                    level.setBlockAndUpdate(bp, Blocks.WATER.defaultBlockState());
+                } else if (bs.is(Blocks.SNOW) || bs.is(Blocks.SNOW_BLOCK) || bs.is(ModBlocks.ICE_LAYER.get())) {
+                    level.removeBlock(bp, false);
+                } else {
+                    BlockPos place = bp.relative(bhr.getDirection());
+                    if (level.isEmptyBlock(place) && bs.isFlammable(level, bp, bhr.getDirection())) {
+                        level.setBlockAndUpdate(place, Blocks.FIRE.defaultBlockState());
+                    }
+                }
+            }
         }
 
         Vec3 delta = hitPos.subtract(start);
@@ -1606,6 +1716,7 @@ public class HeroPowerEngine {
                 }
             }
         }
+        return start.distanceTo(hitPos);
     }
 
     public static void handleAbilityAction(ServerPlayer player, byte actionType, int param, boolean pressed) {
@@ -2307,8 +2418,11 @@ public class HeroPowerEngine {
                     }
                 }
             }
-            case "GROUND_SMASH", "EARTHQUAKE" -> {
+            case "GROUND_SMASH" -> {
                 if (pressed) triggerGroundSmash(player, hero, data);
+            }
+            case "EARTHQUAKE" -> {
+                if (pressed) triggerEarthquake(player, hero, data);
             }
             case "SIZE_MANIPULATION" -> {
                 if (pressed) {
@@ -2379,8 +2493,26 @@ public class HeroPowerEngine {
                     int next = (data.getByte("fiskheroes:selected_arrow") + 1) % 5;
                     data.setByte("fiskheroes:selected_arrow", (byte) next);
                     if (held.getItem() instanceof ItemCompoundBow) {
-                        EntityTrickArrow.Mode mode = ItemCompoundBow.cycleMode(held);
-                        player.displayClientMessage(Component.literal("Trick Arrow: " + mode.displayName).withStyle(ChatFormatting.GREEN), true);
+                        if (player.getAbilities().instabuild) {
+                            EntityTrickArrow.Mode mode = ItemCompoundBow.cycleMode(held);
+                            player.displayClientMessage(Component.literal("Trick Arrow: " + mode.displayName).withStyle(ChatFormatting.GREEN), true);
+                        } else {
+                            // Survival fires from the selected quiver slot, so show the actual quiver arrow name!
+                            int qSlot = data.getByte("fiskheroes:equipped_quiver_slot");
+                            String arrowName = "Empty";
+                            if (qSlot >= 0) {
+                                ItemStack qStack = player.getInventory().getItem(qSlot);
+                                if (qStack.getItem() instanceof ItemQuiver) {
+                                    NonNullList<ItemStack> contents = ItemQuiver.loadContents(qStack);
+                                    if (!contents.isEmpty()) {
+                                        int idx = Math.floorMod(next, contents.size());
+                                        ItemStack slotStack = contents.get(idx);
+                                        if (!slotStack.isEmpty()) arrowName = slotStack.getHoverName().getString();
+                                    }
+                                }
+                            }
+                            player.displayClientMessage(Component.literal("Quiver Arrow: " + arrowName).withStyle(ChatFormatting.GREEN), true);
+                        }
                     } else {
                         EntityTrickArrow.Mode mode = EntityTrickArrow.Mode.byOrdinal(next);
                         player.displayClientMessage(Component.literal("Trick Arrow: " + mode.displayName).withStyle(ChatFormatting.GREEN), true);
@@ -2505,98 +2637,161 @@ public class HeroPowerEngine {
 
         switch (type) {
             case EARTH_SWALLOWING -> {
-                Vec3 target = eye.add(look.scale(14.0));
-                BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(look.scale(32.0)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-                if (hit.getType() != HitResult.Type.MISS) target = hit.getLocation();
-                level.sendParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, target.x, target.y + 0.3, target.z, 55, 3.0, 0.5, 3.0, 0.04);
-                AABB area = AABB.ofSize(target, 10.0, 6.0, 10.0);
-                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, area, t -> t != player && t.isAlive())) {
-                    spellProfile.apply(e, player, player.damageSources().magic(), 1.0F);
-                    e.setDeltaMovement(0.0, -0.7, 0.0);
-                    e.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 3));
-                    e.hurtMarked = true;
+                float range = 48.0F;
+                float radius = 6.0F;
+                JsonObject spObj = getSpellJsonObj(spellMod, "earth_swallowing");
+                if (spObj != null) {
+                    if (spObj.has("range")) range = Math.max(4.0F, spObj.get("range").getAsFloat());
+                    if (spObj.has("radius")) radius = Math.max(1.5F, spObj.get("radius").getAsFloat());
                 }
+                Vec3 target = eye.add(look.scale(Math.min(range, 16.0F)));
+                BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(look.scale(range)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                if (hit.getType() != HitResult.Type.MISS) target = hit.getLocation();
+                AABB area = AABB.ofSize(target, radius * 2.0, 6.0, radius * 2.0);
+                List<LivingEntity> victims = level.getEntitiesOfClass(LivingEntity.class, area, t -> t != player && t.isAlive() && !(t instanceof EntitySpellDuplicate d && d.isOwner(player)));
+                if (victims.isEmpty()) {
+                    // Refund cooldown when no target exists (1.7.10 canTrigger)
+                    data.setCooldown(cdKey, 0);
+                    return;
+                }
+                for (LivingEntity victim : victims) {
+                    EntityEarthCrack crack = new EntityEarthCrack(level, player, victim, spellProfile);
+                    level.addFreshEntity(crack);
+                }
+                level.sendParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE, target.x, target.y + 0.3, target.z, 35, radius * 0.4, 0.5, radius * 0.4, 0.04);
                 level.playSound(null, BlockPos.containing(target), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.0F, 0.5F);
             }
             case ATMOSPHERIC -> {
-                level.sendParticles(ParticleTypes.CLOUD, player.getX(), player.getY() + 1.0, player.getZ(), 45, 2.5, 1.2, 2.5, 0.15);
-                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(7.5), t -> t != player && t.isAlive())) {
-                    Vec3 diff = e.position().subtract(player.position());
-                    Vec3 push = (diff.lengthSqr() > 1e-6 ? diff.normalize() : look).scale(1.6).add(0.0, 0.55, 0.0);
-                    e.setDeltaMovement(push);
-                    spellProfile.apply(e, player, player.damageSources().magic(), 1.0F);
-                    e.addEffect(new MobEffectInstance(MobEffects.LEVITATION, 20, 0));
-                    e.hurtMarked = true;
+                float pushPower = 1.6F;
+                JsonObject spObj = getSpellJsonObj(spellMod, "atmospheric");
+                if (spObj != null && spObj.has("pushPower")) {
+                    pushPower = Math.max(0.2F, spObj.get("pushPower").getAsFloat());
+                }
+                double range = 34.0;
+                Vec3 end = eye.add(look.scale(range));
+                level.sendParticles(ParticleTypes.CLOUD, eye.x + look.x * 2.0, eye.y + look.y * 2.0, eye.z + look.z * 2.0, 35, 1.6, 1.0, 1.6, 0.15);
+                AABB coneBox = player.getBoundingBox().expandTowards(look.scale(range)).inflate(4.0);
+                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, coneBox, t -> t != player && t.isAlive())) {
+                    Vec3 diff = e.getEyePosition().subtract(eye);
+                    double dist = diff.length();
+                    if (dist <= range && dist > 1e-4 && diff.scale(1.0 / dist).dot(look) > 0.72) {
+                        double scale = Math.max(0.25, 1.0 - dist / (range * 1.2));
+                        Vec3 push = diff.normalize().scale(pushPower * scale * 1.6).add(0.0, 0.45 * scale, 0.0);
+                        e.setDeltaMovement(e.getDeltaMovement().add(push));
+                        spellProfile.apply(e, player, player.damageSources().magic(), 1.0F);
+                        e.hurtMarked = true;
+                    }
                 }
                 level.playSound(null, player.blockPosition(), SoundEvents.ENDER_DRAGON_FLAP, SoundSource.PLAYERS, 1.0F, 1.2F);
             }
             case DUPLICATION -> {
                 int cloneCount = 5;
-                if (spellMod != null) {
-                    JsonObject spellsObj = spellMod.getObject("spells");
-                    if (spellsObj != null) {
-                        JsonObject dupObj = spellsObj.has("fiskheroes:duplication") && spellsObj.get("fiskheroes:duplication").isJsonObject()
-                                ? spellsObj.getAsJsonObject("fiskheroes:duplication")
-                                : (spellsObj.has("duplication") && spellsObj.get("duplication").isJsonObject()
-                                        ? spellsObj.getAsJsonObject("duplication") : null);
-                        if (dupObj != null && dupObj.has("quantity") && dupObj.get("quantity").isJsonPrimitive()) {
-                            cloneCount = Mth.clamp(dupObj.get("quantity").getAsInt(), 1, 12);
-                        }
+                JsonObject dupObj = getSpellJsonObj(spellMod, "duplication");
+                if (dupObj != null && dupObj.has("quantity") && dupObj.get("quantity").isJsonPrimitive()) {
+                    cloneCount = Mth.clamp(dupObj.get("quantity").getAsInt(), 1, 12);
+                }
+                LivingEntity orbitTarget = null;
+                double bestD = 32.0 * 32.0;
+                for (LivingEntity cand : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(32.0)).inflate(2.5),
+                        t -> t != player && t.isAlive() && !(t instanceof EntitySpellDuplicate d && d.isOwner(player)))) {
+                    var h = cand.getBoundingBox().inflate(1.0).clip(eye, eye.add(look.scale(32.0)));
+                    if (h.isPresent()) {
+                        double d = h.get().distanceToSqr(eye);
+                        if (d < bestD) { bestD = d; orbitTarget = cand; }
                     }
                 }
-                level.sendParticles(ParticleTypes.PORTAL, player.getX(), player.getY() + 1.0, player.getZ(), 60, 2.5, 1.5, 2.5, 0.2);
+                level.sendParticles(ParticleTypes.PORTAL, player.getX(), player.getY() + 1.0, player.getZ(), 50, 2.0, 1.5, 2.0, 0.2);
                 for (int i = 0; i < cloneCount; i++) {
-                    double angle = (player.getYRot() + (360.0 / (cloneCount + 1)) * (i + 1)) * (Math.PI / 180.0);
-                    double sx = player.getX() - Math.sin(angle) * 1.8;
-                    double sz = player.getZ() + Math.cos(angle) * 1.8;
-                    EntitySpellDuplicate clone = new EntitySpellDuplicate(level, player);
-                    clone.moveTo(sx, player.getY(), sz, player.getYRot(), player.getXRot());
+                    float rotOff = (360.0F / (cloneCount + 1)) * (i + 1);
+                    EntitySpellDuplicate clone = new EntitySpellDuplicate(level, player, orbitTarget, rotOff);
+                    double ang = (player.getYRot() + rotOff) * (Math.PI / 180.0);
+                    double cx = orbitTarget != null ? orbitTarget.getX() : player.getX();
+                    double cz = orbitTarget != null ? orbitTarget.getZ() : player.getZ();
+                    double r = orbitTarget != null ? Math.max(3.0, Math.min(8.0, player.distanceTo(orbitTarget))) : 2.2;
+                    clone.moveTo(cx - Math.sin(ang) * r, orbitTarget != null ? orbitTarget.getY() : player.getY(), cz + Math.cos(ang) * r, player.getYRot(), player.getXRot());
                     level.addFreshEntity(clone);
                 }
-                player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 200, 1));
-                player.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 200, 1));
-                player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 120, 0, false, false));
                 level.playSound(null, player.blockPosition(), SoundEvents.ILLUSIONER_MIRROR_MOVE, SoundSource.PLAYERS, 1.0F, 1.0F);
             }
             case WHIP -> {
-                double maxLen = 11.0;
-                for (double d = 1.0; d <= maxLen; d += 0.65) {
-                    Vec3 p = eye.add(look.scale(d));
-                    level.sendParticles(ParticleTypes.FLAME, p.x, p.y, p.z, 2, 0.06, 0.06, 0.06, 0.01);
+                int burnFreq = 10;
+                JsonObject spObj = getSpellJsonObj(spellMod, "whip");
+                if (spObj != null && spObj.has("burnFrequency")) {
+                    burnFreq = Math.max(2, spObj.get("burnFrequency").getAsInt());
                 }
-                AABB sweep = player.getBoundingBox().expandTowards(look.scale(maxLen)).inflate(1.25);
-                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, sweep, t -> t != player && t.isAlive())) {
-                    if (e.getBoundingBox().inflate(0.75).clip(eye, eye.add(look.scale(maxLen))).isPresent()) {
-                        spellProfile.apply(e, player, player.damageSources().magic(), 1.0F);
-                        e.igniteForSeconds(3);
-                        Vec3 diff = player.position().subtract(e.position());
-                        Vec3 pull = (diff.lengthSqr() > 1e-6 ? diff.normalize() : look.scale(-1)).scale(0.85).add(0.0, 0.3, 0.0);
-                        e.setDeltaMovement(pull);
-                        e.hurtMarked = true;
-                    }
-                }
+                EntitySpellWhip whip = new EntitySpellWhip(level, player, spellProfile, spellProfile, burnFreq);
+                whip.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
+                whip.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 2.8F, 0.0F);
+                level.addFreshEntity(whip);
                 level.playSound(null, player.blockPosition(), SoundEvents.FIRECHARGE_USE, SoundSource.PLAYERS, 0.9F, 1.35F);
             }
             case BLINDNESS -> {
-                level.sendParticles(ParticleTypes.LARGE_SMOKE, player.getX(), player.getY() + 1.0, player.getZ(), 50, 3.5, 1.5, 3.5, 0.05);
-                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(9.0), t -> t != player && t.isAlive())) {
-                    e.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 140, 0));
-                    e.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 140, 0));
+                float range = 48.0F;
+                int duration = 400;
+                JsonObject spObj = getSpellJsonObj(spellMod, "blindness");
+                if (spObj != null) {
+                    if (spObj.has("range")) range = Math.max(4.0F, spObj.get("range").getAsFloat());
+                    if (spObj.has("duration")) duration = Math.max(20, spObj.get("duration").getAsInt());
+                }
+                LivingEntity target = null;
+                double bestD = range * range;
+                Vec3 end = eye.add(look.scale(range));
+                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(range)).inflate(2.0), t -> t != player && t.isAlive())) {
+                    var h = e.getBoundingBox().inflate(0.9).clip(eye, end);
+                    if (h.isPresent()) {
+                        double d = h.get().distanceToSqr(eye);
+                        if (d < bestD) { bestD = d; target = e; }
+                    }
+                }
+                if (target != null) {
+                    target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, duration, 0));
+                    target.addEffect(new MobEffectInstance(MobEffects.DARKNESS, duration, 0));
+                    level.sendParticles(ParticleTypes.LARGE_SMOKE, target.getX(), target.getY() + 1.0, target.getZ(), 30, 0.8, 1.0, 0.8, 0.03);
+                } else {
+                    data.setCooldown(cdKey, 0);
+                    return;
                 }
                 level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.PLAYERS, 0.8F, 1.6F);
             }
             case DRONES -> {
-                int count = 5;
+                int count = 4;
+                JsonObject spObj = getSpellJsonObj(spellMod, "drones");
+                if (spObj != null && spObj.has("quantity")) {
+                    count = Mth.clamp(spObj.get("quantity").getAsInt(), 1, 8);
+                }
+                LivingEntity target = null;
+                double bestD = 48.0 * 48.0;
+                Vec3 end = eye.add(look.scale(48.0));
+                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().expandTowards(look.scale(48.0)).inflate(2.5), t -> t != player && t.isAlive())) {
+                    var h = e.getBoundingBox().inflate(1.0).clip(eye, end);
+                    if (h.isPresent()) {
+                        double d = h.get().distanceToSqr(eye);
+                        if (d < bestD) { bestD = d; target = e; }
+                    }
+                }
                 for (int i = 0; i < count; i++) {
-                    float yawOff = (i - 2) * 14.0F;
-                    EntityEnergyBolt bolt = new EntityEnergyBolt(level, player, Math.max(4.0F, entry.damage()), 0xFF8800, false);
-                    bolt.setPos(player.getX(), player.getEyeY() + 0.3, player.getZ());
-                    bolt.shootFromRotation(player, player.getXRot() - 4.0F, player.getYRot() + yawOff, 0.0F, 2.2F, 0.8F);
-                    level.addFreshEntity(bolt);
+                    double ang = (Math.PI * 2.0 * i) / count;
+                    EntityIllusionDrone drone = new EntityIllusionDrone(level, player, target, spellProfile);
+                    drone.moveTo(player.getX() + Math.cos(ang) * 2.2, player.getEyeY() + 1.2, player.getZ() + Math.sin(ang) * 2.2, player.getYRot(), player.getXRot());
+                    level.addFreshEntity(drone);
                 }
                 level.playSound(null, player.blockPosition(), SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 1.0F, 1.15F);
             }
         }
+        // Dual-cast spell echo on active SpellDuplicates
+        for (EntitySpellDuplicate clone : level.getEntitiesOfClass(EntitySpellDuplicate.class, player.getBoundingBox().inflate(48.0), d -> d.isOwner(player) && d.isAlive())) {
+            clone.castSpellEcho(null, type.name(), spellProfile, 0xFF8800);
+        }
+    }
+
+    private static JsonObject getSpellJsonObj(ModifierEntry spellMod, String name) {
+        if (spellMod == null) return null;
+        JsonObject spellsObj = spellMod.getObject("spells");
+        if (spellsObj == null) return null;
+        String ns = "fiskheroes:" + name;
+        if (spellsObj.has(ns) && spellsObj.get(ns).isJsonObject()) return spellsObj.getAsJsonObject(ns);
+        if (spellsObj.has(name) && spellsObj.get(name).isJsonObject()) return spellsObj.getAsJsonObject(name);
+        return null;
     }
 
     private static void triggerUtilityBeltGadget(ServerPlayer player, ModifierEntry eq, HeroEntityData data) {
@@ -2626,42 +2821,51 @@ public class HeroPowerEngine {
         ServerLevel level = player.serverLevel();
         switch (type) {
             case SMOKE_PELLET -> {
-                level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, player.getX(), player.getY() + 0.5, player.getZ(), 45, 2.5, 1.2, 2.5, 0.02);
-                for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(5.0), t -> t != player)) {
-                    e.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 100, 0));
-                }
-                level.playSound(null, player.blockPosition(), ModSounds.ENTITY_SMOKEBOMB_FIZZ.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
+                EntitySmokePellet pellet = new EntitySmokePellet(level, player);
+                pellet.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, pellet.getVelocityFactor(), 0.35F);
+                level.addFreshEntity(pellet);
+                level.playSound(null, player.blockPosition(), ModSounds.ENTITY_SMOKEBOMB_FIZZ.get(), SoundSource.PLAYERS, 0.85F, 1.2F);
             }
             case FREEZE_GRENADE -> {
-                EntityColdBall cold = new EntityColdBall(level, player, 4.0F);
-                cold.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                cold.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.8F, 0.5F);
-                level.addFreshEntity(cold);
-                level.playSound(null, player.blockPosition(), SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 0.9F, 1.4F);
+                EntityFreezeGrenade fg = new EntityFreezeGrenade(level, player, new DamageProfile(4.0F));
+                fg.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, fg.getVelocityFactor(), 0.35F);
+                level.addFreshEntity(fg);
+                level.playSound(null, player.blockPosition(), SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 0.85F, 1.4F);
             }
             case GRENADE -> {
-                EntityFireBlast bomb = new EntityFireBlast(level, player, 8.0F, 3.0F);
-                bomb.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                bomb.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.6F, 0.5F);
-                level.addFreshEntity(bomb);
+                EntityGrenade g = new EntityGrenade(level, player);
+                g.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.3F, 0.3F);
+                level.addFreshEntity(g);
                 level.playSound(null, player.blockPosition(), SoundEvents.TNT_PRIMED, SoundSource.PLAYERS, 0.9F, 1.2F);
             }
             case STICKY_WEB, IMPACT_WEB, RAPID_WEBS, RICOCHET_WEB -> {
-                int shots = type == HeroSpellEquipment.EquipmentType.RAPID_WEBS ? 3 : 1;
-                float dmg = type == HeroSpellEquipment.EquipmentType.IMPACT_WEB ? 6.0F : 4.0F;
+                EntityWebProjectile.WebType wt = switch (type) {
+                    case STICKY_WEB -> EntityWebProjectile.WebType.STICKY;
+                    case IMPACT_WEB -> EntityWebProjectile.WebType.IMPACT;
+                    case RAPID_WEBS -> EntityWebProjectile.WebType.RAPID;
+                    default -> EntityWebProjectile.WebType.RICOCHET;
+                };
+                int shots = wt == EntityWebProjectile.WebType.RAPID ? 3 : 1;
+                float dmg = wt == EntityWebProjectile.WebType.IMPACT ? 6.0F : 3.5F;
                 for (int i = 0; i < shots; i++) {
-                    EntityEnergyBolt web = new EntityEnergyBolt(level, player, dmg, 0xEEEEEE, false);
-                    web.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                    web.shootFromRotation(player, player.getXRot(), player.getYRot() + (i - (shots - 1) * 0.5F) * 5.0F, 0.0F, 2.7F, 0.5F);
+                    EntityWebProjectile web = new EntityWebProjectile(level, player, wt, new DamageProfile(dmg), i % 2, 100);
+                    web.shootFromRotation(player, player.getXRot(), player.getYRot() + (i - (shots - 1) * 0.5F) * 4.5F, 0.0F, web.getVelocityFactor(), web.getStrayFactor());
                     level.addFreshEntity(web);
                 }
-                level.playSound(null, player.blockPosition(), SoundEvents.FISHING_BOBBER_THROW, SoundSource.PLAYERS, 0.9F, 1.5F);
+                data.setFloat(player.tickCount % 2 == 0 ? "fiskheroes:web_aim_right_timer" : "fiskheroes:web_aim_left_timer", 1.0F);
+                data.set("fiskheroes:ticks_since_webshoot", (short) 0);
+                level.playSound(null, player.blockPosition(), ModSounds.ABILITY_WEB_SHOOT.get(), SoundSource.PLAYERS, 0.9F, 1.45F);
+            }
+            case THROWING_STAR -> {
+                EntityThrowingStar star = new EntityThrowingStar(level, player, new DamageProfile(5.0F));
+                star.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, star.getVelocityFactor(), 0.35F);
+                level.addFreshEntity(star);
+                level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 0.85F, 1.5F);
             }
             default -> {
-                EntityBullet proj = new EntityBullet(level, player, 7.0F);
-                proj.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
-                proj.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 2.8F, 0.4F);
-                level.addFreshEntity(proj);
+                EntityBatarang bat = new EntityBatarang(level, player, new DamageProfile(7.0F));
+                bat.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, bat.getVelocityFactor(), 0.35F);
+                level.addFreshEntity(bat);
                 level.playSound(null, player.blockPosition(), ModSounds.ITEM_BOW_SHOOT.get(), SoundSource.PLAYERS, 0.9F, 1.2F);
             }
         }
@@ -2728,8 +2932,7 @@ public class HeroPowerEngine {
                 }
             } else if (held.getItem() instanceof ItemFirearm && held == main) {
                 if (player.getCooldowns().isOnCooldown(held.getItem())) return;
-                boolean hasAmmo = player.getAbilities().instabuild || hasFirearmAmmo(player);
-                if (hasAmmo) {
+                if (ItemFirearm.reload(player, held)) {
                     data.setFloat("fiskheroes:reload_timer", 0.05F);
                     int reloadCd = held.is(ModItems.BERETTA_93R.get())
                             ? Rule.TICKS_RELOAD_BERETTA93R.get(player, hero)
@@ -2740,7 +2943,7 @@ public class HeroPowerEngine {
                         player.level().playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_RELOAD.get(),
                                 SoundSource.PLAYERS, 0.9F, dual ? 0.9F : 1.0F);
                     }
-                    player.displayClientMessage(Component.literal("Reloaded").withStyle(ChatFormatting.GREEN), true);
+                    player.displayClientMessage(Component.literal("Reloaded (" + ItemFirearm.getAmmo(held) + ")").withStyle(ChatFormatting.GREEN), true);
                 } else {
                     player.level().playSound(null, player.blockPosition(), ModSounds.ITEM_GUN_CLICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
                     player.displayClientMessage(Component.literal("No bullets in inventory or Ammo Bag!")
@@ -2787,6 +2990,14 @@ public class HeroPowerEngine {
     }
 
     private static void triggerShadowDome(ServerPlayer player, HeroEntityData data) {
+        ServerLevel level = player.serverLevel();
+        // Early dissolve if player re-presses SHADOWDOME while their dome is active
+        int existingId = data.getInt("fiskheroes:lightsout_id");
+        if (existingId >= 0 && level.getEntity(existingId) instanceof EntityShadowDome existing && existing.isAlive() && !existing.isDissolving()) {
+            existing.setDissolving(true);
+            data.setBool("fiskheroes:lightsout", false);
+            return;
+        }
         if (data.getCooldown("shadowdome") > 0) return;
         Hero hero = HeroTracker.get(player);
         ModifierEntry sdMod = hero != null ? hero.getEnabledModifier(player, Modifier.SHADOWDOME) : null;
@@ -2797,7 +3008,6 @@ public class HeroPowerEngine {
             color = sdMod.getInt("color", color);
         }
         data.setCooldown("shadowdome", Math.max(20, sdMod != null ? sdMod.getInt("cooldownTime", 60) : 60));
-        ServerLevel level = player.serverLevel();
         EntityShadowDome dome = new EntityShadowDome(level, player.getX(), player.getY(), player.getZ(), player, radius, color);
         dome.setLifeTicks(duration);
         dome.getPersistentData().putFloat("Radius", radius);
@@ -2904,12 +3114,15 @@ public class HeroPowerEngine {
         ServerLevel level = player.serverLevel();
         DamageProfile profile = entry.getDamageProfile(10.0F);
         float masteryMult = 1.0F + 0.08F * getAugmentTrackLevel(player, 5);
-        float dmg = Math.max(1.0F, profile.getDamage()) * masteryMult;
-        boolean explosive = entry.modifier == Modifier.ENERGY_BLAST
-                || (entry.modifier == Modifier.ENERGY_BOLT && entry.getBoolean("isExplosive", true));
+        DamageProfile scaled = new DamageProfile(Math.max(1.0F, profile.getDamage()) * masteryMult);
+        profile.getTypes().forEach(scaled::putType);
+        profile.getProperties().forEach(scaled::putProperty);
+        profile.getEffects().forEach(eff -> scaled.addEffect(eff.id(), eff.duration(), eff.amplifier()));
+        // ENERGY_BLAST is non-explosive in 1.7.10! Only ENERGY_BOLT explodes if explicitly flagged.
+        boolean explosive = entry.modifier == Modifier.ENERGY_BOLT && entry.getBoolean("isExplosive", false);
         int color = entry.modifier == Modifier.REPULSOR_BLAST ? 0xFFC462 : 0x55DDFF;
         float spread = entry.getFloat("spread", 0.35F);
-        EntityEnergyBolt bolt = new EntityEnergyBolt(level, player, dmg, color, explosive);
+        EntityEnergyBolt bolt = new EntityEnergyBolt(level, player, scaled, color, explosive);
         bolt.setPos(player.getX(), player.getEyeY() - 0.12, player.getZ());
         bolt.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 2.9F, spread);
         level.addFreshEntity(bolt);
@@ -3020,10 +3233,10 @@ public class HeroPowerEngine {
         for (int i = 0; i < count; i++) {
             float yawOff = count == 1 ? 0.0F : (i - (count - 1) * 0.5F) * Math.max(2.0F, spread * 6.0F);
             float pitchOff = count == 1 ? 0.0F : (player.getRandom().nextFloat() - 0.5F) * spread * 5.0F;
-            EntityColdBall cold = new EntityColdBall(level, player, dmg);
-            cold.setPos(player.getX(), player.getEyeY() - 0.12, player.getZ());
-            cold.shootFromRotation(player, player.getXRot() + pitchOff, player.getYRot() + yawOff, 0.0F, 2.5F, Math.max(0.2F, spread * 2.0F));
-            level.addFreshEntity(cold);
+            EntityIcicle icicle = new EntityIcicle(level, player, new DamageProfile(dmg));
+            icicle.setPos(player.getX(), player.getEyeY() - 0.12, player.getZ());
+            icicle.shootFromRotation(player, player.getXRot() + pitchOff, player.getYRot() + yawOff, 0.0F, 2.8F, Math.max(0.2F, spread * 2.0F));
+            level.addFreshEntity(icicle);
         }
         if (!ModNetworking.dispatchModifierSound(player, entry, "SHOOT", false)) {
             level.playSound(null, player.blockPosition(), ModSounds.ENTITY_ICICLE_IMPACT.get(), SoundSource.PLAYERS, 0.85F, 1.2F);
@@ -3205,14 +3418,23 @@ public class HeroPowerEngine {
             }
         }
         ServerLevel level = player.serverLevel();
-        double range = Math.min(128.0, entry.getFloat("range", 64.0F));
+        double range = Math.min(128.0, entry.getFloat("range", 128.0F));
         Vec3 start = player.getEyePosition();
         Vec3 end = start.add(player.getLookAngle().scale(range));
         BlockHitResult bhr = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
         Vec3 dest = bhr.getType() != HitResult.Type.MISS
                 ? bhr.getLocation().add(Vec3.atLowerCornerOf(bhr.getDirection().getNormal()).scale(0.8))
                 : end;
-        int delay = Math.max(0, entry.getInt("delay", 0));
+        // Ceiling/AABB safety check so player doesn't suffocate
+        AABB destBox = player.getBoundingBox().move(dest.subtract(player.position()));
+        if (!level.noCollision(player, destBox)) {
+            if (level.noCollision(player, destBox.move(0.0, 1.0, 0.0))) {
+                dest = dest.add(0.0, 1.0, 0.0);
+            } else if (level.noCollision(player, destBox.move(0.0, -1.0, 0.0))) {
+                dest = dest.add(0.0, -1.0, 0.0);
+            }
+        }
+        int delay = Math.max(0, entry.getInt("delay", 6));
         if (delay > 0) {
             BlockPos bp = BlockPos.containing(dest);
             data.set("fiskheroes:teleport_dest", new JSDataManager.JSCoords(bp.getX(), bp.getY(), bp.getZ(), getDimensionInt(player.level().dimension())));
@@ -3220,6 +3442,8 @@ public class HeroPowerEngine {
             data.setFloat("fiskheroes:teleport_timer", 0.05F);
             return;
         }
+        if (player.isPassenger()) player.stopRiding();
+        data.setInt("fiskheroes:grabbed_by", -1);
         level.sendParticles(ParticleTypes.PORTAL, player.getX(), player.getY() + 1.0, player.getZ(), 20, 0.4, 0.8, 0.4, 0.1);
         player.teleportTo(dest.x, dest.y, dest.z);
         player.resetFallDistance();
@@ -3266,7 +3490,7 @@ public class HeroPowerEngine {
     }
 
     private static void triggerGroundSmash(ServerPlayer player, Hero hero, HeroEntityData data) {
-        ModifierEntry entry = firstEnabled(player, hero, Modifier.GROUND_SMASH, Modifier.EARTHQUAKE);
+        ModifierEntry entry = hero.getEnabledModifier(player, Modifier.GROUND_SMASH);
         if (entry == null || data.getCooldown("ground_smash") > 0) return;
         data.setCooldown("ground_smash", Math.max(20, entry.getInt("cooldownTime", 40)));
         ServerLevel level = player.serverLevel();
@@ -3275,13 +3499,45 @@ public class HeroPowerEngine {
         DamageProfile profile = entry.getDamageProfile(12.0F);
         AABB box = player.getBoundingBox().inflate(radius);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box, e -> e != player && e.isAlive())) {
-            profile.apply(target, player, player.damageSources().playerAttack(player), 1.0F);
-            Vec3 dir = target.position().subtract(player.position()).normalize();
-            target.push(dir.x * kb * 0.6, 0.45 * kb * 0.4, dir.z * kb * 0.6);
+            double dist = Math.max(0.5, target.distanceTo(player));
+            float falloff = Mth.clamp((float) (1.0 - dist / (radius * 1.15)), 0.25F, 1.0F);
+            profile.apply(target, player, player.damageSources().playerAttack(player), falloff);
+            Vec3 diff = target.position().subtract(player.position());
+            Vec3 dir = diff.lengthSqr() > 1e-6 ? diff.normalize() : player.getLookAngle();
+            target.push(dir.x * kb * 0.6 * falloff, 0.45 * kb * 0.4 * falloff, dir.z * kb * 0.6 * falloff);
             target.hurtMarked = true;
+        }
+        // Launch cosmetic falling surface blocks around smash center when griefing allowed
+        if (level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) {
+            int ir = Mth.clamp((int) Math.min(4.0F, radius), 1, 4);
+            BlockPos origin = player.blockPosition().below();
+            for (BlockPos bp : BlockPos.betweenClosed(origin.offset(-ir, 0, -ir), origin.offset(ir, 0, ir))) {
+                if (bp.closerToCenterThan(origin.getCenter(), ir + 0.5) && level.random.nextInt(4) == 0 && level.isEmptyBlock(bp.above())) {
+                    BlockState bs = level.getBlockState(bp);
+                    if (!bs.isAir() && bs.getDestroySpeed(level, bp) >= 0 && bs.getDestroySpeed(level, bp) < 10.0F) {
+                        var fb = net.minecraft.world.entity.item.FallingBlockEntity.fall(level, bp.above(), bs);
+                        fb.setDeltaMovement((bp.getX() - origin.getX()) * 0.08, 0.35 + level.random.nextDouble() * 0.2, (bp.getZ() - origin.getZ()) * 0.08);
+                        fb.dropItem = false;
+                    }
+                }
+            }
         }
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, player.getX(), player.getY() + 0.2, player.getZ(), 2, radius * 0.2, 0.2, radius * 0.2, 0.0);
         level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.8F);
+    }
+
+    private static void triggerEarthquake(ServerPlayer player, Hero hero, HeroEntityData data) {
+        ModifierEntry entry = hero.getEnabledModifier(player, Modifier.EARTHQUAKE);
+        if (entry == null || data.getCooldown("earthquake") > 0) return;
+        data.setCooldown("earthquake", Math.max(40, entry.getInt("cooldownTime", 80)));
+        ServerLevel level = player.serverLevel();
+        float radius = entry.getFloat("radius", 20.0F);
+        float kb = entry.getFloat("knockback", 1.0F);
+        int duration = entry.getInt("duration", EntityEarthquake.DEFAULT_DURATION);
+        DamageProfile profile = entry.getDamageProfile(6.0F);
+        EntityEarthquake eq = new EntityEarthquake(level, player, player.position(), profile, radius, kb, duration);
+        level.addFreshEntity(eq);
+        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.5F);
     }
 
     private static void triggerSpikeBurst(ServerPlayer player, Hero hero, HeroEntityData data) {
@@ -3297,9 +3553,9 @@ public class HeroPowerEngine {
         for (int i = 0; i < spikes; i++) {
             float yawOff = (player.getRandom().nextFloat() - 0.5F) * 18.0F;
             float pitchOff = (player.getRandom().nextFloat() - 0.5F) * 12.0F;
-            EntityEnergyBolt spike = new EntityEnergyBolt(level, player, dmg, 0x88CC66, false);
+            EntityCactusSpike spike = new EntityCactusSpike(level, player, new DamageProfile(dmg));
             spike.setPos(player.getX(), player.getEyeY() - 0.15, player.getZ());
-            spike.shootFromRotation(player, player.getXRot() + pitchOff, player.getYRot() + yawOff, 0.0F, 2.5F, 1.5F);
+            spike.shootFromRotation(player, player.getXRot() + pitchOff, player.getYRot() + yawOff, 0.0F, 2.8F, 1.5F);
             level.addFreshEntity(spike);
         }
         if (!ModNetworking.dispatchModifierSound(player, entry, "SHOOT", false)) {
@@ -3417,8 +3673,9 @@ public class HeroPowerEngine {
 
     private static void syncHoldModifiersAndAutoResets(Player player, Hero hero, HeroEntityData data, boolean server) {
         boolean emptyHand = player.getMainHandItem().isEmpty();
-        boolean speedDampened = player.getPersistentData().getInt("fiskheroes_effect_speed_dampener") > 0;
-        boolean phaseSuppressed = player.getPersistentData().getInt("fiskheroes_effect_phase_suppressant") > 0;
+        HeroEntityData hData = player.getData(ModAttachments.HERO_DATA);
+        boolean speedDampened = hData.hasStatusEffect("speed_dampener") || player.getPersistentData().getInt("fiskheroes_effect_speed_dampener") > 0;
+        boolean phaseSuppressed = hData.hasStatusEffect("phase_suppressant") || player.getPersistentData().getInt("fiskheroes_effect_phase_suppressant") > 0;
 
         // WO_PRED auto-resets
         if (data.getBool("fiskheroes:speeding") && (!hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) || speedDampened)) {
@@ -3433,7 +3690,7 @@ public class HeroPowerEngine {
         if (data.getBool("fiskheroes:invisible") && !hero.hasEnabledModifier(player, Modifier.INVISIBILITY)) {
             data.setBool("fiskheroes:invisible", false);
         }
-        if (data.getBool("fiskheroes:shadowform") && !hero.hasEnabledModifier(player, Modifier.SHADOWFORM)) {
+        if (data.getBool("fiskheroes:shadowform") && (!hero.hasEnabledModifier(player, Modifier.SHADOWFORM) || phaseSuppressed)) {
             data.setBool("fiskheroes:shadowform", false);
         }
         if (data.getBool("fiskheroes:hovering") && !hero.hasEnabledModifier(player, Modifier.HOVER)) {
@@ -3654,10 +3911,17 @@ public class HeroPowerEngine {
 
     public static int getMaxSpeedLevel(LivingEntity entity, Hero hero, HeroEntityData data) {
         AttributeProfile prof = hero.getAttributeProfile(entity);
+        ModifierEntry ss = hero.getEnabledModifier(entity, Modifier.SUPER_SPEED);
         int baseLevels = (int) Math.floor(prof.compute(ArmorAttribute.BASE_SPEED_LEVELS, 0.0, hero.getEffectiveTier(entity)));
-        int naturalLevels = data.getByte("fiskheroes:speed_experience_level");
-        int vel9Bonus = data.getVelocity9Ticks() > 0 ? 3 : 0;
-        return Math.max(1, baseLevels + naturalLevels + vel9Bonus);
+        int naturalLevels = (ss == null || ss.getBoolean("canUseTreadmill", true))
+                ? data.getByte("fiskheroes:speed_experience_level") : 0;
+        int tachyonBonus = 0;
+        if (entity instanceof Player p && (ss == null || ss.getBoolean("canUseTachyons", true))) {
+            tachyonBonus = ItemTachyonDevice.getBonusSpeedBars(p);
+        }
+        int vel9Bonus = (data.getVelocity9Ticks() > 0 || data.hasStatusEffect("velocity_nine")) ? 3 : 0;
+        int sicknessPenalty = (data.hasStatusEffect("speed_sickness") || entity.getPersistentData().getInt("fiskheroes_effect_speed_sickness") > 0) ? 2 : 0;
+        return Math.max(1, baseLevels + naturalLevels + tachyonBonus + vel9Bonus - sicknessPenalty);
     }
 
     private static void applySuitAttributes(LivingEntity player, Hero hero, HeroEntityData data) {
@@ -3741,8 +4005,7 @@ public class HeroPowerEngine {
                 ? prof.compute(ArmorAttribute.PUNCH_DAMAGE, 0.0, tier)
                 : prof.compute(ArmorAttribute.WEAPON_DAMAGE, 0.0, tier);
         attackBonus += aug0 * 0.75;
-        if (data.getBool("fiskheroes:punchmode")) attackBonus += 6.0;
-        if (data.getBool("fiskheroes:blade")) attackBonus += 5.0;
+        // BLADE and CHARGED_PUNCH bonuses come from hero JS getAttributeProfile (no flat double-dip!)
         // Energy manipulation bonus is applied once in HeroEventHandler via Rule.DMG_ENERGYCHARGEBONUS
         attackBonus = (1.0 + attackBonus) * upgradeMult - 1.0;
         setModifier(player, Attributes.ATTACK_DAMAGE, ATTR_ATTACK, attackBonus, AttributeModifier.Operation.ADD_VALUE);
@@ -3756,13 +4019,21 @@ public class HeroPowerEngine {
             double reachScale = scale > 1.0F ? Math.min(8.0, (scale - 1.0) * 1.2) : Math.max(-2.5, (scale - 1.0) * 2.0);
             double speedScale = scale > 1.0F ? Math.min(0.8, (scale - 1.0) * 0.12) : Math.max(-0.3, (scale - 1.0) * 0.15);
             double jumpScale = scale > 1.0F ? Math.min(0.6, (scale - 1.0) * 0.10) : Math.max(-0.15, (scale - 1.0) * 0.08);
-            double atkScale = scale > 1.0F ? (Math.cbrt(scale) - 1.0) * 4.0 : 0.0;
+            ModifierEntry szMod = hero.getEnabledModifier(player, Modifier.SIZE_MANIPULATION);
+            float minSize = szMod != null ? Math.max(0.0625F, szMod.getFloat("minSize", 0.5F)) : 0.5F;
+            double atkScale = scale > 1.0F
+                    ? (Math.cbrt(scale) - 1.0) * 4.0
+                    : (minSize / Math.max(0.0625, scale)) * 0.25 * 4.0;
+            double giantHpBonus = scale > 1.0F ? (Math.cbrt(scale) - 1.0) * 20.0 : 0.0;
             setModifier(player, Attributes.STEP_HEIGHT, ATTR_SCALE_STEP, stepScale, AttributeModifier.Operation.ADD_VALUE);
             setModifier(player, Attributes.ENTITY_INTERACTION_RANGE, ATTR_SCALE_REACH_E, reachScale, AttributeModifier.Operation.ADD_VALUE);
             setModifier(player, Attributes.BLOCK_INTERACTION_RANGE, ATTR_SCALE_REACH_B, reachScale, AttributeModifier.Operation.ADD_VALUE);
             setModifier(player, Attributes.MOVEMENT_SPEED, ATTR_SCALE_SPEED, speedScale, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             setModifier(player, Attributes.JUMP_STRENGTH, ATTR_SCALE_JUMP, jumpScale, AttributeModifier.Operation.ADD_VALUE);
             setModifier(player, Attributes.ATTACK_DAMAGE, ATTR_SCALE_ATTACK, atkScale, AttributeModifier.Operation.ADD_VALUE);
+            if (giantHpBonus > 0.01) {
+                setModifier(player, Attributes.MAX_HEALTH, ATTR_HEALTH, bonusHealth + giantHpBonus, AttributeModifier.Operation.ADD_VALUE);
+            }
         } else {
             removeModifier(player, Attributes.STEP_HEIGHT, ATTR_SCALE_STEP);
             removeModifier(player, Attributes.ENTITY_INTERACTION_RANGE, ATTR_SCALE_REACH_E);

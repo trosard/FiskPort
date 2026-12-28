@@ -48,11 +48,29 @@ public class HeroRendererSpec {
     private static final Map<String, Optional<TxJsonSpec>> TX_JSON_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<ResourceLocation>> TX_GENERATED_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<ResourceLocation>> ITEM_ICON_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Optional<IconAnimMeta>> ICON_META_CACHE = new ConcurrentHashMap<>();
     private static final Pattern DATAVAR_KEY_PATTERN = Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]+$");
+
+    public record AnimatedIconSlice(ResourceLocation texture, float v0, float v1) {}
+    private record IconAnimMeta(ResourceLocation texture, int frameCount, int frametime, int[] frames) {
+        AnimatedIconSlice sample(float ageInTicks) {
+            if (frameCount <= 1) return new AnimatedIconSlice(texture, 0.0F, 1.0F);
+            int ft = Math.max(1, frametime);
+            int seqLen = (frames != null && frames.length > 0) ? frames.length : frameCount;
+            int step = Math.floorMod((int) (ageInTicks / ft), seqLen);
+            int frameIdx = (frames != null && frames.length > 0)
+                    ? Mth.clamp(frames[step], 0, frameCount - 1)
+                    : step;
+            float v0 = (float) frameIdx / (float) frameCount;
+            float v1 = (float) (frameIdx + 1) / (float) frameCount;
+            return new AnimatedIconSlice(texture, v0, v1);
+        }
+    }
 
     private record TxTransform(String operation, String supplyTemplate) {}
 
-    private record TxGetter(String name, JSObject keyFunc, String dataVarKey, List<String> valueList, String fallbackValue) {}
+    private record TxGetter(String name, JSObject keyFunc, String dataVarKey, List<String> valueList,
+                            String fallbackValue, boolean hasRange, double rangeMin, double rangeMax) {}
 
     private static final class TxJsonSpec {
         final String textureTemplate;
@@ -100,18 +118,23 @@ public class HeroRendererSpec {
                             int idx = Mth.clamp(Math.round(f * (g.valueList().size() - 1)), 0, g.valueList().size() - 1);
                             val = g.valueList().get(idx);
                         } else {
-                            val = (f == Math.rint(f)) ? String.valueOf((int) f) : String.valueOf(f);
+                            double d = g.hasRange() ? Math.max(g.rangeMin(), Math.min(g.rangeMax(), f)) : f;
+                            val = (Double.isFinite(d) && d == Math.rint(d)) ? String.valueOf((long) d) : String.valueOf(d);
                         }
                     } catch (Throwable ignored) {}
                 } else if (jsEnt != null && g.keyFunc() != null) {
                     try {
                         Object r = g.keyFunc().call(null, jsEnt);
                         if (r != null) {
-                            if (r instanceof Double d) {
-                                if (d == Math.rint(d) && Double.isFinite(d)) {
-                                    val = String.valueOf((int) d.doubleValue());
+                            if (r instanceof Number n) {
+                                double d = n.doubleValue();
+                                if (g.hasRange() && Double.isFinite(d)) {
+                                    d = Math.max(g.rangeMin(), Math.min(g.rangeMax(), d));
+                                }
+                                if (Double.isFinite(d) && d == Math.rint(d)) {
+                                    val = String.valueOf((long) d);
                                 } else {
-                                    val = String.valueOf(r);
+                                    val = String.valueOf(d);
                                 }
                             } else {
                                 val = String.valueOf(r);
@@ -968,6 +991,9 @@ public class HeroRendererSpec {
                         String gName = e.getKey();
                         String fallback = "0";
                         List<String> valueList = new ArrayList<>();
+                        boolean hasRange = false;
+                        double rangeMin = 0.0;
+                        double rangeMax = 0.0;
                         if (gObj.has("values")) {
                             JsonElement vEl = gObj.get("values");
                             if (vEl.isJsonArray()) {
@@ -976,23 +1002,33 @@ public class HeroRendererSpec {
                                     if (item.isJsonPrimitive()) valueList.add(item.getAsString());
                                 }
                                 if (!valueList.isEmpty()) fallback = valueList.get(0);
-                            } else if (vEl.isJsonObject() && vEl.getAsJsonObject().has("min")) {
-                                JsonElement minEl = vEl.getAsJsonObject().get("min");
-                                if (minEl.isJsonPrimitive()) {
+                            } else if (vEl.isJsonObject()) {
+                                JsonObject vObj = vEl.getAsJsonObject();
+                                if (vObj.has("min") && vObj.get("min").isJsonPrimitive()) {
+                                    JsonElement minEl = vObj.get("min");
+                                    double parsedMin = Double.NaN;
                                     if (minEl.getAsJsonPrimitive().isNumber()) {
-                                        double d = minEl.getAsDouble();
-                                        fallback = (Double.isFinite(d) && d == Math.rint(d))
-                                                ? String.valueOf((long) d)
-                                                : String.valueOf(d);
+                                        parsedMin = minEl.getAsDouble();
                                     } else {
-                                        String s = minEl.getAsString();
-                                        try {
-                                            double d = Double.parseDouble(s);
-                                            fallback = (Double.isFinite(d) && d == Math.rint(d))
-                                                    ? String.valueOf((long) d)
-                                                    : s;
-                                        } catch (NumberFormatException ex) {
-                                            fallback = s;
+                                        try { parsedMin = Double.parseDouble(minEl.getAsString()); } catch (NumberFormatException ignored) {}
+                                    }
+                                    if (Double.isFinite(parsedMin)) {
+                                        rangeMin = parsedMin;
+                                        fallback = (parsedMin == Math.rint(parsedMin))
+                                                ? String.valueOf((long) parsedMin)
+                                                : String.valueOf(parsedMin);
+                                        if (vObj.has("max") && vObj.get("max").isJsonPrimitive()) {
+                                            JsonElement maxEl = vObj.get("max");
+                                            double parsedMax = Double.NaN;
+                                            if (maxEl.getAsJsonPrimitive().isNumber()) {
+                                                parsedMax = maxEl.getAsDouble();
+                                            } else {
+                                                try { parsedMax = Double.parseDouble(maxEl.getAsString()); } catch (NumberFormatException ignored) {}
+                                            }
+                                            if (Double.isFinite(parsedMax)) {
+                                                rangeMax = Math.max(rangeMin, parsedMax);
+                                                hasRange = true;
+                                            }
                                         }
                                     }
                                 }
@@ -1014,7 +1050,7 @@ public class HeroRendererSpec {
                                 } catch (Throwable ignored) {}
                             }
                         }
-                        getters.add(new TxGetter(gName, fn, dataVarKey, valueList, fallback));
+                        getters.add(new TxGetter(gName, fn, dataVarKey, valueList, fallback, hasRange, rangeMin, rangeMax));
                     }
                 }
                 if (template != null) {
@@ -1340,7 +1376,7 @@ public class HeroRendererSpec {
 
             String[] candidates = png.startsWith("textures/")
                     ? new String[]{png}
-                    : new String[]{"textures/heroes/" + png, "textures/" + png, "textures/fisktag/" + png};
+                    : new String[]{"textures/heroes/" + png, "textures/icons/" + png, "textures/" + png, "textures/fisktag/" + png};
             for (String cand : candidates) {
                 if (HeroPackResourceIndex.INSTANCE.exists(domain, cand)) {
                     return Optional.of(ResourceLocation.fromNamespaceAndPath(domain, cand));
@@ -1348,6 +1384,82 @@ public class HeroRendererSpec {
             }
             return Optional.empty();
         }).orElse(null);
+    }
+
+    /**
+     * Resolves a booster {@code ICON} key (supporting {@code %s} formatted into {@code 0} and {@code 1})
+     * and samples its {@code .mcmeta} vertical frame animation at {@code ageInTicks}.
+     * Returns {@code null} if neither layer can be found in {@code textures/icons/} or fallback roots.
+     */
+    public AnimatedIconSlice[] resolveBoosterIcons(String iconKey, LivingEntity entity, float ageInTicks) {
+        if (iconKey == null || iconKey.isEmpty()) return null;
+        String raw = textures.getOrDefault(iconKey, iconKey);
+        if (raw == null || raw.isEmpty() || "null".equals(raw)) return null;
+        String key0 = raw.contains("%s") ? String.format(Locale.ROOT, raw, 0) : raw;
+        String key1 = raw.contains("%s") ? String.format(Locale.ROOT, raw, 1) : raw;
+        IconAnimMeta m0 = getIconAnimMeta(key0);
+        IconAnimMeta m1 = getIconAnimMeta(key1);
+        if (m0 == null && m1 == null) return null;
+        if (m0 == null) m0 = m1;
+        if (m1 == null) m1 = m0;
+        return new AnimatedIconSlice[]{m0.sample(ageInTicks), m1.sample(ageInTicks)};
+    }
+
+    private static IconAnimMeta getIconAnimMeta(String rawKey) {
+        if (rawKey == null || rawKey.isEmpty()) return null;
+        String lower = rawKey.toLowerCase(Locale.ROOT);
+        return ICON_META_CACHE.computeIfAbsent(lower, key -> {
+            String nsPath = FiskHeroes.namespace(key);
+            int colon = nsPath.indexOf(':');
+            String domain = nsPath.substring(0, colon);
+            String p = nsPath.substring(colon + 1);
+            String png = p.endsWith(".png") ? p : p + ".png";
+            String[] candidates = png.startsWith("textures/")
+                    ? new String[]{png}
+                    : new String[]{"textures/icons/" + png, "textures/heroes/" + png, "textures/" + png, "textures/fisktag/" + png};
+            for (String cand : candidates) {
+                byte[] bytes = HeroPackResourceIndex.INSTANCE.readBytes(domain, cand);
+                if (bytes == null || bytes.length < 24) continue;
+                int w = readPngIntBE(bytes, 16);
+                int h = readPngIntBE(bytes, 20);
+                int frameCount = (w > 0 && h >= w && h % w == 0) ? (h / w) : 1;
+                int frametime = 1;
+                int[] frames = null;
+                String mcmeta = HeroPackResourceIndex.INSTANCE.readString(domain, cand + ".mcmeta");
+                if (mcmeta != null && !mcmeta.isEmpty()) {
+                    try {
+                        JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(mcmeta)).getAsJsonObject();
+                        if (root.has("animation") && root.get("animation").isJsonObject()) {
+                            JsonObject anim = root.getAsJsonObject("animation");
+                            if (anim.has("frametime") && anim.get("frametime").isJsonPrimitive()) {
+                                frametime = Math.max(1, anim.get("frametime").getAsInt());
+                            }
+                            if (anim.has("frames") && anim.get("frames").isJsonArray()) {
+                                JsonArray fa = anim.getAsJsonArray("frames");
+                                List<Integer> parsed = new ArrayList<>(fa.size());
+                                for (JsonElement fe : fa) {
+                                    if (fe.isJsonPrimitive()) {
+                                        parsed.add(fe.getAsInt());
+                                    } else if (fe.isJsonObject() && fe.getAsJsonObject().has("index")) {
+                                        parsed.add(fe.getAsJsonObject().get("index").getAsInt());
+                                    }
+                                }
+                                if (!parsed.isEmpty()) {
+                                    frames = new int[parsed.size()];
+                                    for (int i = 0; i < parsed.size(); i++) frames[i] = parsed.get(i);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                return Optional.of(new IconAnimMeta(ResourceLocation.fromNamespaceAndPath(domain, cand), frameCount, frametime, frames));
+            }
+            return Optional.empty();
+        }).orElse(null);
+    }
+
+    private static int readPngIntBE(byte[] b, int off) {
+        return ((b[off] & 0xFF) << 24) | ((b[off + 1] & 0xFF) << 16) | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
     }
 
     public static ResourceLocation resolveItemIcon(HeroIteration iter, HeroRendererSpec spec, int slotIndex) {
@@ -1429,6 +1541,7 @@ public class HeroRendererSpec {
         TX_JSON_CACHE.clear();
         TX_GENERATED_CACHE.clear();
         ITEM_ICON_CACHE.clear();
+        ICON_META_CACHE.clear();
         try {
             TxDynamicTextureHelper.clearAll();
         } catch (Throwable ignored) {}

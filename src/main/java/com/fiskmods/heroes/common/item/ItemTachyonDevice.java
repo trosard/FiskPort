@@ -2,6 +2,8 @@ package com.fiskmods.heroes.common.item;
 
 import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroTracker;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -79,6 +81,53 @@ public class ItemTachyonDevice extends Item {
 
     public int getMaxCharge() {
         return maxCharge;
+    }
+
+    /**
+     * Returns bonus speedster speed bars provided by active charged Tachyon Devices
+     * in the player's inventory or worn hero suit core (for HeroPowerEngine wiring).
+     */
+    public static int getBonusSpeedBars(Player player) {
+        if (player == null) return 0;
+        int bonus = 0;
+        Hero hero = HeroTracker.get(player);
+        if (hero != null) {
+            ItemStack core = HeroTracker.getHeroCore(player, hero);
+            if (!core.isEmpty()) {
+                ModDataComponents.HeroSuitComponent comp = core.get(ModDataComponents.HERO_SUIT.get());
+                if (comp != null && comp.tachyonCharge() > 0) {
+                    bonus = Math.max(bonus, 1);
+                }
+            }
+        }
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.getItem() instanceof ItemTachyonDevice && isActive(stack) && getCharge(stack) > 0) {
+                int bars = stack.is(ModItems.TACHYON_DEVICE.get()) ? 2 : 1;
+                bonus = Math.max(bonus, bars);
+                if (bonus >= 2) break;
+            }
+        }
+        return bonus;
+    }
+
+    /**
+     * Server-side passive drain for active Tachyon Devices carried by the player
+     * (drains 1 charge every 20 ticks, auto-deactivating at 0).
+     */
+    public static void tickTachyonDrain(Player player) {
+        if (player == null || player.level().isClientSide || player.getAbilities().instabuild) {
+            return;
+        }
+        if (player.tickCount % 20 != 0) {
+            return;
+        }
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.getItem() instanceof ItemTachyonDevice && isActive(stack)) {
+                consumeCharge(stack, 1);
+            }
+        }
     }
 
     @Override

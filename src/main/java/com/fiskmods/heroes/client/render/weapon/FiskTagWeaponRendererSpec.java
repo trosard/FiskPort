@@ -317,15 +317,17 @@ public class FiskTagWeaponRendererSpec {
         }
 
         @Override
-        public double[] getCubeOffset(Object... args) {
+        public JSRendererProxies.CubeOffsetRef getCubeOffset(Object... args) {
             if (args != null && args.length > 0 && args[0] != null) {
                 TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(this.key);
                 if (tbl != null) {
-                    float[] off = tbl.getCubeOffset(String.valueOf(args[0]));
-                    return new double[]{off[0], off[1], off[2]};
+                    String primary = String.valueOf(args[0]);
+                    String mirror = args.length > 1 && args[1] != null ? String.valueOf(args[1]) : primary;
+                    float[] off = tbl.getCubeOffset(primary);
+                    return new JSRendererProxies.CubeOffsetRef(this.key, this, primary, mirror, off[0], off[1], off[2]);
                 }
             }
-            return new double[]{0.0, 0.0, 0.0};
+            return new JSRendererProxies.CubeOffsetRef(this.key, this, null, null, 0.0, 0.0, 0.0);
         }
     }
 

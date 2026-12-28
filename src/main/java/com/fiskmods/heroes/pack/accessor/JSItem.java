@@ -1,7 +1,9 @@
 package com.fiskmods.heroes.pack.accessor;
 
+import com.fiskmods.heroes.common.component.ModDataComponents;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
+import com.fiskmods.heroes.common.item.ItemDualSword;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
 import com.fiskmods.heroes.common.item.weapon.ItemCapsShield;
@@ -102,6 +104,10 @@ public class JSItem {
             if (def != null) {
                 return "DUAL".equalsIgnoreCase(def.holdingPose()) || "DOUBLE".equalsIgnoreCase(def.holdingPose());
             }
+        }
+        if ((stack.getItem() instanceof ItemDualSword && ItemDualSword.isDual(stack))
+                || Boolean.TRUE.equals(stack.get(ModDataComponents.DUAL_WIELD.get()))) {
+            return true;
         }
         return isRifle();
     }

@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "layers=1": { "model": "fiskheroes:block/ice_layer_2" },
+    "layers=2": { "model": "fiskheroes:block/ice_layer_4" },
+    "layers=3": { "model": "fiskheroes:block/ice_layer_6" },
+    "layers=4": { "model": "fiskheroes:block/ice_layer_8" },
+    "layers=5": { "model": "fiskheroes:block/ice_layer_10" },
+    "layers=6": { "model": "fiskheroes:block/ice_layer_12" },
+    "layers=7": { "model": "fiskheroes:block/ice_layer_14" },
+    "layers=8": { "model": "fiskheroes:block/ice_layer_16" }
+  }
+}

@@ -25,6 +25,7 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
     private final Map<String, Object> values = new HashMap<>();
     private final Map<String, Object> prevValues = new HashMap<>();
     private final Map<String, Integer> cooldowns = new HashMap<>();
+    private final Map<String, Integer> statusEffects = new HashMap<>();
     private int velocity9Ticks = 0;
     private boolean dirty = false;
     private String lastHeroId = "";
@@ -48,6 +49,25 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
 
     public Object getRaw(String key) {
         String k = normalizeKey(key);
+        switch (k) {
+            case "fiskheroes:shooting" -> {
+                return getBool("fiskheroes:heat_vision")
+                        || getBool("fiskheroes:energy_projection")
+                        || getBool("fiskheroes:sonic_waves");
+            }
+            case "fiskheroes:shooting_timer" -> {
+                return Math.max(getFloat("fiskheroes:heat_vision_timer"), getFloat("fiskheroes:energy_projection_timer"));
+            }
+            case "fiskheroes:glide_flying_timer" -> {
+                return getRaw("fiskheroes:gliding_timer");
+            }
+            case "fiskheroes:ticks_since_gliding" -> {
+                return (short) 32767;
+            }
+            case "fiskheroes:ticks_gliding" -> {
+                return 0;
+            }
+        }
         Object val = values.get(k);
         if (val != null) return val;
         String baseKey = DataVarRegistry.stripPrevPrefix(k);
@@ -59,6 +79,25 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
 
     public Object getPrevRaw(String key) {
         String k = normalizeKey(key);
+        switch (k) {
+            case "fiskheroes:shooting" -> {
+                return getBool("fiskheroes:heat_vision")
+                        || getBool("fiskheroes:energy_projection")
+                        || getBool("fiskheroes:sonic_waves");
+            }
+            case "fiskheroes:shooting_timer" -> {
+                return Math.max(getPrevFloat("fiskheroes:heat_vision_timer"), getPrevFloat("fiskheroes:energy_projection_timer"));
+            }
+            case "fiskheroes:glide_flying_timer" -> {
+                return getPrevRaw("fiskheroes:gliding_timer");
+            }
+            case "fiskheroes:ticks_since_gliding" -> {
+                return (short) 32767;
+            }
+            case "fiskheroes:ticks_gliding" -> {
+                return 0;
+            }
+        }
         Object val = prevValues.get(k);
         if (val != null) return val;
         return getRaw(k);
@@ -80,12 +119,31 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
     }
 
     public float getInterpolatedFloat(String key, float partialTick) {
-        return Mth.lerp(partialTick, getPrevFloat(key), getFloat(key));
+        String k = normalizeKey(key);
+        if ("fiskheroes:shooting_timer".equals(k)) {
+            return Math.max(
+                    getInterpolatedFloat("fiskheroes:heat_vision_timer", partialTick),
+                    getInterpolatedFloat("fiskheroes:energy_projection_timer", partialTick)
+            );
+        }
+        if ("fiskheroes:glide_flying_timer".equals(k)) {
+            return getInterpolatedFloat("fiskheroes:gliding_timer", partialTick);
+        }
+        return Mth.lerp(partialTick, getPrevFloat(k), getFloat(k));
     }
 
     public double getDouble(String key) {
         Object o = getRaw(key);
         return o instanceof Number n ? n.doubleValue() : 0.0;
+    }
+
+    public double getPrevDouble(String key) {
+        Object o = getPrevRaw(key);
+        return o instanceof Number n ? n.doubleValue() : getDouble(key);
+    }
+
+    public double getInterpolatedDouble(String key, float partialTick) {
+        return Mth.lerp(partialTick, getPrevDouble(key), getDouble(key));
     }
 
     public int getInt(String key) {
@@ -177,11 +235,81 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             Object def = DataVarRegistry.getDefaultValue(key);
             if (def != null) {
                 set(key, def);
-            } else {
-                values.remove(key);
+            } else if (values.remove(key) != null) {
                 dirty = true;
             }
         }
+    }
+
+    public void resetOnDeathVars() {
+        for (String key : DataVarRegistry.getResetOnDeathKeys()) {
+            Object def = DataVarRegistry.getDefaultValue(key);
+            if (def != null) {
+                set(key, def);
+            } else if (values.remove(key) != null) {
+                dirty = true;
+            }
+        }
+    }
+
+    private static String normalizeEffectId(String id) {
+        if (id == null) return "";
+        String norm = id.toLowerCase(Locale.ROOT);
+        return norm.startsWith("fiskheroes:") ? norm.substring("fiskheroes:".length()) : norm;
+    }
+
+    public void setStatusEffect(String id, int ticks) {
+        String key = normalizeEffectId(id);
+        if (key.isEmpty()) return;
+        if (ticks <= 0) {
+            if (statusEffects.remove(key) != null) {
+                dirty = true;
+            }
+            return;
+        }
+        Integer prev = statusEffects.put(key, ticks);
+        if (prev == null || prev != ticks) {
+            dirty = true;
+        }
+    }
+
+    public int getStatusEffectTicks(String id) {
+        String key = normalizeEffectId(id);
+        if (key.isEmpty()) return 0;
+        return statusEffects.getOrDefault(key, 0);
+    }
+
+    public boolean hasStatusEffect(String id) {
+        return getStatusEffectTicks(id) > 0;
+    }
+
+    public void clearStatusEffect(String id) {
+        String key = normalizeEffectId(id);
+        if (!key.isEmpty() && statusEffects.remove(key) != null) {
+            dirty = true;
+        }
+    }
+
+    public void tickStatusEffects() {
+        if (statusEffects.isEmpty()) return;
+        var it = statusEffects.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, Integer> e = it.next();
+            int next = e.getValue() - 1;
+            if (next <= 0) {
+                it.remove();
+                dirty = true;
+            } else {
+                e.setValue(next);
+                if (next % 20 == 0) {
+                    dirty = true;
+                }
+            }
+        }
+    }
+
+    public Map<String, Integer> getStatusEffectsMap() {
+        return Collections.unmodifiableMap(statusEffects);
     }
 
     public int getCooldown(String abilityId) {
@@ -245,6 +373,8 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
         this.values.putAll(other.values);
         this.prevValues.clear();
         this.prevValues.putAll(other.prevValues);
+        this.statusEffects.clear();
+        this.statusEffects.putAll(other.statusEffects);
         this.velocity9Ticks = other.velocity9Ticks;
         this.dirty = true;
     }
@@ -292,6 +422,17 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
         root.put("Vars", varsTag);
         if (!boolKeys.isEmpty()) {
             root.put("__boolKeys", boolKeys);
+        }
+        if (!statusEffects.isEmpty()) {
+            CompoundTag effTag = new CompoundTag();
+            for (Map.Entry<String, Integer> e : statusEffects.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0) {
+                    effTag.putInt(e.getKey(), e.getValue());
+                }
+            }
+            if (!effTag.isEmpty()) {
+                root.put("StatusEffects", effTag);
+            }
         }
         root.putInt("Velocity9Ticks", velocity9Ticks);
         return root;
@@ -354,6 +495,16 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
                             values.put(k, JSDataManager.JSTagList.fromListTag(lt.copy(), null));
                         }
                     }
+                }
+            }
+        }
+        statusEffects.clear();
+        if (root.contains("StatusEffects", Tag.TAG_COMPOUND)) {
+            CompoundTag effTag = root.getCompound("StatusEffects");
+            for (String k : effTag.getAllKeys()) {
+                int ticks = effTag.getInt(k);
+                if (ticks > 0) {
+                    statusEffects.put(normalizeEffectId(k), ticks);
                 }
             }
         }

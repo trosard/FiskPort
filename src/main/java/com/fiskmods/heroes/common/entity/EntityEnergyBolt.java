@@ -1,7 +1,9 @@
 package com.fiskmods.heroes.common.entity;
 
+import com.fiskmods.heroes.common.damage.DamageProfile;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -15,13 +17,19 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+/**
+ * Energy bolt projectile supporting optional {@link DamageProfile} (damage types,
+ * status effects, ignite, knockback), custom synced RGB color, and explicit explosive flag.
+ */
 public class EntityEnergyBolt extends ThrowableProjectile {
-    private static final EntityDataAccessor<Integer> COLOR = SynchedEntityData.defineId(EntityEnergyBolt.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> COLOR =
+            SynchedEntityData.defineId(EntityEnergyBolt.class, EntityDataSerializers.INT);
 
     private float damage = 10.0F;
     private float knockback = 0.6F;
     private boolean explosive = false;
     private boolean exploded = false;
+    private DamageProfile damageProfile = null;
 
     public EntityEnergyBolt(EntityType<? extends EntityEnergyBolt> type, Level level) {
         super(type, level);
@@ -34,6 +42,11 @@ public class EntityEnergyBolt extends ThrowableProjectile {
         this.explosive = explosive;
         this.setColor(rgbColor);
         this.setNoGravity(true);
+    }
+
+    public EntityEnergyBolt(Level level, LivingEntity shooter, DamageProfile profile, int rgbColor, boolean explosive) {
+        this(level, shooter, profile != null ? profile.getDamage() : 10.0F, rgbColor, explosive);
+        this.damageProfile = profile;
     }
 
     @Override
@@ -49,8 +62,39 @@ public class EntityEnergyBolt extends ThrowableProjectile {
         entityData.set(COLOR, rgb);
     }
 
+    public float getDamage() {
+        return damage;
+    }
+
+    public void setDamage(float damage) {
+        this.damage = damage;
+    }
+
     public void setKnockback(float kb) {
         this.knockback = kb;
+    }
+
+    public float getKnockback() {
+        return knockback;
+    }
+
+    public boolean isExplosive() {
+        return explosive;
+    }
+
+    public void setExplosive(boolean explosive) {
+        this.explosive = explosive;
+    }
+
+    public DamageProfile getDamageProfile() {
+        return damageProfile;
+    }
+
+    public void setDamageProfile(DamageProfile profile) {
+        this.damageProfile = profile;
+        if (profile != null) {
+            this.damage = profile.getDamage();
+        }
     }
 
     @Override
@@ -80,7 +124,12 @@ public class EntityEnergyBolt extends ThrowableProjectile {
             if (target instanceof LivingEntity living) {
                 living.invulnerableTime = 0;
             }
-            target.hurt(damageSources().indirectMagic(this, owner), damage);
+            if (damageProfile != null) {
+                LivingEntity attacker = owner instanceof LivingEntity le ? le : null;
+                damageProfile.apply(target, attacker, damageSources().indirectMagic(this, owner), 1.0F);
+            } else {
+                target.hurt(damageSources().indirectMagic(this, owner), damage);
+            }
             if (knockback > 0.0F) {
                 Vec3 dir = getDeltaMovement();
                 if (dir.lengthSqr() > 1e-4) {
@@ -119,6 +168,9 @@ public class EntityEnergyBolt extends ThrowableProjectile {
         tag.putFloat("Knockback", knockback);
         tag.putBoolean("Explosive", explosive);
         tag.putInt("Color", getColor());
+        if (damageProfile != null) {
+            tag.put("DamageProfile", EntityBatarang.saveDamageProfile(damageProfile));
+        }
     }
 
     @Override
@@ -128,5 +180,8 @@ public class EntityEnergyBolt extends ThrowableProjectile {
         if (tag.contains("Knockback")) knockback = tag.getFloat("Knockback");
         explosive = tag.getBoolean("Explosive");
         if (tag.contains("Color")) setColor(tag.getInt("Color"));
+        if (tag.contains("DamageProfile", Tag.TAG_COMPOUND)) {
+            damageProfile = EntityBatarang.loadDamageProfile(tag.getCompound("DamageProfile"));
+        }
     }
 }

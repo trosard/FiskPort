@@ -263,6 +263,7 @@ public final class FskModelRunner {
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
 
         boolean ranAnyCustom = false;
+        boolean headwearModified = false;
         if (spec != null && !spec.getSortedAnimations().isEmpty()) {
             JSEntity jsEnt = JSEntity.wrap(entity);
             JSRendererProxies.AnimationData animData = ANIM_DATA_TL.get();
@@ -271,7 +272,7 @@ public final class FskModelRunner {
                 if (!evalCondition(anim, jsEnt)) continue;
                 animData.reset();
                 if (!evalData(anim, jsEnt, animData)) continue;
-                runOnModel(anim.key, model, entity, partialTick, animData, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
+                headwearModified |= runOnModel(anim.key, model, entity, partialTick, animData, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
                 ranAnyCustom = true;
             }
         }
@@ -282,7 +283,7 @@ public final class FskModelRunner {
             JSRendererProxies.AnimationData d = ANIM_DATA_TL.get();
             d.reset();
             d.load(wallCrawl);
-            runOnModel("fiskheroes:crawl_wall", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
+            headwearModified |= runOnModel("fiskheroes:crawl_wall", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
         }
 
         // Event-driven animations (web swings, tricks, dives, wall/ceiling crawls)
@@ -294,7 +295,7 @@ public final class FskModelRunner {
                 if (scriptId != null && !scriptId.isEmpty()) {
                     d.reset();
                     d.load(ea.progress(partialTick));
-                    runOnModel(scriptId, model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
+                    headwearModified |= runOnModel(scriptId, model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
                     ranAnyCustom = true;
                 }
             }
@@ -308,18 +309,20 @@ public final class FskModelRunner {
                 d.reset();
                 d.load(0, flight);
                 d.load(1, data.getInterpolatedFloat("fiskheroes:flight_boost_timer", partialTick));
-                runOnModel("fiskheroes:flight/default.anim.json", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
+                headwearModified |= runOnModel("fiskheroes:flight/default.anim.json", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
             }
             float aiming = data.getInterpolatedFloat("fiskheroes:aiming_timer", partialTick);
             if (aiming > 0.01F) {
                 JSRendererProxies.AnimationData d = ANIM_DATA_TL.get();
                 d.reset();
                 d.load(aiming);
-                runOnModel("fiskheroes:aiming", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
+                headwearModified |= runOnModel("fiskheroes:aiming", model, entity, partialTick, d, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
             }
         }
 
-        model.hat.copyFrom(model.head);
+        if (!headwearModified) {
+            model.hat.copyFrom(model.head);
+        }
         if (model instanceof PlayerModel<?> pm) {
             pm.jacket.copyFrom(pm.body);
             pm.rightSleeve.copyFrom(pm.rightArm);
@@ -347,7 +350,7 @@ public final class FskModelRunner {
     }
 
     private static boolean evalData(JSRendererProxies.JSResource anim, JSEntity jsEnt, JSRendererProxies.AnimationData out) {
-        if (anim.dataFunc == null) return false;
+        if (anim.dataFunc == null) return true;
         try {
             anim.dataFunc.call(null, jsEnt, out);
             // Check if any animation weight slot is meaningfully active
@@ -381,23 +384,75 @@ public final class FskModelRunner {
         if (entry == null) return;
         synchronized (entry) {
             entry.resetCapture();
-            bindCommonVars(entry.script, entity, yBodyRot, partialTick, animData, 0.0F, 0.0F, 0.0F, entity.getXRot());
+            float limbSwing = entity.walkAnimation.position(partialTick);
+            float limbSwingAmount = entity.walkAnimation.speed(partialTick);
+            bindCommonVars(entry.script, entity, yBodyRot, partialTick, animData, limbSwing, limbSwingAmount, 0.0F, entity.getXRot());
             entry.script.run();
             outCollector.addAll(wantFirstPerson ? entry.capturedFp : entry.captured);
         }
     }
 
-    private static void runOnModel(String scriptId, HumanoidModel<?> model, LivingEntity entity, float partialTick,
-                                   JSRendererProxies.AnimationData animData, float limbSwing, float limbSwingAmount,
-                                   float netHeadYaw, float headPitch) {
+    /**
+     * Evaluates a 1.7.10 {@code WingAnimation} {@code .fsk} script against {@code entity} and writes
+     * the resulting wing angles (radians) into {@code out12} in order:
+     * {@code [0]=right_flexY, [1]=right_flexZ, [2]=right_rotX, [3]=right_rotY, [4]=right_rotZ,
+     * [5]=left_flexY, [6]=left_flexZ, [7]=left_rotX, [8]=left_rotY, [9]=left_rotZ}.
+     */
+    public static void runWingAnimation(String scriptId, LivingEntity entity, float partialTick,
+                                        JSRendererProxies.AnimationData animData, float[] out12) {
+        if (scriptId == null || scriptId.isEmpty() || entity == null || out12 == null || out12.length < 10) return;
         ScriptWithListener entry = getPooledScript(scriptId);
         if (entry == null) return;
         synchronized (entry) {
             entry.resetCapture();
             float bodyYaw = Mth.lerp(partialTick, entity.yBodyRotO, entity.yBodyRot);
+            float limbSwing = entity.walkAnimation.position(partialTick);
+            float limbSwingAmount = entity.walkAnimation.speed(partialTick);
+            bindCommonVars(entry.script, entity, bodyYaw, partialTick,
+                    animData != null ? animData : ANIM_DATA_TL.get(),
+                    limbSwing, limbSwingAmount, 0.0F, entity.getXRot());
+
+            Var rightFlexY = entry.script.assign("right_flexY", out12[0]);
+            Var rightFlexZ = entry.script.assign("right_flexZ", out12[1]);
+            Var rightRotX = entry.script.assign("right_rotX", out12[2]);
+            Var rightRotY = entry.script.assign("right_rotY", out12[3]);
+            Var rightRotZ = entry.script.assign("right_rotZ", out12[4]);
+            Var leftFlexY = entry.script.assign("left_flexY", out12[5]);
+            Var leftFlexZ = entry.script.assign("left_flexZ", out12[6]);
+            Var leftRotX = entry.script.assign("left_rotX", out12[7]);
+            Var leftRotY = entry.script.assign("left_rotY", out12[8]);
+            Var leftRotZ = entry.script.assign("left_rotZ", out12[9]);
+
+            entry.script.run();
+
+            if (rightFlexY != null) out12[0] = (float) rightFlexY.getAsDouble();
+            if (rightFlexZ != null) out12[1] = (float) rightFlexZ.getAsDouble();
+            if (rightRotX != null) out12[2] = (float) rightRotX.getAsDouble();
+            if (rightRotY != null) out12[3] = (float) rightRotY.getAsDouble();
+            if (rightRotZ != null) out12[4] = (float) rightRotZ.getAsDouble();
+            if (leftFlexY != null) out12[5] = (float) leftFlexY.getAsDouble();
+            if (leftFlexZ != null) out12[6] = (float) leftFlexZ.getAsDouble();
+            if (leftRotX != null) out12[7] = (float) leftRotX.getAsDouble();
+            if (leftRotY != null) out12[8] = (float) leftRotY.getAsDouble();
+            if (leftRotZ != null) out12[9] = (float) leftRotZ.getAsDouble();
+        }
+    }
+
+    private static boolean runOnModel(String scriptId, HumanoidModel<?> model, LivingEntity entity, float partialTick,
+                                      JSRendererProxies.AnimationData animData, float limbSwing, float limbSwingAmount,
+                                      float netHeadYaw, float headPitch) {
+        ScriptWithListener entry = getPooledScript(scriptId);
+        if (entry == null) return false;
+        synchronized (entry) {
+            entry.resetCapture();
+            float bodyYaw = Mth.lerp(partialTick, entity.yBodyRotO, entity.yBodyRot);
             bindCommonVars(entry.script, entity, bodyYaw, partialTick, animData, limbSwing, limbSwingAmount, netHeadYaw, headPitch);
 
+            float prevHatXRot = model.hat.xRot, prevHatYRot = model.hat.yRot, prevHatZRot = model.hat.zRot;
+            float prevHatX = model.hat.x, prevHatY = model.hat.y, prevHatZ = model.hat.z;
+
             PartBinding head = bindPart(entry.script, "head", model.head);
+            PartBinding headwear = bindPart(entry.script, "headwear", model.hat);
             PartBinding body = bindPart(entry.script, "body", model.body);
             PartBinding rightArm = bindPart(entry.script, "rightArm", model.rightArm);
             PartBinding leftArm = bindPart(entry.script, "leftArm", model.leftArm);
@@ -407,11 +462,27 @@ public final class FskModelRunner {
             entry.script.run();
 
             head.applyTo(model.head);
+            headwear.applyTo(model.hat);
             body.applyTo(model.body);
             rightArm.applyTo(model.rightArm);
             leftArm.applyTo(model.leftArm);
             rightLeg.applyTo(model.rightLeg);
             leftLeg.applyTo(model.leftLeg);
+
+            if (!headwear.hasAnyBinding()) return false;
+            boolean changedFromBefore = Math.abs(model.hat.xRot - prevHatXRot) > 1e-5F
+                    || Math.abs(model.hat.yRot - prevHatYRot) > 1e-5F
+                    || Math.abs(model.hat.zRot - prevHatZRot) > 1e-5F
+                    || Math.abs(model.hat.x - prevHatX) > 1e-5F
+                    || Math.abs(model.hat.y - prevHatY) > 1e-5F
+                    || Math.abs(model.hat.z - prevHatZ) > 1e-5F;
+            boolean differsFromHead = Math.abs(model.hat.xRot - model.head.xRot) > 1e-5F
+                    || Math.abs(model.hat.yRot - model.head.yRot) > 1e-5F
+                    || Math.abs(model.hat.zRot - model.head.zRot) > 1e-5F
+                    || Math.abs(model.hat.x - model.head.x) > 1e-5F
+                    || Math.abs(model.hat.y - model.head.y) > 1e-5F
+                    || Math.abs(model.hat.z - model.head.z) > 1e-5F;
+            return changedFromBefore || differsFromHead;
         }
     }
 
@@ -429,15 +500,10 @@ public final class FskModelRunner {
             mz = dm.z;
         }
         Vec3 look = entity.getViewVector(partialTick);
-        HeroEntityData hData = entity.getData(ModAttachments.HERO_DATA);
-        float scale = Math.max(0.0625F, hData.getInterpolatedFloat("fiskheroes:scale", partialTick));
 
         script.assign("data", animData.singleValue);
         for (int i = 0; i < animData.slots.length; i++) {
             script.assign("data_" + i, animData.slots[i]);
-        }
-        if (!animData.isSlotLoaded(2)) {
-            script.assign("data_2", scale);
         }
         script.assign("limbSwing", limbSwing);
         script.assign("limbSwingAmount", limbSwingAmount);
@@ -466,6 +532,10 @@ public final class FskModelRunner {
     }
 
     private record PartBinding(Var rotX, Var rotY, Var rotZ, Var posX, Var posY, Var posZ) {
+        boolean hasAnyBinding() {
+            return rotX != null || rotY != null || rotZ != null || posX != null || posY != null || posZ != null;
+        }
+
         void applyTo(ModelPart part) {
             if (rotX != null) part.xRot = (float) rotX.getAsDouble();
             if (rotY != null) part.yRot = (float) rotY.getAsDouble();

@@ -124,6 +124,21 @@ public class ModDataComponents {
                     .persistent(BulletData.CODEC)
                     .networkSynchronized(BulletData.STREAM_CODEC));
 
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> GUN_AMMO =
+            DATA_COMPONENTS.registerComponentType("gun_ammo", builder -> builder
+                    .persistent(Codec.INT)
+                    .networkSynchronized(ByteBufCodecs.VAR_INT));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BURST_REMAINING =
+            DATA_COMPONENTS.registerComponentType("burst_remaining", builder -> builder
+                    .persistent(Codec.INT)
+                    .networkSynchronized(ByteBufCodecs.VAR_INT));
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> BURST_DELAY =
+            DATA_COMPONENTS.registerComponentType("burst_delay", builder -> builder
+                    .persistent(Codec.INT)
+                    .networkSynchronized(ByteBufCodecs.VAR_INT));
+
     public static void register(IEventBus modBus) {
         DATA_COMPONENTS.register(modBus);
     }

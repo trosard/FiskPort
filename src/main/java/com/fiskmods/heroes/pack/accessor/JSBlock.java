@@ -2,10 +2,14 @@ package com.fiskmods.heroes.pack.accessor;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+import java.util.List;
 
 public class JSBlock {
     public static final JSBlock EMPTY = new JSBlock(null, null, null);
@@ -94,13 +98,36 @@ public class JSBlock {
         return JSItem.wrap(new ItemStack(state.getBlock()));
     }
 
+    public JSItem itemDropped() {
+        if (isEmpty() || level == null || pos == null) return JSItem.EMPTY;
+        if (level instanceof ServerLevel sl) {
+            List<ItemStack> drops = Block.getDrops(state, sl, pos, level.getBlockEntity(pos));
+            if (!drops.isEmpty()) {
+                return JSItem.wrap(drops.get(0));
+            }
+        }
+        return JSItem.wrap(new ItemStack(state.getBlock().asItem()));
+    }
+
     public boolean matches(JSBlock other) {
         if (other == null) return false;
-        return this.name().equals(other.name());
+        return this.name().equals(other.name()) && this.metadata() == other.metadata();
     }
 
     @Override
     public String toString() {
-        return name();
+        return name() + "@" + metadata();
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (obj instanceof String s && name().equals(s)) return true;
+        return toString().equals(String.valueOf(obj));
+    }
+
+    @Override
+    public int hashCode() {
+        return toString().hashCode();
     }
 }

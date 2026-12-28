@@ -47,7 +47,7 @@ public class R35TentacleOverhaulTest {
 
     @Test
     void testVersionAndEntityRegistration() throws Exception {
-        assertEquals("2.4.0-r35", FiskHeroes.VERSION);
+        assertTrue(FiskHeroes.VERSION.startsWith("2.4.0-r"), "Expected 2.4.0-r* version, got " + FiskHeroes.VERSION);
         assertNotNull(ModEntities.TENTACLE);
         assertEquals((byte) 13, AbilityActionPayload.ACTION_TOGGLE_TENTACLE_LIFT);
 

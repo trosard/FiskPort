@@ -132,6 +132,104 @@ public class ModEntities {
                     .updateInterval(2)
                     .build("rotten_tomato"));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityBatarang>> BATARANG =
+            ENTITIES.register("batarang", () -> EntityType.Builder.<EntityBatarang>of(EntityBatarang::new, MobCategory.MISC)
+                    .sized(0.35F, 0.2F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("batarang"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityThrowingStar>> THROWING_STAR =
+            ENTITIES.register("throwing_star", () -> EntityType.Builder.<EntityThrowingStar>of(EntityThrowingStar::new, MobCategory.MISC)
+                    .sized(0.3F, 0.2F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("throwing_star"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntitySmokePellet>> SMOKE_PELLET =
+            ENTITIES.register("smoke_pellet", () -> EntityType.Builder.<EntitySmokePellet>of(EntitySmokePellet::new, MobCategory.MISC)
+                    .sized(0.25F, 0.25F)
+                    .clientTrackingRange(8)
+                    .updateInterval(2)
+                    .build("smoke_pellet"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityFreezeGrenade>> FREEZE_GRENADE =
+            ENTITIES.register("freeze_grenade", () -> EntityType.Builder.<EntityFreezeGrenade>of(EntityFreezeGrenade::new, MobCategory.MISC)
+                    .sized(0.3F, 0.3F)
+                    .clientTrackingRange(8)
+                    .updateInterval(2)
+                    .build("freeze_grenade"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityGrenade>> GRENADE =
+            ENTITIES.register("grenade", () -> EntityType.Builder.<EntityGrenade>of(EntityGrenade::new, MobCategory.MISC)
+                    .sized(0.3F, 0.3F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("grenade"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityWebProjectile>> WEB_PROJECTILE =
+            ENTITIES.register("web_projectile", () -> EntityType.Builder.<EntityWebProjectile>of(EntityWebProjectile::new, MobCategory.MISC)
+                    .sized(0.3F, 0.3F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build("web_projectile"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityIcicle>> ICICLE =
+            ENTITIES.register("icicle", () -> EntityType.Builder.<EntityIcicle>of(EntityIcicle::new, MobCategory.MISC)
+                    .sized(0.25F, 0.25F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("icicle"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityCactusSpike>> CACTUS_SPIKE =
+            ENTITIES.register("cactus_spike", () -> EntityType.Builder.<EntityCactusSpike>of(EntityCactusSpike::new, MobCategory.MISC)
+                    .sized(0.2F, 0.2F)
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("cactus_spike"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntitySonicWave>> SONIC_WAVE =
+            ENTITIES.register("sonic_wave", () -> EntityType.Builder.<EntitySonicWave>of(EntitySonicWave::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build("sonic_wave"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityEarthquake>> EARTHQUAKE =
+            ENTITIES.register("earthquake", () -> EntityType.Builder.<EntityEarthquake>of(EntityEarthquake::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .clientTrackingRange(12)
+                    .updateInterval(4)
+                    .build("earthquake"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntitySpellWhip>> SPELL_WHIP =
+            ENTITIES.register("spell_whip", () -> EntityType.Builder.<EntitySpellWhip>of(EntitySpellWhip::new, MobCategory.MISC)
+                    .sized(0.4F, 0.4F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build("spell_whip"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityEarthCrack>> EARTH_CRACK =
+            ENTITIES.register("earth_crack", () -> EntityType.Builder.<EntityEarthCrack>of(EntityEarthCrack::new, MobCategory.MISC)
+                    .sized(1.0F, 0.5F)
+                    .clientTrackingRange(12)
+                    .updateInterval(2)
+                    .build("earth_crack"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityIllusionDrone>> ILLUSION_DRONE =
+            ENTITIES.register("illusion_drone", () -> EntityType.Builder.<EntityIllusionDrone>of(EntityIllusionDrone::new, MobCategory.MISC)
+                    .sized(0.6F, 0.6F)
+                    .clientTrackingRange(12)
+                    .updateInterval(1)
+                    .build("illusion_drone"));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<EntityGrapplingPair>> GRAPPLING_PAIR =
+            ENTITIES.register("grappling_pair", () -> EntityType.Builder.<EntityGrapplingPair>of(EntityGrapplingPair::new, MobCategory.MISC)
+                    .sized(0.3F, 0.3F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build("grappling_pair"));
+
     public static void register(IEventBus modBus) {
         ENTITIES.register(modBus);
         modBus.addListener(ModEntities::onEntityAttributes);
@@ -169,5 +267,6 @@ public class ModEntities {
         event.put(SPELL_DUPLICATE.get(), EntitySpellDuplicate.createAttributes().build());
         event.put(CACTUS_MINION.get(), EntityCactus.createAttributes().build());
         event.put(CREETLE.get(), EntityCreetle.createAttributes().build());
+        event.put(ILLUSION_DRONE.get(), EntityIllusionDrone.createAttributes().build());
     }
 }

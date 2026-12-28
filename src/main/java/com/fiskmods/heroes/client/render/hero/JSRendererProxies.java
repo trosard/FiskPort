@@ -42,11 +42,34 @@ public final class JSRendererProxies {
         }
     }
 
+    public static final class CubeOffsetRef {
+        public final String modelKey;
+        public final JSResource modelResource;
+        public final String cubeName;
+        public final String mirrorCubeName;
+        public final double x, y, z;
+
+        public CubeOffsetRef(String modelKey, JSResource modelResource, String cubeName, String mirrorCubeName,
+                             double x, double y, double z) {
+            this.modelKey = modelKey;
+            this.modelResource = modelResource;
+            this.cubeName = cubeName;
+            this.mirrorCubeName = mirrorCubeName;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+    }
+
     public static class AnchorHolder {
         public String part = "body";
         public double[] offset = new double[]{0.0, 0.0, 0.0};
         public boolean hasOffset = false;
         public boolean ignoreAnchor = false;
+        public String cubeModelKey;
+        public JSResource cubeModelResource;
+        public String cubeName;
+        public String mirrorCubeName;
         JSEffect owner;
 
         private void syncOwner() {
@@ -64,17 +87,36 @@ public final class JSRendererProxies {
             this.offset[1] = 0.0;
             this.offset[2] = 0.0;
             this.hasOffset = false;
+            this.cubeModelKey = null;
+            this.cubeModelResource = null;
+            this.cubeName = null;
+            this.mirrorCubeName = null;
             syncOwner();
             return this;
         }
         public AnchorHolder set(String part, Object offset) {
             if (part != null) this.part = part;
-            double[] arr = toDoubleArray(offset);
-            if (arr != null && arr.length >= 3) {
-                this.offset[0] = arr[0];
-                this.offset[1] = arr[1];
-                this.offset[2] = arr[2];
+            if (offset instanceof CubeOffsetRef ref) {
+                this.cubeModelKey = ref.modelKey;
+                this.cubeModelResource = ref.modelResource;
+                this.cubeName = ref.cubeName;
+                this.mirrorCubeName = ref.mirrorCubeName;
+                this.offset[0] = ref.x;
+                this.offset[1] = ref.y;
+                this.offset[2] = ref.z;
                 this.hasOffset = true;
+            } else {
+                this.cubeModelKey = null;
+                this.cubeModelResource = null;
+                this.cubeName = null;
+                this.mirrorCubeName = null;
+                double[] arr = toDoubleArray(offset);
+                if (arr != null && arr.length >= 3) {
+                    this.offset[0] = arr[0];
+                    this.offset[1] = arr[1];
+                    this.offset[2] = arr[2];
+                    this.hasOffset = true;
+                }
             }
             syncOwner();
             return this;
@@ -98,6 +140,11 @@ public final class JSRendererProxies {
         public final double anchorOffsetX, anchorOffsetY, anchorOffsetZ;
         public final boolean anchorHasOffset;
         public final boolean ignoreAnchor;
+        public final String anchorCubeModelKey;
+        public final JSResource anchorCubeModelResource;
+        public final String anchorCubeName;
+        public final String anchorMirrorCubeName;
+        public final JSResource boundAnimation;
         public final int colorRgb;
         public final boolean colorSet;
         public final double opacity;
@@ -165,6 +212,11 @@ public final class JSRendererProxies {
             this.anchorOffsetZ = this.anchorOffZ;
             this.anchorHasOffset = eff.anchor.hasOffset || eff.anchorHasOffset;
             this.ignoreAnchor = eff.ignoreAnchor || eff.anchor.ignoreAnchor;
+            this.anchorCubeModelKey = eff.anchor.cubeModelKey;
+            this.anchorCubeModelResource = eff.anchor.cubeModelResource;
+            this.anchorCubeName = eff.anchor.cubeName;
+            this.anchorMirrorCubeName = eff.anchor.mirrorCubeName;
+            this.boundAnimation = eff.boundAnimation;
             this.colorRgb = eff.color.value;
             this.colorSet = eff.color.set;
             this.opacity = eff.opacity;
@@ -560,24 +612,22 @@ public final class JSRendererProxies {
             return this;
         }
 
-        public double[] getCubeOffset(Object... args) {
-            if (args != null && args.length > 0 && this.key != null && !this.key.isEmpty()) {
+        public CubeOffsetRef getCubeOffset(Object... args) {
+            String primary = (args != null && args.length > 0 && args[0] != null) ? String.valueOf(args[0]) : null;
+            String mirror = (args != null && args.length > 1 && args[1] != null) ? String.valueOf(args[1]) : primary;
+            double x = offsetX, y = offsetY, z = offsetZ;
+            if (primary != null && this.key != null && !this.key.isEmpty()) {
                 try {
                     TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(this.key);
                     if (tbl != null) {
-                        double x = 0.0, y = 0.0, z = 0.0;
-                        for (Object a : args) {
-                            if (a == null) continue;
-                            float[] off = tbl.getCubeOffset(String.valueOf(a));
-                            x += off[0];
-                            y += off[1];
-                            z += off[2];
-                        }
-                        return new double[]{x, y, z};
+                        float[] off = tbl.getCubeOffset(primary);
+                        x = off[0];
+                        y = off[1];
+                        z = off[2];
                     }
                 } catch (Throwable ignored) {}
             }
-            return new double[]{offsetX, offsetY, offsetZ};
+            return new CubeOffsetRef(this.key, this, primary, mirror, x, y, z);
         }
 
         public double getFlutter(JSEntity entity) {
