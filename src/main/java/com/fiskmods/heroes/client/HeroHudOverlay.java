@@ -193,7 +193,6 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             boolean drewHardcodedRing = renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
             renderGenericPowerHuds(gui, hero, data, spec, partialTick, screenW, screenH, drewHardcodedRing);
         }
-        renderPowerIcons(gui, font, player, hero, data, screenW, screenH);
         renderSpeedBars(gui, mc, font, player, hero, data, screenW, screenH);
         renderShieldIndicator(gui, font, player, hero, data, screenW, screenH);
         renderAbilityProgressBar(gui, mc, player, hero, data, partialTick, screenW, screenH);
@@ -259,115 +258,6 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         // Center dot
         gui.fill(cx - 1, cy - 1, cx + 2, cy + 2, shadow);
         gui.fill(cx, cy, cx + 1, cy + 1, targetingLiving ? 0xFFFF4444 : 0xFFFFFFFF);
-    }
-
-    private record PowerIconEntry(String code, boolean active, boolean disabled, float cooldownFrac) {}
-
-    private void renderPowerIcons(GuiGraphics gui, Font font, Player player, Hero hero,
-                                  HeroEntityData data, int screenW, int screenH) {
-        List<PowerIconEntry> entries = new ArrayList<>();
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SUPER_SPEED, "SPD", data.getBool("fiskheroes:speeding"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.CONTROLLED_FLIGHT, "FLY", data.getBool("fiskheroes:flying"), null);
-        if (!hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)) {
-            addPowerIconIfPresent(entries, player, hero, data, Modifier.FLIGHT, "FLY", data.getBool("fiskheroes:flying"), null);
-        }
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.INTANGIBILITY, "PHZ", data.getBool("fiskheroes:intangible"), "fiskheroes:dyn/intangibility_cooldown");
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.INVISIBILITY, "INV", data.getBool("fiskheroes:invisible"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHADOWFORM, "SHD", data.getBool("fiskheroes:shadowform"), "fiskheroes:dyn/shadowform_cooldown");
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SIZE_MANIPULATION, "SIZ", Math.abs(data.getFloat("fiskheroes:scale") - 1.0F) > 0.05F, "fiskheroes:dyn/giant_mode_cooldown");
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.TELEKINESIS, "TK", data.getBool("fiskheroes:telekinesis"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.TELEPORTATION, "TP", data.getByte("fiskheroes:teleport_delay") > 0, null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SLOW_MOTION, "SLW", data.getBool("fiskheroes:slow_motion"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.GRAVITY_MANIPULATION, "GRV", data.getBool("fiskheroes:gravity_manip"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHIELD, "SHL", data.getBool("fiskheroes:shield"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.TENTACLES, "TNT", data.getBool("fiskheroes:tentacles_deployed"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.WALL_CRAWLING, "WLC", data.getBool("fiskheroes:wall_crawling"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.HEAT_VISION, "HV", data.getBool("fiskheroes:heat_vision"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.CHARGED_BEAM, "BM", data.getFloat("fiskheroes:beam_shooting") > 0.01F || data.getFloat("fiskheroes:beam_charge") > 0.01F, null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.ENERGY_PROJECTION, "EP", data.getBool("fiskheroes:energy_projection"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SONIC_WAVES, "SNC", data.getBool("fiskheroes:sonic_waves"), null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.LIGHTNING_CAST, "LC", data.getCooldown("lightning_cast") > 0, null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.SHADOWDOME, "DOM", data.getFloat("fiskheroes:lightsout_timer") > 0.01F, null);
-        addPowerIconIfPresent(entries, player, hero, data, Modifier.METAL_SKIN, "MTL", data.getBool("fiskheroes:metal_skin"), "fiskheroes:dyn/steel_cooldown");
-
-        if (entries.isEmpty()) return;
-
-        int slotW = 20;
-        int slotH = 16;
-        int gap = 2;
-        int maxShown = Math.min(entries.size(), 8);
-        int totalW = maxShown * slotW + (maxShown - 1) * gap;
-        int startX = screenW - totalW - 8;
-        int y = 8;
-
-        for (int i = 0; i < maxShown; i++) {
-            PowerIconEntry entry = entries.get(i);
-            int bx = startX + i * (slotW + gap);
-
-            // Outer frame & backing
-            gui.fill(bx, y, bx + slotW, y + slotH, 0xB8000000);
-            int borderCol;
-            int textCol;
-            if (entry.disabled) {
-                borderCol = 0xCCDD3333;
-                textCol = 0xFFFF6666;
-            } else if (entry.active) {
-                borderCol = 0xEE55FFAA;
-                textCol = 0xFFCCFFDD;
-            } else {
-                borderCol = 0x88667788;
-                textCol = 0xFFCCCCCC;
-            }
-            gui.fill(bx, y, bx + slotW, y + 1, borderCol);
-            gui.fill(bx, y + slotH - 1, bx + slotW, y + slotH, borderCol);
-            gui.fill(bx, y, bx + 1, y + slotH, borderCol);
-            gui.fill(bx + slotW - 1, y, bx + slotW, y + slotH, borderCol);
-
-            if (entry.cooldownFrac > 0.01F) {
-                int ch = Math.round((slotH - 2) * Mth.clamp(entry.cooldownFrac, 0.0F, 1.0F));
-                gui.fill(bx + 1, y + slotH - 1 - ch, bx + slotW - 1, y + slotH - 1, 0x88FF8833);
-            } else if (entry.disabled) {
-                gui.fill(bx + 1, y + 1, bx + slotW - 1, y + slotH - 1, 0x55881111);
-            } else if (entry.active) {
-                gui.fill(bx + 1, y + 1, bx + slotW - 1, y + slotH - 1, 0x4433AA66);
-            }
-
-            gui.pose().pushPose();
-            float scale = 0.65F;
-            int tw = font.width(entry.code);
-            gui.pose().translate(bx + (slotW - tw * scale) * 0.5F, y + (slotH - 7 * scale) * 0.5F + 0.5F, 0.0F);
-            gui.pose().scale(scale, scale, 1.0F);
-            gui.drawString(font, entry.code, 0, 0, textCol, true);
-            gui.pose().popPose();
-        }
-    }
-
-    private static void addPowerIconIfPresent(List<PowerIconEntry> out, Player player, Hero hero, HeroEntityData data,
-                                              Modifier mod, String code, boolean active, String cdKey) {
-        boolean hasAny = hero.getModifierEntries().anyMatch(e -> e.modifier == mod);
-        if (!hasAny) return;
-        boolean enabled = hero.hasEnabledModifier(player, mod);
-        boolean disabled = !enabled;
-        if (mod == Modifier.SUPER_SPEED && (data.hasStatusEffect("speed_dampener") || data.hasStatusEffect("speed_sickness"))) {
-            disabled = true;
-        }
-        if (mod == Modifier.INTANGIBILITY && data.hasStatusEffect("phase_suppressant")) {
-            disabled = true;
-        }
-        if (data.hasStatusEffect("tutridium") || data.hasStatusEffect("eternium")) {
-            disabled = true;
-        }
-        float cdFrac = 0.0F;
-        if (cdKey != null) {
-            cdFrac = Mth.clamp(data.getFloat(cdKey), 0.0F, 1.0F);
-        } else if (mod == Modifier.SHIELD) {
-            int sc = data.getInt("fiskheroes:shield_cooldown");
-            if (sc > 0) cdFrac = Mth.clamp(sc / 100.0F, 0.0F, 1.0F);
-        } else if (mod == Modifier.LIGHTNING_CAST) {
-            int lc = data.getCooldown("lightning_cast");
-            if (lc > 0) cdFrac = Mth.clamp(lc / 40.0F, 0.0F, 1.0F);
-        }
-        out.add(new PowerIconEntry(code, active && !disabled, disabled, cdFrac));
     }
 
     private void renderGenericPowerHuds(GuiGraphics gui, Hero hero, HeroEntityData data, HeroRendererSpec spec,
