@@ -101,19 +101,6 @@ public class FabricatorPlayerData implements INBTSerializable<CompoundTag> {
         return true;
     }
 
-    public static int[] snapshotPlayerPrices(Player player) {
-        FabricatorPriceType[] values = FabricatorPriceType.values();
-        int[] out = new int[values.length];
-        if (player == null || player.isCreative()) {
-            Arrays.fill(out, Integer.MAX_VALUE);
-            return out;
-        }
-        for (int i = 0; i < values.length; i++) {
-            out[i] = values[i].get(player);
-        }
-        return out;
-    }
-
     public boolean canUnlock(Player player, FabricatorNode node) {
         if (node == null || isUnlocked(node.id) || !isOpen(node)) return false;
         if (player != null && !player.isCreative()) {
@@ -124,24 +111,6 @@ public class FabricatorPlayerData implements INBTSerializable<CompoundTag> {
                 }
             }
             if (!areAllCriteriaMet(player, node)) return false;
-        }
-        return true;
-    }
-
-    public boolean canUnlock(Player player, FabricatorNode node, int[] playerPrices) {
-        if (node == null || isUnlocked(node.id) || !isOpen(node)) return false;
-        boolean checkPrices = (player != null && !player.isCreative()) || (player == null && playerPrices != null);
-        if (checkPrices) {
-            FabricatorPriceType[] values = FabricatorPriceType.values();
-            for (int i = 0; i < values.length; i++) {
-                int cost = node.getPriceRequirement(values[i]);
-                if (cost > 0 && (playerPrices == null || i >= playerPrices.length || playerPrices[i] < cost)) {
-                    return false;
-                }
-            }
-        }
-        if (player != null && !player.isCreative() && !areAllCriteriaMet(player, node)) {
-            return false;
         }
         return true;
     }

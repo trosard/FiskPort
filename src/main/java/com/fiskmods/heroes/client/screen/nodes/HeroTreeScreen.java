@@ -89,7 +89,6 @@ public class HeroTreeScreen extends Screen {
 
         if (!this.initializedTree) {
             this.initializedTree = true;
-            getData().ensureAutoUnlocks();
             if (lastSearch != null) {
                 this.searchBox.setText(lastSearch);
                 lastSearch = null;
@@ -117,7 +116,9 @@ public class HeroTreeScreen extends Screen {
     public FabricatorPlayerData getData() {
         Player p = Minecraft.getInstance().player;
         if (p == null) return new FabricatorPlayerData();
-        return p.getData(ModAttachments.FABRICATOR_DATA);
+        FabricatorPlayerData d = p.getData(ModAttachments.FABRICATOR_DATA);
+        d.ensureAutoUnlocks();
+        return d;
     }
 
     @Override
@@ -143,7 +144,6 @@ public class HeroTreeScreen extends Screen {
                         FabricatorPlayerData data = getData();
                         if (data.canUnlock(player, sel.entry)) {
                             data.unlock(player, sel.entry);
-                            data.ensureAutoUnlocks();
                             PacketDistributor.sendToServer(new UnlockFabricatorNodePayload(sel.entry.id));
                         }
                     }
@@ -154,10 +154,6 @@ public class HeroTreeScreen extends Screen {
         }
 
         this.tree.update();
-        Player tickPlayer = Minecraft.getInstance().player;
-        if (tickPlayer != null) {
-            this.tree.refreshNodeStatuses(tickPlayer, getData());
-        }
         this.sidebar.update();
         if (this.searchBox != null) {
             this.searchBox.setEnabled(this.tree.getOverview() != null);

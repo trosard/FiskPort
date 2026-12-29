@@ -204,14 +204,6 @@ public class DatabaseNodeTree {
         this.panTargetY = Mth.clamp(-this.minBoundsY - this.boundsH / 2.0F,
                 -this.parent.height / 3.0F, this.parent.height / 3.0F);
         onResized();
-        refreshNodeStatuses(Minecraft.getInstance().player, parent.getData());
-    }
-
-    public void refreshNodeStatuses(Player player, FabricatorPlayerData data) {
-        int[] prices = FabricatorPlayerData.snapshotPlayerPrices(player);
-        for (DatabaseNode n : this.nodes) {
-            n.refreshStatus(player, data, prices);
-        }
     }
 
     private void calculateParentPos(DatabaseNode node, Vector2f lastPos,
@@ -544,65 +536,41 @@ public class DatabaseNodeTree {
             RenderSystem.disableBlend();
         }
 
-        // Pass 2: ALL visible 3-layered hexagons + expanding particle rings in 1 single draw call
-        if (!this.nodes.isEmpty()) {
-            Matrix4f treeMat = gui.pose().last().pose();
-            int sw = this.parent.width;
-            int sh = this.parent.height;
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.disableCull();
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        // Pass 2: 3-layered hexagons + expanding particle rings
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
 
-            BufferBuilder hexBuf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
-            for (DatabaseNode n : this.nodes) {
-                if (n == this.hovered || n == this.focused) continue;
-                n.appendHexGeometry(hexBuf, treeMat, this.parent, this, nav, ticks, partialTick, x, y, scale, sw, sh);
-            }
-            if (this.focused != null && this.focused != this.hovered && this.nodes.contains(this.focused)) {
-                this.focused.appendHexGeometry(hexBuf, treeMat, this.parent, this, nav, ticks, partialTick, x, y, scale, sw, sh);
-            }
-            if (this.hovered != null) {
-                this.hovered.appendHexGeometry(hexBuf, treeMat, this.parent, this, nav, ticks, partialTick, x, y, scale, sw, sh);
-            }
-            MeshData hexMesh = hexBuf.build();
-            if (hexMesh != null) {
-                BufferUploader.drawWithShader(hexMesh);
-            }
-            RenderSystem.enableCull();
-            RenderSystem.disableBlend();
+        for (DatabaseNode n : this.nodes) {
+            if (n == this.hovered || n == this.focused) continue;
+            n.drawHexPass(gui, this.parent, this, nav, ticks, partialTick, player, data);
         }
+        if (this.focused != null && this.focused != this.hovered && this.nodes.contains(this.focused)) {
+            this.focused.drawHexPass(gui, this.parent, this, nav, ticks, partialTick, player, data);
+        }
+        if (this.hovered != null) {
+            this.hovered.drawHexPass(gui, this.parent, this, nav, ticks, partialTick, player, data);
+        }
+        RenderSystem.enableCull();
+        RenderSystem.disableBlend();
 
-        // Pass 3: frustum-culled icons (sprite-only tinting, zero dark square overlay!)
+        // Pass 3: icons & padlocks
         gui.flush();
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        int sw = this.parent.width;
-        int sh = this.parent.height;
         for (DatabaseNode n : this.nodes) {
             if (n == this.hovered || n == this.focused) continue;
-            n.drawIconPass(gui, this.parent, this, nav, partialTick, font, x, y, scale, sw, sh);
+            n.drawForegroundPass(gui, this.parent, this, nav, partialTick, player, data, font);
         }
         if (this.focused != null && this.focused != this.hovered && this.nodes.contains(this.focused)) {
-            this.focused.drawIconPass(gui, this.parent, this, nav, partialTick, font, x, y, scale, sw, sh);
+            this.focused.drawForegroundPass(gui, this.parent, this, nav, partialTick, player, data, font);
         }
         if (this.hovered != null) {
-            this.hovered.drawIconPass(gui, this.parent, this, nav, partialTick, font, x, y, scale, sw, sh);
+            this.hovered.drawForegroundPass(gui, this.parent, this, nav, partialTick, player, data, font);
         }
 
-        // Pass 4: frustum-culled padlocks (batched texture binding with widgets.png)
-        for (DatabaseNode n : this.nodes) {
-            if (n == this.hovered || n == this.focused) continue;
-            n.drawPadlockPass(gui, this.parent, this, nav, partialTick, x, y, scale, sw, sh);
-        }
-        if (this.focused != null && this.focused != this.hovered && this.nodes.contains(this.focused)) {
-            this.focused.drawPadlockPass(gui, this.parent, this, nav, partialTick, x, y, scale, sw, sh);
-        }
-        if (this.hovered != null) {
-            this.hovered.drawPadlockPass(gui, this.parent, this, nav, partialTick, x, y, scale, sw, sh);
-        }
-
-        // Pass 5: hovered node label pill (exact 1.7.10 cyan gradient ribbon + typewriter reveal, NO truncation!)
+        // Pass 4: hovered node label pill (exact 1.7.10 cyan gradient ribbon + typewriter reveal, NO truncation!)
         drawLabel(gui, x, y, nav, scale, partialTick, font);
 
         gui.pose().popPose();
