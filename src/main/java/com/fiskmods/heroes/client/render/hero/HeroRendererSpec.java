@@ -1650,6 +1650,9 @@ public class HeroRendererSpec {
         try {
             TxDynamicTextureHelper.clearAll();
         } catch (Throwable ignored) {}
+        try {
+            com.fiskmods.heroes.client.render.tile.HeroArmorItemRenderer.clearCache();
+        } catch (Throwable ignored) {}
     }
 
     public static int slotIndex(String slotName) {

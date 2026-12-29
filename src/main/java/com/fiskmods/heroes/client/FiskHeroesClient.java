@@ -114,7 +114,7 @@ public class FiskHeroesClient {
         IClientItemExtensions heroArmorExt = new IClientItemExtensions() {
             @Override
             public BlockEntityWithoutLevelRenderer getCustomRenderer() {
-                return HeroArmorItemRenderer.INSTANCE;
+                return HeroArmorItemRenderer.getInstance();
             }
         };
         event.registerItem(heroArmorExt,
