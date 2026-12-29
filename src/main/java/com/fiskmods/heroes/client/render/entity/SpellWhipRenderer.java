@@ -159,16 +159,47 @@ public class SpellWhipRenderer extends EntityRenderer<EntitySpellWhip> {
 
     private static void emitRibbonSegment(BufferBuilder buf, Matrix4f mat, Vec3 a, Vec3 b, float w,
                                           int r, int g, int bl, int al) {
-        // Crossed quad ribbon so the glowing energy whip is visible from every camera angle
-        buf.addVertex(mat, (float) a.x - w, (float) a.y, (float) a.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) a.x + w, (float) a.y, (float) a.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) b.x + w, (float) b.y, (float) b.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) b.x - w, (float) b.y, (float) b.z).setColor(r, g, bl, al);
+        Vec3 diff = b.subtract(a);
+        if (diff.lengthSqr() < 1e-8) return;
+        Vec3 dir = diff.normalize();
+        Vec3 ref = Math.abs(dir.y) > 0.9 ? new Vec3(1.0, 0.0, 0.0) : new Vec3(0.0, 1.0, 0.0);
+        float hw = w * 0.78F;
+        Vec3 right = dir.cross(ref).normalize().scale(hw);
+        Vec3 up = right.cross(dir).normalize().scale(hw);
 
-        buf.addVertex(mat, (float) a.x, (float) a.y - w, (float) a.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) a.x, (float) a.y + w, (float) a.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) b.x, (float) b.y + w, (float) b.z).setColor(r, g, bl, al);
-        buf.addVertex(mat, (float) b.x, (float) b.y - w, (float) b.z).setColor(r, g, bl, al);
+        float rx = (float) right.x, ry = (float) right.y, rz = (float) right.z;
+        float ux = (float) up.x, uy = (float) up.y, uz = (float) up.z;
+
+        float a0x = (float) a.x + rx + ux, a0y = (float) a.y + ry + uy, a0z = (float) a.z + rz + uz;
+        float a1x = (float) a.x - rx + ux, a1y = (float) a.y - ry + uy, a1z = (float) a.z - rz + uz;
+        float a2x = (float) a.x - rx - ux, a2y = (float) a.y - ry - uy, a2z = (float) a.z - rz - uz;
+        float a3x = (float) a.x + rx - ux, a3y = (float) a.y + ry - uy, a3z = (float) a.z + rz - uz;
+
+        float b0x = (float) b.x + rx + ux, b0y = (float) b.y + ry + uy, b0z = (float) b.z + rz + uz;
+        float b1x = (float) b.x - rx + ux, b1y = (float) b.y - ry + uy, b1z = (float) b.z - rz + uz;
+        float b2x = (float) b.x - rx - ux, b2y = (float) b.y - ry - uy, b2z = (float) b.z - rz - uz;
+        float b3x = (float) b.x + rx - ux, b3y = (float) b.y + ry - uy, b3z = (float) b.z + rz - uz;
+
+        // 4-face 3D rectangular prism segment (no crossed '+' quads)
+        buf.addVertex(mat, a0x, a0y, a0z).setColor(r, g, bl, al);
+        buf.addVertex(mat, a1x, a1y, a1z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b1x, b1y, b1z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b0x, b0y, b0z).setColor(r, g, bl, al);
+
+        buf.addVertex(mat, a1x, a1y, a1z).setColor(r, g, bl, al);
+        buf.addVertex(mat, a2x, a2y, a2z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b2x, b2y, b2z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b1x, b1y, b1z).setColor(r, g, bl, al);
+
+        buf.addVertex(mat, a2x, a2y, a2z).setColor(r, g, bl, al);
+        buf.addVertex(mat, a3x, a3y, a3z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b3x, b3y, b3z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b2x, b2y, b2z).setColor(r, g, bl, al);
+
+        buf.addVertex(mat, a3x, a3y, a3z).setColor(r, g, bl, al);
+        buf.addVertex(mat, a0x, a0y, a0z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b0x, b0y, b0z).setColor(r, g, bl, al);
+        buf.addVertex(mat, b3x, b3y, b3z).setColor(r, g, bl, al);
     }
 
     @Override

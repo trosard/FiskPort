@@ -1557,11 +1557,15 @@ public class HeroWorldEffectsRenderer {
         if (aspect == BeamAspect.LIGHTNING) {
             drawJaggedLightningBeam(buf, mat, camPos, start, end, halfWidth, rgb, alpha, ageInTicks, seed);
         } else if (aspect == BeamAspect.LINE) {
-            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.55F, rgb, alpha);
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.72F, rgb, Math.round(alpha * 0.45F));
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.45F, rgb, Math.round(alpha * 0.75F));
             drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.22F, 0xFFFFFF, 255);
         } else {
-            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth, rgb, alpha);
-            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.42F, 0xFFF7E0, 255);
+            // 3 nested additive 3D bloom prism shells + bright inner core (1.7.10 volumetric look, zero '+' cross)
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 1.35F, rgb, Math.round(alpha * 0.35F));
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth, rgb, Math.round(alpha * 0.55F));
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.68F, rgb, Math.round(alpha * 0.75F));
+            drawRibbonBeam(buf, mat, camPos, start, end, halfWidth * 0.38F, 0xFFF7E0, 255);
         }
     }
 
@@ -1618,6 +1622,7 @@ public class HeroWorldEffectsRenderer {
 
     private static void drawTaperedBeam(BufferBuilder buf, Matrix4f mat, Vec3 camPos,
                                         Vec3 start, Vec3 end, float startR, float endR, int rgb, int alpha) {
+        if (alpha <= 1) return;
         Vec3 dir = end.subtract(start);
         if (dir.lengthSqr() < 1e-6) return;
         Vec3 dirN = dir.normalize();
@@ -1631,16 +1636,58 @@ public class HeroWorldEffectsRenderer {
 
         int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
 
-        emitBeamQuad(buf, mat, start, end, side1.scale(startR), side1.scale(endR), r, g, b, alpha);
-        emitBeamQuad(buf, mat, start, end, side2.scale(startR), side2.scale(endR), r, g, b, alpha);
-    }
+        // 3D 4-sided rectangular prism frustum (+ start/end caps) matching 1.7.10 volumetric beams
+        float sr = startR * 0.78F;
+        float er = endR * 0.78F;
+        float s1x = (float) side1.x, s1y = (float) side1.y, s1z = (float) side1.z;
+        float s2x = (float) side2.x, s2y = (float) side2.y, s2z = (float) side2.z;
 
-    private static void emitBeamQuad(BufferBuilder buf, Matrix4f mat, Vec3 start, Vec3 end,
-                                     Vec3 sOff, Vec3 eOff, int r, int g, int b, int a) {
-        buf.addVertex(mat, (float) (start.x - sOff.x), (float) (start.y - sOff.y), (float) (start.z - sOff.z)).setColor(r, g, b, a);
-        buf.addVertex(mat, (float) (start.x + sOff.x), (float) (start.y + sOff.y), (float) (start.z + sOff.z)).setColor(r, g, b, a);
-        buf.addVertex(mat, (float) (end.x + eOff.x), (float) (end.y + eOff.y), (float) (end.z + eOff.z)).setColor(r, g, b, a);
-        buf.addVertex(mat, (float) (end.x - eOff.x), (float) (end.y - eOff.y), (float) (end.z - eOff.z)).setColor(r, g, b, a);
+        float sx = (float) start.x, sy = (float) start.y, sz = (float) start.z;
+        float ex = (float) end.x, ey = (float) end.y, ez = (float) end.z;
+
+        float s0x = sx + (s1x + s2x) * sr, s0y = sy + (s1y + s2y) * sr, s0z = sz + (s1z + s2z) * sr;
+        float s1px = sx + (-s1x + s2x) * sr, s1py = sy + (-s1y + s2y) * sr, s1pz = sz + (-s1z + s2z) * sr;
+        float s2px = sx + (-s1x - s2x) * sr, s2py = sy + (-s1y - s2y) * sr, s2pz = sz + (-s1z - s2z) * sr;
+        float s3x = sx + (s1x - s2x) * sr, s3y = sy + (s1y - s2y) * sr, s3z = sz + (s1z - s2z) * sr;
+
+        float e0x = ex + (s1x + s2x) * er, e0y = ey + (s1y + s2y) * er, e0z = ez + (s1z + s2z) * er;
+        float e1x = ex + (-s1x + s2x) * er, e1y = ey + (-s1y + s2y) * er, e1z = ez + (-s1z + s2z) * er;
+        float e2x = ex + (-s1x - s2x) * er, e2y = ey + (-s1y - s2y) * er, e2z = ez + (-s1z - s2z) * er;
+        float e3x = ex + (s1x - s2x) * er, e3y = ey + (s1y - s2y) * er, e3z = ez + (s1z - s2z) * er;
+
+        // 4 longitudinal side faces
+        buf.addVertex(mat, s0x, s0y, s0z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, s1px, s1py, s1pz).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e1x, e1y, e1z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e0x, e0y, e0z).setColor(r, g, b, alpha);
+
+        buf.addVertex(mat, s1px, s1py, s1pz).setColor(r, g, b, alpha);
+        buf.addVertex(mat, s2px, s2py, s2pz).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e2x, e2y, e2z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e1x, e1y, e1z).setColor(r, g, b, alpha);
+
+        buf.addVertex(mat, s2px, s2py, s2pz).setColor(r, g, b, alpha);
+        buf.addVertex(mat, s3x, s3y, s3z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e3x, e3y, e3z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e2x, e2y, e2z).setColor(r, g, b, alpha);
+
+        buf.addVertex(mat, s3x, s3y, s3z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, s0x, s0y, s0z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e0x, e0y, e0z).setColor(r, g, b, alpha);
+        buf.addVertex(mat, e3x, e3y, e3z).setColor(r, g, b, alpha);
+
+        if (sr > 0.005F) {
+            buf.addVertex(mat, s0x, s0y, s0z).setColor(r, g, b, alpha);
+            buf.addVertex(mat, s3x, s3y, s3z).setColor(r, g, b, alpha);
+            buf.addVertex(mat, s2px, s2py, s2pz).setColor(r, g, b, alpha);
+            buf.addVertex(mat, s1px, s1py, s1pz).setColor(r, g, b, alpha);
+        }
+        if (er > 0.005F) {
+            buf.addVertex(mat, e0x, e0y, e0z).setColor(r, g, b, alpha);
+            buf.addVertex(mat, e1x, e1y, e1z).setColor(r, g, b, alpha);
+            buf.addVertex(mat, e2x, e2y, e2z).setColor(r, g, b, alpha);
+            buf.addVertex(mat, e3x, e3y, e3z).setColor(r, g, b, alpha);
+        }
     }
 
     private static void drawImpactFlare(BufferBuilder buf, Matrix4f mat, Vec3 pos, Vec3 camPos,

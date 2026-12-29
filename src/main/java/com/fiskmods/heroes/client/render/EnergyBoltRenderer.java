@@ -1,25 +1,34 @@
 package com.fiskmods.heroes.client.render;
 
 import com.fiskmods.heroes.common.entity.EntityEnergyBolt;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
-import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 
 /**
- * Renders glowing colored energy bolts (Repulsor Blast, Rip's Gun, Chronos Rifle, Sentry bolts)
- * as full-bright double-layered Blaze3D energy prisms aligned with velocity.
+ * 1:1 Blaze3D port of FiskHeroes 1.7.10 {@code RenderEnergyBolt}:
+ * renders glowing colored energy bolts as layered 6-face 3D rectangular prism boxes
+ * surrounding a crisp white-hot core (no crossed '+' quads).
  */
 public class EnergyBoltRenderer extends EntityRenderer<EntityEnergyBolt> {
     private static final ResourceLocation BEAM_TEX = ResourceLocation.withDefaultNamespace("textures/entity/beacon_beam.png");
+    private static final int BLOOM_LAYERS = 10;
 
     public EnergyBoltRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
@@ -40,35 +49,92 @@ public class EnergyBoltRenderer extends EntityRenderer<EntityEnergyBolt> {
             float pitch = (float) (Mth.atan2(vel.y, vel.horizontalDistance()) * (180.0 / Math.PI));
             poseStack.mulPose(Axis.YP.rotationDegrees(yaw));
             poseStack.mulPose(Axis.XP.rotationDegrees(-pitch));
+        } else {
+            poseStack.mulPose(Axis.YP.rotationDegrees(Mth.lerp(partialTick, entity.yRotO, entity.getYRot())));
+            poseStack.mulPose(Axis.XP.rotationDegrees(-Mth.lerp(partialTick, entity.xRotO, entity.getXRot())));
         }
 
-        VertexConsumer vc = buffer.getBuffer(RenderType.beaconBeam(BEAM_TEX, true));
-        drawBolt(poseStack, vc, 0.14F, 0.75F, r, g, b, 210);
-        drawBolt(poseStack, vc, 0.065F, 0.65F, 255, 255, 255, 255);
+        Matrix4f mat = poseStack.last().pose();
+
+        RenderSystem.enableBlend();
+        RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
+        RenderSystem.disableCull();
+        RenderSystem.depthMask(false);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+        BufferBuilder bloomBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        for (int i = 0; i < BLOOM_LAYERS; i++) {
+            float size = 0.325F + i * (2.5F / BLOOM_LAYERS);
+            float d = (1.0F - (float) i / BLOOM_LAYERS) * 0.1F;
+            float w = 0.0625F * size;
+            float halfLen = 0.45F + d;
+            int a = Math.max(8, Math.round((0.5F / BLOOM_LAYERS) * 255.0F));
+            emitPrismBox(bloomBuf, mat, w, w, -halfLen, halfLen, r, g, b, a);
+        }
+        MeshData bloomMesh = bloomBuf.build();
+        if (bloomMesh != null) {
+            BufferUploader.drawWithShader(bloomMesh);
+        }
+
+        // Solid crisp white-hot inner 3D rectangular prism core
+        RenderSystem.depthMask(true);
+        RenderSystem.defaultBlendFunc();
+        BufferBuilder coreBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        float coreW = 0.0625F * 0.325F;
+        emitPrismBox(coreBuf, mat, coreW, coreW, -0.45F, 0.45F, 255, 255, 255, 255);
+        MeshData coreMesh = coreBuf.build();
+        if (coreMesh != null) {
+            BufferUploader.drawWithShader(coreMesh);
+        }
+
+        RenderSystem.enableCull();
+        RenderSystem.disableBlend();
         poseStack.popPose();
         super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
     }
 
-    private static void drawBolt(PoseStack poseStack, VertexConsumer vc, float halfW, float halfLen, int r, int g, int b, int a) {
-        PoseStack.Pose pose = poseStack.last();
-        // Horizontal crossed quad along Z
-        quad(vc, pose, -halfW, 0, -halfLen, halfW, 0, -halfLen, halfW, 0, halfLen, -halfW, 0, halfLen, r, g, b, a);
-        quad(vc, pose, halfW, 0, -halfLen, -halfW, 0, -halfLen, -halfW, 0, halfLen, halfW, 0, halfLen, r, g, b, a);
-        // Vertical crossed quad along Z
-        quad(vc, pose, 0, -halfW, -halfLen, 0, halfW, -halfLen, 0, halfW, halfLen, 0, -halfW, halfLen, r, g, b, a);
-        quad(vc, pose, 0, halfW, -halfLen, 0, -halfW, -halfLen, 0, -halfW, halfLen, 0, halfW, halfLen, r, g, b, a);
-    }
+    /**
+     * Emits all 6 faces (24 vertices) of a 3D rectangular prism box aligned along Z.
+     */
+    public static void emitPrismBox(VertexConsumer vc, Matrix4f mat,
+                                    float hw, float hh, float z0, float z1,
+                                    int r, int g, int b, int a) {
+        // +Y (top)
+        vc.addVertex(mat, -hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw,  hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw,  hh, z0).setColor(r, g, b, a);
 
-    private static void quad(VertexConsumer vc, PoseStack.Pose pose,
-                             float x0, float y0, float z0,
-                             float x1, float y1, float z1,
-                             float x2, float y2, float z2,
-                             float x3, float y3, float z3,
-                             int r, int g, int b, int a) {
-        vc.addVertex(pose, x0, y0, z0).setColor(r, g, b, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, x1, y1, z1).setColor(r, g, b, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, x2, y2, z2).setColor(r, g, b, a).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
-        vc.addVertex(pose, x3, y3, z3).setColor(r, g, b, a).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(pose, 0, 1, 0);
+        // -Y (bottom)
+        vc.addVertex(mat,  hw, -hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw, -hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw, -hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw, -hh, z0).setColor(r, g, b, a);
+
+        // -X (left)
+        vc.addVertex(mat, -hw, -hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw, -hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw,  hh, z0).setColor(r, g, b, a);
+
+        // +X (right)
+        vc.addVertex(mat,  hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw, -hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw, -hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw,  hh, z0).setColor(r, g, b, a);
+
+        // +Z (front)
+        vc.addVertex(mat,  hw, -hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw,  hh, z1).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw, -hh, z1).setColor(r, g, b, a);
+
+        // -Z (back)
+        vc.addVertex(mat,  hw, -hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat,  hw,  hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw,  hh, z0).setColor(r, g, b, a);
+        vc.addVertex(mat, -hw, -hh, z0).setColor(r, g, b, a);
     }
 
     @Override

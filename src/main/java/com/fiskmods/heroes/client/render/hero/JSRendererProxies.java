@@ -130,6 +130,10 @@ public final class JSRendererProxies {
     public record BeamEntry(double ox, double oy, double oz, float sx, float sy,
                             String anchor, double[] firstPerson, boolean hasFirstPerson) {}
 
+    public record LineEntry(double x0, double y0, double z0,
+                            double x1, double y1, double z1,
+                            float sx, float sy, Long seed) {}
+
     public static final class EffectSnapshot {
         public final JSEffect source;
         public final String type;
@@ -184,9 +188,11 @@ public final class JSRendererProxies {
         public final String side;
         public final String modelKey;
         public final String shapeKey;
+        public final String rendererKey;
         public final String iconKey;
         public final JSResource modelResource;
         public final JSResource shapeResource;
+        public final JSResource rendererResource;
         public final JSResource capePhysics;
         public final Object mesh;
         public final boolean meshHasMapData;
@@ -263,6 +269,11 @@ public final class JSRendererProxies {
             this.side = eff.side;
             this.modelKey = eff.modelKey;
             this.shapeKey = eff.shapeKey;
+            this.rendererResource = eff.rendererResource;
+            this.rendererKey = eff.rendererKey != null ? eff.rendererKey
+                    : (eff.rendererResource != null
+                            ? (eff.rendererResource.key != null ? eff.rendererResource.key : eff.rendererResource.beamKey)
+                            : null);
             this.iconKey = eff.iconKey;
             this.modelResource = eff.modelResource;
             this.shapeResource = eff.shapeResource;
@@ -411,6 +422,7 @@ public final class JSRendererProxies {
         public final List<double[]> beamOffsets = new ArrayList<>();
         public final List<BeamEntry> beamEntries = new ArrayList<>();
         public final List<double[]> lineEntries = new ArrayList<>();
+        public final List<LineEntry> boundLines = new ArrayList<>();
         public final List<JSResource> boundShapes = new ArrayList<>();
         public final List<JSResource> boundAnimations = new ArrayList<>();
         public JSResource boundAnimation;
@@ -530,7 +542,18 @@ public final class JSRendererProxies {
                 double y1 = end != null && end.length > 1 ? end[1] : 0.0;
                 double z1 = end != null && end.length > 2 ? end[2] : 0.0;
                 double sx = size != null && size.length > 0 ? size[0] : 1.0;
-                lineEntries.add(new double[]{x0, y0, z0, x1, y1, z1, sx});
+                double sy = size != null && size.length > 1 ? size[1] : sx;
+                Object seedObj = getMapOrJSMember(first, "seed");
+                Long seed = null;
+                if (seedObj instanceof Number n) {
+                    seed = n.longValue();
+                } else if (seedObj != null) {
+                    try {
+                        seed = Long.parseLong(String.valueOf(seedObj).trim());
+                    } catch (NumberFormatException ignored) {}
+                }
+                lineEntries.add(new double[]{x0, y0, z0, x1, y1, z1, sx, sy});
+                boundLines.add(new LineEntry(x0, y0, z0, x1, y1, z1, (float) sx, (float) sy, seed));
             }
             return this;
         }

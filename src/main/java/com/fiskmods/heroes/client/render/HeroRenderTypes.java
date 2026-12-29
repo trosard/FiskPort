@@ -83,6 +83,21 @@ public final class HeroRenderTypes extends RenderType {
                     .createCompositeState(false)
     );
 
+    private static final RenderType EMISSIVE_ADDITIVE_COLOR_QUADS = RenderType.create(
+            "fiskheroes_emissive_additive_color_quads",
+            DefaultVertexFormat.POSITION_COLOR,
+            VertexFormat.Mode.QUADS,
+            1536,
+            false,
+            false,
+            RenderType.CompositeState.builder()
+                    .setShaderState(RENDERTYPE_LIGHTNING_SHADER)
+                    .setTransparencyState(LIGHTNING_TRANSPARENCY)
+                    .setCullState(NO_CULL)
+                    .setWriteMaskState(COLOR_WRITE)
+                    .createCompositeState(false)
+    );
+
     private HeroRenderTypes(String name, VertexFormat format, VertexFormat.Mode mode, int bufferSize,
                             boolean affectsCrumbling, boolean sortOnUpload, Runnable setup, Runnable clear) {
         super(name, format, mode, bufferSize, affectsCrumbling, sortOnUpload, setup, clear);
@@ -174,6 +189,15 @@ public final class HeroRenderTypes extends RenderType {
      */
     public static RenderType emissiveColorQuads() {
         return EMISSIVE_COLOR_QUADS;
+    }
+
+    /**
+     * Untextured fullbright additive quads ({@code GL_SRC_ALPHA, GL_ONE}) matching 1.7.10
+     * {@code BeamRendererLightning} / {@code BeamRendererLine} blending without double-premultiplication.
+     * Vertex format: {@link DefaultVertexFormat#POSITION_COLOR} (matches {@code RENDERTYPE_LIGHTNING_SHADER}).
+     */
+    public static RenderType emissiveAdditiveColorQuads() {
+        return EMISSIVE_ADDITIVE_COLOR_QUADS;
     }
 
     /**

@@ -341,7 +341,8 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                         + "|" + snap.offsetX + "|" + snap.offsetY + "|" + snap.offsetZ
                         + "|" + snap.rotX + "|" + snap.rotY + "|" + snap.rotZ
                         + "|" + snap.scaleX + "|" + snap.scaleY + "|" + snap.scaleZ
-                        + "|" + snap.modelKey + "|" + snap.baseTexKey + "|" + snap.lightsTexKey;
+                        + "|" + snap.modelKey + "|" + snap.shapeKey + "|" + snap.rendererKey
+                        + "|" + snap.baseTexKey + "|" + snap.lightsTexKey;
                 if ("fiskheroes:cape".equals(snap.type) || "fiskheroes:ears".equals(snap.type)
                         || "fiskheroes:chest".equals(snap.type) || "fiskheroes:antennae".equals(snap.type)) {
                     dedupKey = String.valueOf(System.identityHashCode(snap.source));
@@ -1109,31 +1110,61 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         if (snap.progress <= 0.01F || alpha <= 0.01F || !isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) return;
         float prog = (float) Mth.clamp(snap.progress, 0.0, 1.0);
         int rgb = snap.colorSet ? snap.colorRgb : 0xFF9933;
-        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int a = Math.round(Mth.clamp(alpha * prog * (float) snap.alpha, 0.05F, 1.0F) * 255.0F);
-        float thick = (float) Math.max(0.010, snap.thickness * 0.014) * prog;
+        float effectOpacity = Mth.clamp(alpha * (float) snap.alpha, 0.0F, 1.0F);
+        if (effectOpacity <= 0.002F) return;
 
+        // Exact 1.7.10 HeroEffectLines MirrorScalingMode.SCALED (NO 180-deg Y rotation!)
         poseStack.pushPose();
         if (!snap.ignoreAnchor && anchorPart != null) {
             anchorPart.translateAndRotate(poseStack);
         }
-        applyPositionAndRotation(poseStack, snap, mirrored);
-        poseStack.scale((float) snap.scaleX * prog, (float) snap.scaleY * prog, (float) snap.scaleZ * prog);
+        float mx = mirrored ? 1.0F : -1.0F;
+        float mr = mirrored ? -1.0F : 1.0F;
+        if (snap.anchorHasOffset) {
+            poseStack.translate(
+                    (float) (snap.anchorOffsetX / 16.0) * mx,
+                    (float) (snap.anchorOffsetY / 16.0),
+                    (float) (snap.anchorOffsetZ / 16.0)
+            );
+        }
+        poseStack.translate(
+                (float) (snap.offsetX / 16.0) * mx,
+                (float) (snap.offsetY / 16.0),
+                (float) (snap.offsetZ / 16.0)
+        );
+        applyRotation(poseStack, snap, mr);
+        poseStack.scale(
+                mirrored ? -(float) snap.scaleX : (float) snap.scaleX,
+                (float) snap.scaleY,
+                (float) snap.scaleZ
+        );
 
-        VertexConsumer vc = buffer.getBuffer(HeroRenderTypes.emissiveColorQuads());
-        PoseStack.Pose pose = poseStack.last();
+        com.fiskmods.heroes.client.render.hero.BeamModelRenderer.BeamModelDef beamModel =
+                com.fiskmods.heroes.client.render.hero.BeamModelRenderer.load(snap.rendererKey);
+        final float renderScale = com.fiskmods.heroes.client.render.hero.BeamModelRenderer.HERO_LINES_RENDER_SCALE;
 
-        if (snap.shapeResource != null && !snap.shapeResource.lineEntries.isEmpty()) {
-            for (double[] line : snap.shapeResource.lineEntries) {
-                float x0 = (float) (line[0] / 16.0), y0 = (float) (line[1] / 16.0), z0 = (float) (line[2] / 16.0);
-                float x1 = (float) (line[3] / 16.0), y1 = (float) (line[4] / 16.0), z1 = (float) (line[5] / 16.0);
-                float hw = (float) Math.max(0.006, line[6] * 0.010);
-                emitRibbonLineQuad(vc, pose, x0, y0, z0, x1, y1, z1, hw, r, g, b, a);
+        if (snap.shapeResource != null && !snap.shapeResource.boundLines.isEmpty()) {
+            for (JSRendererProxies.LineEntry line : snap.shapeResource.boundLines) {
+                double sx = line.x0() * 0.0625;
+                double sy = line.y0() * 0.0625;
+                double sz = line.z0() * 0.0625;
+                double ex = line.x1() * 0.0625;
+                double ey = line.y1() * 0.0625;
+                double ez = line.z1() * 0.0625;
+                ex = Mth.lerp(prog, sx, ex);
+                ey = Mth.lerp(prog, sy, ey);
+                ez = Mth.lerp(prog, sz, ez);
+                com.fiskmods.heroes.client.render.hero.BeamModelRenderer.renderBeam(
+                        poseStack, buffer, beamModel,
+                        line.sx(), line.sy(), line.seed(),
+                        sx, sy, sz, ex, ey, ez,
+                        rgb, effectOpacity, ageInTicks, renderScale
+                );
             }
         } else {
             ShapeData loadedShape = snap.shapeKey != null ? loadShapeSegments(snap.shapeKey) : null;
             if (loadedShape != null && !loadedShape.entries().isEmpty()) {
-                float hw = (float) Math.max(0.004, thick * 0.30F);
+                float shapeSize = (float) Math.max(0.75, snap.thickness * 1.5);
                 int idx = 0;
                 for (ShapeEntry entry : loadedShape.entries()) {
                     if (entry.segments().isEmpty()) { idx++; continue; }
@@ -1149,28 +1180,42 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                         if (rot[1] != 0.0) poseStack.mulPose(Axis.YP.rotationDegrees((float) rot[1]));
                         if (rot[2] != 0.0) poseStack.mulPose(Axis.ZP.rotationDegrees((float) rot[2]));
                     }
-                    PoseStack.Pose ep = poseStack.last();
-                    for (double[] seg : entry.segments()) {
-                        emitRibbonLineQuad(vc, ep,
-                                (float) seg[0], (float) seg[1], (float) seg[2],
-                                (float) seg[3], (float) seg[4], (float) seg[5],
-                                hw, r, g, b, a);
+                    int segCount = entry.segments().size();
+                    int limit = entry.isCircular()
+                            ? Math.max(1, Math.round(segCount * prog))
+                            : segCount;
+                    for (int si = 0; si < limit; si++) {
+                        double[] seg = entry.segments().get(si);
+                        double sx = seg[0], sy = seg[1], sz = seg[2];
+                        double ex = entry.isCircular() ? seg[3] : Mth.lerp(prog, sx, seg[3]);
+                        double ey = entry.isCircular() ? seg[4] : Mth.lerp(prog, sy, seg[4]);
+                        double ez = entry.isCircular() ? seg[5] : Mth.lerp(prog, sz, seg[5]);
+                        com.fiskmods.heroes.client.render.hero.BeamModelRenderer.renderBeam(
+                                poseStack, buffer, beamModel,
+                                shapeSize, shapeSize, (long) (idx * 31 + si),
+                                sx, sy, sz, ex, ey, ez,
+                                rgb, effectOpacity, ageInTicks, renderScale
+                        );
                     }
                     poseStack.popPose();
                     idx++;
                 }
             } else {
-                // Fallback mandala ring in XZ plane
+                // Fallback mandala ring in XZ plane using 3D beam prisms
                 float rad = 0.24F * (float) Math.max(0.4, snap.size);
                 float spin = ageInTicks * 0.08F;
+                float ringSize = (float) Math.max(0.75, snap.thickness * 1.5);
                 int segs = 16;
                 for (int i = 0; i < segs; i++) {
                     float a0 = spin + (float) (i * Math.PI * 2.0 / segs);
                     float a1 = spin + (float) ((i + 1) * Math.PI * 2.0 / segs);
-                    emitRibbonLineQuad(vc, pose,
-                            Mth.cos(a0) * rad, 0.0F, Mth.sin(a0) * rad,
-                            Mth.cos(a1) * rad, 0.0F, Mth.sin(a1) * rad,
-                            thick * 0.45F, r, g, b, a);
+                    com.fiskmods.heroes.client.render.hero.BeamModelRenderer.renderBeam(
+                            poseStack, buffer, beamModel,
+                            ringSize, ringSize, (long) i,
+                            Mth.cos(a0) * rad, 0.0, Mth.sin(a0) * rad,
+                            Mth.cos(a1) * rad, 0.0, Mth.sin(a1) * rad,
+                            rgb, effectOpacity, ageInTicks, renderScale
+                    );
                 }
             }
         }
@@ -1272,8 +1317,8 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     }
 
     /**
-     * Emits a perpendicular double-ribbon quad for a 3D line segment so lines have uniform
-     * visual thickness at any angle (instead of collapsing to zero width along the X axis).
+     * Emits a true 3D 4-face rectangular prism for a line segment (replacing crossed flat '+' quads)
+     * so lines have uniform volumetric thickness from every viewing angle.
      */
     private static void emitRibbonLineQuad(VertexConsumer vc, PoseStack.Pose pose,
                                            float x0, float y0, float z0,
@@ -1290,36 +1335,57 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         if (Math.abs(dy) > 0.9F) {
             ux = 0.0F; uy = 0.0F; uz = 1.0F;
         }
+        float w = hw * 0.78F;
         // side1 = dir x up
         float s1x = dy * uz - dz * uy;
         float s1y = dz * ux - dx * uz;
         float s1z = dx * uy - dy * ux;
         float s1LenSq = s1x * s1x + s1y * s1y + s1z * s1z;
         if (s1LenSq < 1e-6F) {
-            s1x = hw; s1y = 0.0F; s1z = 0.0F;
+            s1x = w; s1y = 0.0F; s1z = 0.0F;
         } else {
-            float s1Inv = hw * Mth.invSqrt(s1LenSq);
+            float s1Inv = w * Mth.invSqrt(s1LenSq);
             s1x *= s1Inv; s1y *= s1Inv; s1z *= s1Inv;
         }
-        // side2 = dir x side1 (orthogonal ribbon for 360-deg visibility)
+        // side2 = dir x side1
         float s2x = dy * s1z - dz * s1y;
         float s2y = dz * s1x - dx * s1z;
         float s2z = dx * s1y - dy * s1x;
         float s2LenSq = s2x * s2x + s2y * s2y + s2z * s2z;
         if (s2LenSq > 1e-6F) {
-            float s2Inv = hw * Mth.invSqrt(s2LenSq);
+            float s2Inv = w * Mth.invSqrt(s2LenSq);
             s2x *= s2Inv; s2y *= s2Inv; s2z *= s2Inv;
         }
 
-        vc.addVertex(pose, x0 - s1x, y0 - s1y, z0 - s1z).setColor(r, g, b, a);
-        vc.addVertex(pose, x0 + s1x, y0 + s1y, z0 + s1z).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 + s1x, y1 + s1y, z1 + s1z).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 - s1x, y1 - s1y, z1 - s1z).setColor(r, g, b, a);
+        float a0x = x0 + s1x + s2x, a0y = y0 + s1y + s2y, a0z = z0 + s1z + s2z;
+        float a1x = x0 - s1x + s2x, a1y = y0 - s1y + s2y, a1z = z0 - s1z + s2z;
+        float a2x = x0 - s1x - s2x, a2y = y0 - s1y - s2y, a2z = z0 - s1z - s2z;
+        float a3x = x0 + s1x - s2x, a3y = y0 + s1y - s2y, a3z = z0 + s1z - s2z;
 
-        vc.addVertex(pose, x0 - s2x, y0 - s2y, z0 - s2z).setColor(r, g, b, a);
-        vc.addVertex(pose, x0 + s2x, y0 + s2y, z0 + s2z).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 + s2x, y1 + s2y, z1 + s2z).setColor(r, g, b, a);
-        vc.addVertex(pose, x1 - s2x, y1 - s2y, z1 - s2z).setColor(r, g, b, a);
+        float b0x = x1 + s1x + s2x, b0y = y1 + s1y + s2y, b0z = z1 + s1z + s2z;
+        float b1x = x1 - s1x + s2x, b1y = y1 - s1y + s2y, b1z = z1 - s1z + s2z;
+        float b2x = x1 - s1x - s2x, b2y = y1 - s1y - s2y, b2z = z1 - s1z - s2z;
+        float b3x = x1 + s1x - s2x, b3y = y1 + s1y - s2y, b3z = z1 + s1z - s2z;
+
+        vc.addVertex(pose, a0x, a0y, a0z).setColor(r, g, b, a);
+        vc.addVertex(pose, a1x, a1y, a1z).setColor(r, g, b, a);
+        vc.addVertex(pose, b1x, b1y, b1z).setColor(r, g, b, a);
+        vc.addVertex(pose, b0x, b0y, b0z).setColor(r, g, b, a);
+
+        vc.addVertex(pose, a1x, a1y, a1z).setColor(r, g, b, a);
+        vc.addVertex(pose, a2x, a2y, a2z).setColor(r, g, b, a);
+        vc.addVertex(pose, b2x, b2y, b2z).setColor(r, g, b, a);
+        vc.addVertex(pose, b1x, b1y, b1z).setColor(r, g, b, a);
+
+        vc.addVertex(pose, a2x, a2y, a2z).setColor(r, g, b, a);
+        vc.addVertex(pose, a3x, a3y, a3z).setColor(r, g, b, a);
+        vc.addVertex(pose, b3x, b3y, b3z).setColor(r, g, b, a);
+        vc.addVertex(pose, b2x, b2y, b2z).setColor(r, g, b, a);
+
+        vc.addVertex(pose, a3x, a3y, a3z).setColor(r, g, b, a);
+        vc.addVertex(pose, a0x, a0y, a0z).setColor(r, g, b, a);
+        vc.addVertex(pose, b0x, b0y, b0z).setColor(r, g, b, a);
+        vc.addVertex(pose, b3x, b3y, b3z).setColor(r, g, b, a);
     }
 
     private static void emitSimpleLineQuad(VertexConsumer vc, PoseStack.Pose pose,

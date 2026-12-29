@@ -1653,6 +1653,9 @@ public class HeroRendererSpec {
         try {
             com.fiskmods.heroes.client.render.tile.HeroArmorItemRenderer.clearCache();
         } catch (Throwable ignored) {}
+        try {
+            BeamModelRenderer.clearCache();
+        } catch (Throwable ignored) {}
     }
 
     public static int slotIndex(String slotName) {

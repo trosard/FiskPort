@@ -79,12 +79,15 @@ public class WebProjectileRenderer extends EntityRenderer<EntityWebProjectile> {
         q(vc, pose, -w, 0, in, 0.0F, 0.5F, -w, -w, in, 0.0F, 1.0F, 0, -w, in, 0.5F, 1.0F, 0, 0, 0, 0.5F, 0.5F, r, g, b, a, packedLight);
         q(vc, pose, 0, -w, in, 0.5F, 1.0F, w, -w, in, 1.0F, 1.0F, w, 0, in, 1.0F, 0.5F, 0, 0, 0, 0.5F, 0.5F, r, g, b, a, packedLight);
 
-        // Trailing silk streak while flying
+        // Trailing 3D silk streak prism while flying (no crossed '+' quads)
         if (!stuck) {
             float streakLen = 0.55F;
-            float sw = 0.035F;
-            q(vc, pose, -sw, 0, 0, 0.45F, 0.0F, sw, 0, 0, 0.55F, 0.0F, sw, 0, streakLen, 0.55F, 1.0F, -sw, 0, streakLen, 0.45F, 1.0F, r, g, b, Math.round(a * 0.85F), packedLight);
-            q(vc, pose, 0, -sw, 0, 0.45F, 0.0F, 0, sw, 0, 0.55F, 0.0F, 0, sw, streakLen, 0.55F, 1.0F, 0, -sw, streakLen, 0.45F, 1.0F, r, g, b, Math.round(a * 0.85F), packedLight);
+            float sw = 0.030F;
+            int sa = Math.round(a * 0.85F);
+            q(vc, pose, -sw,  sw, 0, 0.45F, 0.0F,  sw,  sw, 0, 0.55F, 0.0F,  sw,  sw, streakLen, 0.55F, 1.0F, -sw,  sw, streakLen, 0.45F, 1.0F, r, g, b, sa, packedLight);
+            q(vc, pose,  sw, -sw, 0, 0.45F, 0.0F, -sw, -sw, 0, 0.55F, 0.0F, -sw, -sw, streakLen, 0.55F, 1.0F,  sw, -sw, streakLen, 0.45F, 1.0F, r, g, b, sa, packedLight);
+            q(vc, pose, -sw, -sw, 0, 0.45F, 0.0F, -sw,  sw, 0, 0.55F, 0.0F, -sw,  sw, streakLen, 0.55F, 1.0F, -sw, -sw, streakLen, 0.45F, 1.0F, r, g, b, sa, packedLight);
+            q(vc, pose,  sw,  sw, 0, 0.45F, 0.0F,  sw, -sw, 0, 0.55F, 0.0F,  sw, -sw, streakLen, 0.55F, 1.0F,  sw,  sw, streakLen, 0.45F, 1.0F, r, g, b, sa, packedLight);
         }
 
         poseStack.popPose();
