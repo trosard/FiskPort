@@ -322,6 +322,9 @@ public class HeroPowerEngine {
                 data.resetSuitVars();
             }
             data.setLastHeroId(curHeroId);
+            if (server && hero != null) {
+                ModNetworking.dispatchHeroSound(player, hero, "EQUIP");
+            }
         }
 
         // Low gravity & space breathing on The Moon dimension
@@ -2448,10 +2451,13 @@ public class HeroPowerEngine {
                 if (pressed) triggerLightningCast(player, hero, data);
             }
             case "SENTRY_MODE" -> {
-                if (pressed && hero.hasEnabledModifier(player, Modifier.SENTRY_MODE)) {
+                ModifierEntry smEntry = hero.getEnabledModifier(player, Modifier.SENTRY_MODE);
+                if (pressed && smEntry != null) {
                     if (!Rule.ALLOW_SENTRYMODE.get(player, hero)) return;
                     // Authentic 5-tick suit open sequence (spawns Sentry at tick 5)
-                    data.setBool("fiskheroes:suit_open", !data.getBool("fiskheroes:suit_open"));
+                    boolean nextOpen = !data.getBool("fiskheroes:suit_open");
+                    data.setBool("fiskheroes:suit_open", nextOpen);
+                    ModNetworking.dispatchModifierSound(player, smEntry, nextOpen ? "OPEN" : "CLOSE", false);
                 }
             }
             case "SHIELD_THROW", "SHIELD_THROWING" -> {
@@ -2652,6 +2658,9 @@ public class HeroPowerEngine {
                 if (victims.isEmpty()) {
                     // Refund cooldown when no target exists (1.7.10 canTrigger)
                     data.setCooldown(cdKey, 0);
+                    if (spellMod != null) {
+                        ModNetworking.dispatchModifierSound(player, spellMod, "CAST_FAIL", false);
+                    }
                     return;
                 }
                 for (LivingEntity victim : victims) {
@@ -2749,6 +2758,9 @@ public class HeroPowerEngine {
                     level.sendParticles(ParticleTypes.LARGE_SMOKE, target.getX(), target.getY() + 1.0, target.getZ(), 30, 0.8, 1.0, 0.8, 0.03);
                 } else {
                     data.setCooldown(cdKey, 0);
+                    if (spellMod != null) {
+                        ModNetworking.dispatchModifierSound(player, spellMod, "CAST_FAIL", false);
+                    }
                     return;
                 }
                 level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.PLAYERS, 0.8F, 1.6F);
@@ -2996,6 +3008,11 @@ public class HeroPowerEngine {
         if (existingId >= 0 && level.getEntity(existingId) instanceof EntityShadowDome existing && existing.isAlive() && !existing.isDissolving()) {
             existing.setDissolving(true);
             data.setBool("fiskheroes:lightsout", false);
+            Hero h = HeroTracker.get(player);
+            ModifierEntry sd = h != null ? h.getEnabledModifier(player, Modifier.SHADOWDOME) : null;
+            if (sd != null) {
+                ModNetworking.dispatchModifierSound(player, sd, "DISSOLVE", false);
+            }
             return;
         }
         if (data.getCooldown("shadowdome") > 0) return;
@@ -3523,7 +3540,9 @@ public class HeroPowerEngine {
             }
         }
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, player.getX(), player.getY() + 0.2, player.getZ(), 2, radius * 0.2, 0.2, radius * 0.2, 0.0);
-        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.8F);
+        if (!ModNetworking.dispatchModifierSound(player, entry, "IMPACT", false)) {
+            level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.8F);
+        }
     }
 
     private static void triggerEarthquake(ServerPlayer player, Hero hero, HeroEntityData data) {
@@ -3537,7 +3556,9 @@ public class HeroPowerEngine {
         DamageProfile profile = entry.getDamageProfile(6.0F);
         EntityEarthquake eq = new EntityEarthquake(level, player, player.position(), profile, radius, kb, duration);
         level.addFreshEntity(eq);
-        level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.5F);
+        if (!ModNetworking.dispatchModifierSound(player, entry, "IMPACT", false)) {
+            level.playSound(null, player.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.5F);
+        }
     }
 
     private static void triggerSpikeBurst(ServerPlayer player, Hero hero, HeroEntityData data) {

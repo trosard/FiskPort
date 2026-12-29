@@ -111,7 +111,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
                 keepPlaying = false;
             }
         } else if (ticks > 4 && spec.loop) {
-            keepPlaying = spec.condition.test(entity);
+            keepPlaying = spec.continueCondition.test(entity);
         }
 
         // 4-tick startup grace window so client interpolation lag never kills newly triggered loops

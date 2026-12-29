@@ -49,18 +49,39 @@ public class HeroRendererSpec {
     private static final Map<String, Optional<ResourceLocation>> TX_GENERATED_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<ResourceLocation>> ITEM_ICON_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Optional<IconAnimMeta>> ICON_META_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Optional<IconAnimMeta>> ITEM_ICON_META_CACHE = new ConcurrentHashMap<>();
+    private static final float[] FULL_UV = {0.0F, 1.0F};
     private static final Pattern DATAVAR_KEY_PATTERN = Pattern.compile("^[a-z0-9_.-]+:[a-z0-9_./-]+$");
 
     public record AnimatedIconSlice(ResourceLocation texture, float v0, float v1) {}
-    private record IconAnimMeta(ResourceLocation texture, int frameCount, int frametime, int[] frames) {
+    private record IconAnimMeta(ResourceLocation texture, int frameCount, int frametime, int[] frames, int[] frameDurations, int totalTicks) {
         AnimatedIconSlice sample(float ageInTicks) {
+            return sampleAtTick((long) Math.max(0.0F, ageInTicks));
+        }
+
+        AnimatedIconSlice sampleAtTick(long tick) {
             if (frameCount <= 1) return new AnimatedIconSlice(texture, 0.0F, 1.0F);
-            int ft = Math.max(1, frametime);
-            int seqLen = (frames != null && frames.length > 0) ? frames.length : frameCount;
-            int step = Math.floorMod((int) (ageInTicks / ft), seqLen);
-            int frameIdx = (frames != null && frames.length > 0)
-                    ? Mth.clamp(frames[step], 0, frameCount - 1)
-                    : step;
+            int frameIdx;
+            if (frames != null && frames.length > 0 && frameDurations != null && frameDurations.length == frames.length && totalTicks > 0) {
+                long t = Math.floorMod(tick, totalTicks);
+                long acc = 0;
+                int chosen = frames[0];
+                for (int i = 0; i < frames.length; i++) {
+                    acc += frameDurations[i];
+                    if (t < acc) {
+                        chosen = frames[i];
+                        break;
+                    }
+                }
+                frameIdx = Mth.clamp(chosen, 0, frameCount - 1);
+            } else {
+                int ft = Math.max(1, frametime);
+                int seqLen = (frames != null && frames.length > 0) ? frames.length : frameCount;
+                int step = Math.floorMod((int) (tick / ft), seqLen);
+                frameIdx = (frames != null && frames.length > 0)
+                        ? Mth.clamp(frames[step], 0, frameCount - 1)
+                        : step;
+            }
             float v0 = (float) frameIdx / (float) frameCount;
             float v1 = (float) (frameIdx + 1) / (float) frameCount;
             return new AnimatedIconSlice(texture, v0, v1);
@@ -1405,6 +1426,67 @@ public class HeroRendererSpec {
         return new AnimatedIconSlice[]{m0.sample(ageInTicks), m1.sample(ageInTicks)};
     }
 
+    private static IconAnimMeta parseIconAnimMeta(ResourceLocation loc, byte[] bytes, String mcmeta) {
+        if (bytes == null || bytes.length < 24) return null;
+        int w = readPngIntBE(bytes, 16);
+        int h = readPngIntBE(bytes, 20);
+        int frameW = w;
+        int frameH = w;
+        int frametime = 1;
+        int[] frames = null;
+        int[] frameDurations = null;
+        int totalTicks = 0;
+        if (mcmeta != null && !mcmeta.isEmpty()) {
+            try {
+                JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(mcmeta)).getAsJsonObject();
+                if (root.has("animation") && root.get("animation").isJsonObject()) {
+                    JsonObject anim = root.getAsJsonObject("animation");
+                    if (anim.has("frametime") && anim.get("frametime").isJsonPrimitive()) {
+                        frametime = Math.max(1, anim.get("frametime").getAsInt());
+                    }
+                    if (anim.has("width") && anim.get("width").isJsonPrimitive()) {
+                        frameW = Math.max(1, anim.get("width").getAsInt());
+                    }
+                    if (anim.has("height") && anim.get("height").isJsonPrimitive()) {
+                        frameH = Math.max(1, anim.get("height").getAsInt());
+                    } else if (anim.has("width") && anim.get("width").isJsonPrimitive()) {
+                        frameH = frameW;
+                    }
+                    if (anim.has("frames") && anim.get("frames").isJsonArray()) {
+                        JsonArray fa = anim.getAsJsonArray("frames");
+                        List<Integer> parsed = new ArrayList<>(fa.size());
+                        List<Integer> durs = new ArrayList<>(fa.size());
+                        for (JsonElement fe : fa) {
+                            if (fe.isJsonPrimitive()) {
+                                parsed.add(fe.getAsInt());
+                                durs.add(frametime);
+                            } else if (fe.isJsonObject()) {
+                                JsonObject fo = fe.getAsJsonObject();
+                                if (fo.has("index") && fo.get("index").isJsonPrimitive()) {
+                                    parsed.add(fo.get("index").getAsInt());
+                                    int dur = (fo.has("time") && fo.get("time").isJsonPrimitive())
+                                            ? Math.max(1, fo.get("time").getAsInt()) : frametime;
+                                    durs.add(dur);
+                                }
+                            }
+                        }
+                        if (!parsed.isEmpty()) {
+                            frames = new int[parsed.size()];
+                            frameDurations = new int[durs.size()];
+                            for (int i = 0; i < parsed.size(); i++) {
+                                frames[i] = parsed.get(i);
+                                frameDurations[i] = durs.get(i);
+                                totalTicks += durs.get(i);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        int frameCount = (frameH > 0 && h > frameH) ? Math.max(1, h / frameH) : 1;
+        return new IconAnimMeta(loc, frameCount, frametime, frames, frameDurations, totalTicks);
+    }
+
     private static IconAnimMeta getIconAnimMeta(String rawKey) {
         if (rawKey == null || rawKey.isEmpty()) return null;
         String lower = rawKey.toLowerCase(Locale.ROOT);
@@ -1420,42 +1502,64 @@ public class HeroRendererSpec {
             for (String cand : candidates) {
                 byte[] bytes = HeroPackResourceIndex.INSTANCE.readBytes(domain, cand);
                 if (bytes == null || bytes.length < 24) continue;
-                int w = readPngIntBE(bytes, 16);
-                int h = readPngIntBE(bytes, 20);
-                int frameCount = (w > 0 && h >= w && h % w == 0) ? (h / w) : 1;
-                int frametime = 1;
-                int[] frames = null;
                 String mcmeta = HeroPackResourceIndex.INSTANCE.readString(domain, cand + ".mcmeta");
-                if (mcmeta != null && !mcmeta.isEmpty()) {
-                    try {
-                        JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(mcmeta)).getAsJsonObject();
-                        if (root.has("animation") && root.get("animation").isJsonObject()) {
-                            JsonObject anim = root.getAsJsonObject("animation");
-                            if (anim.has("frametime") && anim.get("frametime").isJsonPrimitive()) {
-                                frametime = Math.max(1, anim.get("frametime").getAsInt());
-                            }
-                            if (anim.has("frames") && anim.get("frames").isJsonArray()) {
-                                JsonArray fa = anim.getAsJsonArray("frames");
-                                List<Integer> parsed = new ArrayList<>(fa.size());
-                                for (JsonElement fe : fa) {
-                                    if (fe.isJsonPrimitive()) {
-                                        parsed.add(fe.getAsInt());
-                                    } else if (fe.isJsonObject() && fe.getAsJsonObject().has("index")) {
-                                        parsed.add(fe.getAsJsonObject().get("index").getAsInt());
-                                    }
-                                }
-                                if (!parsed.isEmpty()) {
-                                    frames = new int[parsed.size()];
-                                    for (int i = 0; i < parsed.size(); i++) frames[i] = parsed.get(i);
-                                }
-                            }
-                        }
-                    } catch (Throwable ignored) {}
-                }
-                return Optional.of(new IconAnimMeta(ResourceLocation.fromNamespaceAndPath(domain, cand), frameCount, frametime, frames));
+                IconAnimMeta meta = parseIconAnimMeta(ResourceLocation.fromNamespaceAndPath(domain, cand), bytes, mcmeta);
+                if (meta != null) return Optional.of(meta);
             }
             return Optional.empty();
         }).orElse(null);
+    }
+
+    /**
+     * Resolves the active vertical UV slice {@code [v0, v1]} for an item icon texture (including
+     * animated spritesheets with {@code .png.mcmeta} supporting integer frames and {@code {index, time}} objects).
+     */
+    public static float[] resolveItemIconUv(ResourceLocation iconTex) {
+        if (iconTex == null) return FULL_UV;
+        String cacheKey = iconTex.toString();
+        IconAnimMeta meta = ITEM_ICON_META_CACHE.computeIfAbsent(cacheKey, k -> {
+            String ns = iconTex.getNamespace().toLowerCase(Locale.ROOT);
+            String path = iconTex.getPath().toLowerCase(Locale.ROOT);
+            byte[] bytes = HeroPackResourceIndex.INSTANCE.readBytes(ns, path);
+            String mcmeta = HeroPackResourceIndex.INSTANCE.readString(ns, path + ".mcmeta");
+            if (bytes == null) {
+                try {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc != null && mc.getResourceManager() != null) {
+                        var resOpt = mc.getResourceManager().getResource(iconTex);
+                        if (resOpt.isPresent()) {
+                            try (var is = resOpt.get().open()) {
+                                bytes = is.readAllBytes();
+                            }
+                        }
+                        if (mcmeta == null) {
+                            var mOpt = mc.getResourceManager().getResource(
+                                    ResourceLocation.fromNamespaceAndPath(ns, path + ".mcmeta"));
+                            if (mOpt.isPresent()) {
+                                try (var is = mOpt.get().open()) {
+                                    mcmeta = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            IconAnimMeta parsed = parseIconAnimMeta(iconTex, bytes, mcmeta);
+            return Optional.ofNullable(parsed);
+        }).orElse(null);
+
+        if (meta == null || meta.frameCount <= 1) {
+            return FULL_UV;
+        }
+        long tick;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            tick = (mc != null && mc.level != null) ? mc.level.getGameTime() : (System.currentTimeMillis() / 50L);
+        } catch (Throwable ignored) {
+            tick = System.currentTimeMillis() / 50L;
+        }
+        AnimatedIconSlice slice = meta.sampleAtTick(tick);
+        return new float[]{slice.v0(), slice.v1()};
     }
 
     private static int readPngIntBE(byte[] b, int off) {
@@ -1542,6 +1646,7 @@ public class HeroRendererSpec {
         TX_GENERATED_CACHE.clear();
         ITEM_ICON_CACHE.clear();
         ICON_META_CACHE.clear();
+        ITEM_ICON_META_CACHE.clear();
         try {
             TxDynamicTextureHelper.clearAll();
         } catch (Throwable ignored) {}

@@ -48,15 +48,18 @@ public class HeroArmorItemRenderer extends BlockEntityWithoutLevelRenderer {
 
         ResourceLocation itemIcon = HeroRendererSpec.resolveItemIcon(iter, spec, slotIdx);
         if (itemIcon != null) {
+            float[] uv = HeroRendererSpec.resolveItemIconUv(itemIcon);
+            float v0 = uv[0];
+            float v1 = uv[1];
             poseStack.pushPose();
             PoseStack.Pose pose = poseStack.last();
             if (isGui) {
                 VertexConsumer vc = buffer.getBuffer(RenderType.text(itemIcon));
-                unlitQuad(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F);
+                unlitQuad(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, v0, 1.0F, v1);
             } else {
                 VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(itemIcon));
-                litQuad(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, packedLight, OverlayTexture.NO_OVERLAY);
-                litQuadBack(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, packedLight, OverlayTexture.NO_OVERLAY);
+                litQuad(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, v0, 1.0F, v1, packedLight, OverlayTexture.NO_OVERLAY);
+                litQuadBack(vc, pose, 0.0F, 0.0F, 0.50F, 1.0F, 1.0F, 0.0F, v0, 1.0F, v1, packedLight, OverlayTexture.NO_OVERLAY);
             }
             poseStack.popPose();
             return;

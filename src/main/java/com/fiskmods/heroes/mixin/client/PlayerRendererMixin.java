@@ -150,10 +150,9 @@ public abstract class PlayerRendererMixin {
             return;
         }
 
-        if (applyFixHat && !maskOpen) {
-            model.hat.xScale = FIX_HAT_SCALE;
-            model.hat.yScale = FIX_HAT_SCALE;
-            model.hat.zScale = FIX_HAT_SCALE;
+        if (applyFixHat) {
+            // Keep visible here; FskModelRunner.applyFixHatPostAnim scales & centers it AFTER setupAnim/copyFrom!
+            model.hat.visible = true;
         } else if (coverHead && !maskOpen) {
             model.hat.visible = false;
         }

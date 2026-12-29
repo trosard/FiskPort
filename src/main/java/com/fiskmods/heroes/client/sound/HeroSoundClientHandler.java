@@ -13,7 +13,7 @@ public final class HeroSoundClientHandler {
         if (entity == null) return;
         HeroSoundRegistry.SoundSpec spec = HeroSoundRegistry.INSTANCE.get(soundEventId);
         if (spec != null) {
-            if (!spec.loop && spec.overrideFunc == null && !spec.condition.test(entity)) {
+            if (spec.overrideFunc == null && !spec.startCondition.test(entity)) {
                 return;
             }
             HeroMovingSound.playOrRefresh(entity, spec, isBeam);

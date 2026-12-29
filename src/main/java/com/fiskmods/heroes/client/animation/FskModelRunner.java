@@ -56,6 +56,9 @@ public final class FskModelRunner {
     public static void resetModelParts(HumanoidModel<?> model) {
         model.head.resetPose();
         model.hat.resetPose();
+        model.hat.xScale = 1.0F;
+        model.hat.yScale = 1.0F;
+        model.hat.zScale = 1.0F;
         model.body.resetPose();
         model.rightArm.resetPose();
         model.leftArm.resetPose();

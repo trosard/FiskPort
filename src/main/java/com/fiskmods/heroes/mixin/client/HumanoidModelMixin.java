@@ -1,6 +1,7 @@
 package com.fiskmods.heroes.mixin.client;
 
 import com.fiskmods.heroes.client.animation.FskModelRunner;
+import com.fiskmods.heroes.client.animation.HatLayerFixer;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -29,5 +30,6 @@ public abstract class HumanoidModelMixin<T extends LivingEntity> {
                                                CallbackInfo ci) {
         FskModelRunner.applyHeroAnimations((HumanoidModel<?>) (Object) this,
                 entity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+        HatLayerFixer.applyFixHatPostAnim((HumanoidModel<?>) (Object) this, entity);
     }
 }

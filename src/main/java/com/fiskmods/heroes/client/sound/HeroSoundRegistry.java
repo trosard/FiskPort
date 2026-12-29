@@ -34,14 +34,16 @@ public enum HeroSoundRegistry {
         public final int delay;
         public final int fadeIn;
         public final int fadeOut;
-        public final ConditionExpr condition;
+        public final ConditionExpr startCondition;
+        public final ConditionExpr continueCondition;
         public final FloatExpr volume;
         public final FloatExpr pitch;
         public final JSObject overrideFunc;
 
         SoundSpec(String id, String sound, boolean loop, boolean scale, boolean isStatic,
                   int delay, int fadeIn, int fadeOut,
-                  ConditionExpr condition, FloatExpr volume, FloatExpr pitch, JSObject overrideFunc) {
+                  ConditionExpr startCondition, ConditionExpr continueCondition,
+                  FloatExpr volume, FloatExpr pitch, JSObject overrideFunc) {
             this.id = id;
             this.sound = sound;
             this.loop = loop;
@@ -50,7 +52,8 @@ public enum HeroSoundRegistry {
             this.delay = delay;
             this.fadeIn = fadeIn;
             this.fadeOut = fadeOut;
-            this.condition = condition;
+            this.startCondition = startCondition;
+            this.continueCondition = continueCondition;
             this.volume = volume;
             this.pitch = pitch;
             this.overrideFunc = overrideFunc;
@@ -128,7 +131,18 @@ public enum HeroSoundRegistry {
                     int fadeIn = getInt(merged, "fadeIn", 0);
                     int fadeOut = getInt(merged, "fadeOut", 0);
 
-                    ConditionExpr cond = compileCondition(merged.get("condition"));
+                    JsonElement condEl = merged.get("condition");
+                    ConditionExpr startCond;
+                    ConditionExpr contCond;
+                    if (condEl != null && condEl.isJsonObject()) {
+                        JsonObject co = condEl.getAsJsonObject();
+                        startCond = co.has("start") ? compileCondition(co.get("start")) : (e -> true);
+                        contCond = co.has("continue") ? compileCondition(co.get("continue")) : (e -> true);
+                    } else {
+                        ConditionExpr both = compileCondition(condEl);
+                        startCond = both;
+                        contCond = both;
+                    }
                     FloatExpr vol = compileFloat(merged.get("volume"), 1.0F);
                     FloatExpr pitch = compileFloat(merged.get("pitch"), 1.0F);
 
@@ -138,7 +152,7 @@ public enum HeroSoundRegistry {
                         ov = overrideFuncs.get(ovPath);
                     }
 
-                    specs.put(key, new SoundSpec(key, sound, loop, scale, isStatic, delay, fadeIn, fadeOut, cond, vol, pitch, ov));
+                    specs.put(key, new SoundSpec(key, sound, loop, scale, isStatic, delay, fadeIn, fadeOut, startCond, contCond, vol, pitch, ov));
                 } catch (Exception ex) {
                     errors.add(key + ": " + ex.getMessage());
                 }
