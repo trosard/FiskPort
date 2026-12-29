@@ -3,6 +3,7 @@ package com.fiskmods.heroes.client.screen.nodes;
 import com.fiskmods.heroes.common.fabricator.FabricatorNode;
 import com.fiskmods.heroes.common.fabricator.FabricatorPlayerData;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.world.entity.player.Player;
@@ -47,6 +48,23 @@ public class DatabaseNodeBranch extends DatabaseNode {
     }
 
     @Override
+    public void refreshStatus(Player player, FabricatorPlayerData data, int[] playerPrices) {
+        boolean unlocked = true;
+        boolean unlockable = false;
+        for (DatabaseNode node : this.clipped) {
+            node.refreshStatus(player, data, playerPrices);
+            if (!node.cachedUnlocked) {
+                unlocked = false;
+                if (!unlockable && node.cachedUnlockable) {
+                    unlockable = true;
+                }
+            }
+        }
+        this.cachedUnlocked = unlocked;
+        this.cachedUnlockable = unlockable;
+    }
+
+    @Override
     public void updateHoverAndHighlight(DatabaseNodeTree tree) {
         this.isHovering = (this == tree.hovered());
         if (this.isHovering || this.hover > 0.01F) {
@@ -57,67 +75,65 @@ public class DatabaseNodeBranch extends DatabaseNode {
     }
 
     @Override
-    public void drawHexPass(GuiGraphics gui, HeroTreeScreen parent, DatabaseNodeTree tree,
-                            float nav, float ticks, float partialTick, Player player, FabricatorPlayerData data) {
-        boolean unlocked = true;
-        boolean unlockable = false;
+    public void appendHexGeometry(BufferBuilder hexBuf, Matrix4f treeMat,
+                                  HeroTreeScreen parent, DatabaseNodeTree tree,
+                                  float nav, float ticks, float partialTick,
+                                  float treeX, float treeY, float treeScale,
+                                  int screenW, int screenH) {
         this.isHovering = (this == tree.hovered());
-        for (DatabaseNode node : this.clipped) {
-            if (!data.isUnlocked(node.entry.id)) {
-                unlocked = false;
-                if (!unlockable && data.canUnlock(player, node.entry)) {
-                    unlockable = true;
-                }
-            }
-        }
-
-        int[] colors = getNodeColors(unlockable ? 1 : (unlocked ? 2 : 0), ticks, partialTick);
+        int[] colors = getNodeColors(this.cachedUnlockable ? 1 : (this.cachedUnlocked ? 2 : 0), ticks, partialTick);
         float s = 1.0F + 0.15F * getHoverTimer(partialTick);
 
         for (Vector2f p : this.positions) {
+            if (!isVisible(p.x, p.y, nav, treeX, treeY, treeScale, screenW, screenH)) continue;
+            float ox = p.x * nav;
+            float oy = p.y * nav;
             float z = (s > 1.0F ? (this.isHovering ? 20.0F : 10.0F) : 0.0F) * nav;
-            gui.pose().pushPose();
-            gui.pose().translate(p.x * nav, p.y * nav, z);
-            if (s != 1.0F) {
-                gui.pose().scale(s, s, 1.0F);
+            for (int i = 0; i < colors.length; i++) {
+                int c1 = colors[i];
+                int c2 = FabricatorColors.blend(c1, 0, 0.33F);
+                appendHexagon(hexBuf, treeMat, ox, oy, z, SCALES[i] * s, c1, c2, 255, 255);
             }
-            Matrix4f mat = gui.pose().last().pose();
-            drawBackground(mat, colors, 0.0F);
-            gui.pose().popPose();
         }
     }
 
     @Override
-    public void drawForegroundPass(GuiGraphics gui, HeroTreeScreen parent, DatabaseNodeTree tree,
-                                   float nav, float partialTick, Player player, FabricatorPlayerData data, Font font) {
-        boolean unlocked = true;
-        boolean unlockable = false;
-        for (DatabaseNode node : this.clipped) {
-            if (!data.isUnlocked(node.entry.id)) {
-                unlocked = false;
-                if (!unlockable && data.canUnlock(player, node.entry)) {
-                    unlockable = true;
-                }
-            }
-        }
-
+    public void drawIconPass(GuiGraphics gui, HeroTreeScreen parent, DatabaseNodeTree tree,
+                             float nav, float partialTick, Font font,
+                             float treeX, float treeY, float treeScale, int screenW, int screenH) {
+        boolean shown = this.cachedUnlockable || this.cachedUnlocked;
         float s = 1.0F + 0.15F * getHoverTimer(partialTick);
         for (Vector2f p : this.positions) {
+            if (!isVisible(p.x, p.y, nav, treeX, treeY, treeScale, screenW, screenH)) continue;
             float z = (s > 1.0F ? (this.isHovering ? 20.0F : 10.0F) : 0.0F) * nav + 30.0F * nav;
             gui.pose().pushPose();
             gui.pose().translate(p.x * nav, p.y * nav, z);
             if (s != 1.0F) {
                 gui.pose().scale(s, s, 1.0F);
             }
-            drawForeground(gui, this.entry, unlockable || unlocked, font);
-            if (!unlocked) {
-                RenderSystem.enableBlend();
-                RenderSystem.defaultBlendFunc();
-                gui.pose().pushPose();
-                gui.pose().translate(0.0F, 0.0F, 200.0F);
-                gui.blit(FabricatorColors.WIDGETS, 5, 4, 36, 42, 7, 7, 256, 256);
-                gui.pose().popPose();
+            drawIconOnly(gui, shown, font);
+            gui.pose().popPose();
+        }
+    }
+
+    @Override
+    public void drawPadlockPass(GuiGraphics gui, HeroTreeScreen parent, DatabaseNodeTree tree,
+                                float nav, float partialTick,
+                                float treeX, float treeY, float treeScale, int screenW, int screenH) {
+        if (this.cachedUnlocked) return;
+        float s = 1.0F + 0.15F * getHoverTimer(partialTick);
+        for (Vector2f p : this.positions) {
+            if (!isVisible(p.x, p.y, nav, treeX, treeY, treeScale, screenW, screenH)) continue;
+            float z = (s > 1.0F ? (this.isHovering ? 20.0F : 10.0F) : 0.0F) * nav + 30.0F * nav;
+            gui.pose().pushPose();
+            gui.pose().translate(p.x * nav, p.y * nav, z);
+            if (s != 1.0F) {
+                gui.pose().scale(s, s, 1.0F);
             }
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            gui.pose().translate(0.0F, 0.0F, 200.0F);
+            gui.blit(FabricatorColors.WIDGETS, 5, 4, 36, 42, 7, 7, 256, 256);
             gui.pose().popPose();
         }
     }

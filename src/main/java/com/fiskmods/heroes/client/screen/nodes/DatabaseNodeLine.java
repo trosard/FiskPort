@@ -27,9 +27,9 @@ public class DatabaseNodeLine {
     public void appendGeometry(BufferBuilder lineBuf, BufferBuilder triBuf, Matrix4f mat, float zLevel,
                                float nav, float ticks, Player player, FabricatorPlayerData data) {
         int color = FabricatorColors.LINE_LKD;
-        if (data.isUnlocked(child.entry.id)) {
+        if (child.cachedUnlocked) {
             color = FabricatorColors.LINE_UNL;
-        } else if (data.canUnlock(player, child.entry)) {
+        } else if (child.cachedUnlockable) {
             float t = Mth.sin((ticks + 7.0F) / 20.0F * (float) Math.PI) * 0.5F + 0.5F;
             color = FabricatorColors.blend(FabricatorColors.LINE_RDY_0, FabricatorColors.LINE_RDY_1, t);
         }
