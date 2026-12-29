@@ -175,6 +175,7 @@ public enum HeroPackEngine {
             }
         }
 
+        FabricatorRegistry.INSTANCE.ensureNodesAndRecipesForVisibleHeroes();
         HeroRegistry.INSTANCE.rebuildIconIndices();
         this.initialized = true;
         this.lastReport = new LoadReport(

@@ -1,6 +1,7 @@
 package com.fiskmods.heroes.client.screen;
 
 import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.menu.SuitDatabaseMenu;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -59,9 +60,7 @@ public class SuitDatabaseScreen extends AbstractContainerScreen<SuitDatabaseMenu
             int idx = page * PAGE_SIZE + i;
             if (idx < catalog.size()) {
                 Hero h = catalog.get(idx);
-                String name = Component.translatable(h.getLocalizedName()).getString();
-                int slash = name.indexOf('/');
-                if (slash != -1) name = name.substring(0, slash);
+                String name = HeroIteration.formatHero(h.getDefault());
                 String label = "T" + h.getTier().tier + " " + name + (h.isCosmic() ? " *" : "");
                 heroButtons[i].setMessage(Component.literal(label));
                 heroButtons[i].visible = true;

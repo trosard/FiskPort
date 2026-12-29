@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.hero;
 
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.item.ModItems;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
@@ -104,6 +105,41 @@ public class HeroIteration implements Comparable<HeroIteration> {
     public String getDisplayName() {
         String base = hero.getLocalizedName();
         return hasName() && key != null ? base + " (" + key + ")" : base;
+    }
+
+    public String getFormattedName() {
+        return formatHero(this);
+    }
+
+    /**
+     * Exact 1.7.10 {@code SHFormatHelper.formatHero(HeroIteration)} implementation.
+     * Preserves subtitles after {@code /}, hero version, and iteration name.
+     */
+    public static String formatHero(HeroIteration iter) {
+        if (iter == null || iter.hero == null) {
+            return "";
+        }
+        String s = Component.translatable(iter.hero.getLocalizedName()).getString();
+        List<String> args = new ArrayList<>();
+        int slash = s.indexOf('/');
+        if (slash != -1) {
+            args.add(s.substring(slash + 1));
+            s = s.substring(0, slash);
+        }
+
+        String version = iter.hero.getVersion();
+        if (version != null && !version.isEmpty()) {
+            args.add(Component.translatable(version).getString());
+        }
+
+        if (iter.hasName() && iter.getIterNameKey() != null && !iter.getIterNameKey().isEmpty()) {
+            args.add(Component.translatable(iter.getIterNameKey()).getString());
+        }
+
+        if (!args.isEmpty()) {
+            return s + " (" + String.join(", ", args) + ")";
+        }
+        return s;
     }
 
     public String getArmorOverride(int slot) {

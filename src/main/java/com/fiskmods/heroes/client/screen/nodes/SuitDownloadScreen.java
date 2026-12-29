@@ -2,7 +2,9 @@ package com.fiskmods.heroes.client.screen.nodes;
 
 import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.fabricator.FabricatorPlayerData;
+import com.fiskmods.heroes.common.fabricator.NodeSelector;
 import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroRegistry;
 import com.fiskmods.heroes.common.item.ItemSuitDrive;
 import com.fiskmods.heroes.common.network.SaveSuitDrivePayload;
@@ -94,13 +96,10 @@ public class SuitDownloadScreen extends Screen {
         Collection<Hero> source = player.isCreative() ? HeroRegistry.INSTANCE.getAllHeroes() : data.getUnlockedSuits().toList();
         for (Hero h : source) {
             if (h.isHidden() || storedList.contains(h)) continue;
-            String name = Component.translatable(h.getLocalizedName()).getString();
-            int slash = name.indexOf('/');
-            if (slash != -1) name = name.substring(0, slash);
-            if (!q.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(q)) continue;
+            if (!q.isEmpty() && !NodeSelector.matches(h, q)) continue;
             unlockedList.add(h);
         }
-        unlockedList.sort(Comparator.comparing(h -> Component.translatable(h.getLocalizedName()).getString()));
+        unlockedList.sort(Comparator.comparing(h -> HeroIteration.formatHero(h.getDefault())));
         unlockedScroll = Mth.clamp(unlockedScroll, 0, Math.max(0, unlockedList.size() - 7));
     }
 
@@ -166,9 +165,7 @@ public class SuitDownloadScreen extends Screen {
             boolean hov = mouseX >= x + 4 && mouseX <= x + PANEL_W - 4 && mouseY >= ry && mouseY < ry + rowH - 1;
             gui.fill(x + 4, ry, x + PANEL_W - 4, ry + rowH - 2, hov ? 0xFF285C6E : 0xFF1A262B);
             gui.renderItem(h.getDefault().createArmor(h.getCorePieceOfSet()), x + 6, ry + 1);
-            String name = Component.translatable(h.getLocalizedName()).getString();
-            int slash = name.indexOf('/');
-            if (slash != -1) name = name.substring(0, slash);
+            String name = HeroIteration.formatHero(h.getDefault());
             gui.drawString(font, name, x + 26, ry + 5, 0xFFEEEEEE, false);
         }
     }

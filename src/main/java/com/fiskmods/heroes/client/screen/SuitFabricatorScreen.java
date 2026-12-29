@@ -3,6 +3,7 @@ package com.fiskmods.heroes.client.screen;
 import com.fiskmods.heroes.client.render.SuitPreviewRenderer;
 import com.fiskmods.heroes.common.fabricator.FabricatorRecipe;
 import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.item.ItemSuitDrive;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.menu.SuitFabricatorMenu;
@@ -232,7 +233,7 @@ public class SuitFabricatorScreen extends AbstractContainerScreen<SuitFabricator
                 int idx = Math.floorMod(ItemSuitDrive.getSelectedIndex(drive), Math.max(1, ItemSuitDrive.getSuitIds(drive).size())) + 1;
                 int total = ItemSuitDrive.getSuitIds(drive).size();
                 gui.renderComponentTooltip(font, List.of(
-                        Component.translatable(hero.getLocalizedName()),
+                        Component.literal(HeroIteration.formatHero(hero.getDefault())),
                         Component.translatable("gui.suit_fabricator.slot", idx, total).withStyle(ChatFormatting.GRAY)
                 ), mouseX, mouseY);
                 return;

@@ -2,6 +2,7 @@ package com.fiskmods.heroes.common.fabricator;
 
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.hero.Hero;
+import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroRegistry;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -113,10 +114,16 @@ public class FabricatorNode implements Comparable<FabricatorNode> {
         return Component.literal(id);
     }
 
+    public String getName() {
+        return id;
+    }
+
     public String getLocalizedName() {
-        String s = getDisplayName().getString();
-        int slash = s.indexOf('/');
-        return slash != -1 ? s.substring(0, slash) : s;
+        Hero suit = getSuit();
+        if (suit != null) {
+            return HeroIteration.formatHero(suit.getDefault());
+        }
+        return getDisplayName().getString();
     }
 
     public Component getDescription() {
