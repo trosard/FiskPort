@@ -223,6 +223,7 @@ public class DatabaseSidebar {
     public void drawSidebar(GuiGraphics gui, int mouseX, int mouseY, float partialTick,
                             Player player, FabricatorPlayerData data, Font font) {
         this.unlockHovered = false;
+        this.unlockButton.isHovering = false;
         if (this.selected == null) return;
 
         float open = FabricatorColors.curve(getTimer(partialTick));
@@ -273,8 +274,8 @@ public class DatabaseSidebar {
             Hero suit = this.selected.entry.getSuit();
             if (suit != null) {
                 float rot = ((player != null ? player.tickCount : 0) + partialTick) * 2.0F;
-                float previewFeetY = this.parent.height * 0.5F + 58.0F + this.parent.height * (1.0F - preview);
-                SuitPreviewRenderer.renderHeroInGui(gui, suit.getDefault(), xOffset + w * 0.5F, previewFeetY, 68.0F, rot);
+                float previewFeetY = this.parent.height * 0.5F + 58.0F;
+                SuitPreviewRenderer.renderHeroInGui(gui, suit.getDefault(), w * 0.5F, previewFeetY, 68.0F, rot);
             }
             gui.pose().popPose();
         }
@@ -498,7 +499,7 @@ public class DatabaseSidebar {
                 y += font.lineHeight;
             }
             String unlockedTxt = Component.translatable("gui.suit_database.unlocked").getString();
-            gui.drawString(font, unlockedTxt, x + (int) (this.unlockButton.width - font.width(unlockedTxt)) / 2, y,
+            gui.drawString(font, unlockedTxt, left + (int) (this.unlockButton.width - font.width(unlockedTxt)) / 2, y,
                     FabricatorColors.NODE_UNL2H, false);
         }
     }

@@ -2,6 +2,8 @@ package com.fiskmods.heroes.common.item.weapon;
 
 import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.entity.EntityTrickArrow;
 import com.fiskmods.heroes.common.hero.ArmorAttribute;
 import com.fiskmods.heroes.common.hero.Hero;
@@ -9,10 +11,12 @@ import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.ItemQuiver;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.TrickArrowType;
+import com.fiskmods.heroes.common.network.ModNetworking;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -75,6 +79,9 @@ public class ItemCompoundBow extends BowItem {
         ItemStack stack = player.getItemInHand(hand);
         if (player.isShiftKeyDown()) {
             if (!level.isClientSide) {
+                if (!player.getAbilities().instabuild && cycleQuiverSlot(player)) {
+                    return InteractionResultHolder.sidedSuccess(stack, false);
+                }
                 EntityTrickArrow.Mode next = cycleMode(stack);
                 player.displayClientMessage(Component.literal("Trick Arrow Mode: " + next.displayName)
                         .withStyle(ChatFormatting.GREEN), true);
@@ -191,6 +198,45 @@ public class ItemCompoundBow extends BowItem {
         if (holderOpt.isEmpty()) return 0;
         Holder<Enchantment> holder = holderOpt.get();
         return EnchantmentHelper.getItemEnchantmentLevel(holder, stack);
+    }
+
+    private static boolean cycleQuiverSlot(Player player) {
+        ItemStack quiver = ItemStack.EMPTY;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.getItem() instanceof ItemQuiver) {
+                quiver = s;
+                NonNullList<ItemStack> contents = ItemQuiver.loadContents(s);
+                boolean hasAny = false;
+                for (ItemStack slot : contents) {
+                    if (ItemQuiver.isArrow(slot)) {
+                        hasAny = true;
+                        break;
+                    }
+                }
+                if (hasAny) break;
+            }
+        }
+        if (quiver.isEmpty()) return false;
+        NonNullList<ItemStack> contents = ItemQuiver.loadContents(quiver);
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        int cur = Math.max(0, Math.min(ItemQuiver.SLOT_COUNT - 1, data.getByte("fiskheroes:selected_arrow")));
+        int next = -1;
+        for (int offset = 1; offset <= ItemQuiver.SLOT_COUNT; offset++) {
+            int candidate = (cur + offset) % ItemQuiver.SLOT_COUNT;
+            if (ItemQuiver.isArrow(contents.get(candidate))) {
+                next = candidate;
+                break;
+            }
+        }
+        if (next < 0) return false;
+        data.setByte("fiskheroes:selected_arrow", (byte) next);
+        ModNetworking.syncToTracking(player);
+        ItemStack chosen = contents.get(next);
+        player.displayClientMessage(Component.literal("Quiver Arrow: ")
+                .append(chosen.getHoverName())
+                .withStyle(ChatFormatting.GREEN), true);
+        return true;
     }
 
     private boolean hasArrowOrQuiver(Player player) {

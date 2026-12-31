@@ -37,25 +37,34 @@ public class CactusMinionRenderer extends EntityRenderer<EntityCactus> {
         float hop = Math.abs(Mth.sin(walkPos * 0.7F)) * 0.08F * walkSpeed;
         int overlay = entity.hurtTime > 0 ? OverlayTexture.pack(OverlayTexture.u(0.0F), OverlayTexture.v(true)) : OverlayTexture.NO_OVERLAY;
 
+        int size = Math.max(1, entity.getCactusSize());
+        this.shadowRadius = 0.3F * Math.min(size, 3);
+        float segH = 0.95F;
+        float topY = size * segH;
+
         poseStack.pushPose();
         poseStack.translate(0.0F, hop, 0.0F);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - yaw));
         poseStack.mulPose(Axis.ZP.rotationDegrees(waddle));
 
         VertexConsumer sideVc = buffer.getBuffer(RenderType.entityCutoutNoCull(CACTUS_SIDE));
-        // Main cactus body (0.5 wide, 0.95 tall)
-        drawBoxSides(poseStack.last(), sideVc, -0.25F, 0.0F, -0.25F, 0.25F, 0.95F, 0.25F, packedLight, overlay);
-        // Left stubby arm
-        drawBoxSides(poseStack.last(), sideVc, -0.45F, 0.38F, -0.10F, -0.25F, 0.56F, 0.10F, packedLight, overlay);
-        drawBoxSides(poseStack.last(), sideVc, -0.45F, 0.56F, -0.10F, -0.30F, 0.76F, 0.10F, packedLight, overlay);
-        // Right stubby arm
-        drawBoxSides(poseStack.last(), sideVc, 0.25F, 0.45F, -0.10F, 0.45F, 0.63F, 0.10F, packedLight, overlay);
-        drawBoxSides(poseStack.last(), sideVc, 0.30F, 0.63F, -0.10F, 0.45F, 0.84F, 0.10F, packedLight, overlay);
+        // Stacked cactus body segments matching EntityCactus.getCactusSize()
+        for (int s = 0; s < size; s++) {
+            float y0 = s * segH;
+            drawBoxSides(poseStack.last(), sideVc, -0.25F, y0, -0.25F, 0.25F, y0 + segH, 0.25F, packedLight, overlay);
+        }
+        float armBase = (size - 1) * segH;
+        // Left stubby arm on top segment
+        drawBoxSides(poseStack.last(), sideVc, -0.45F, armBase + 0.38F, -0.10F, -0.25F, armBase + 0.56F, 0.10F, packedLight, overlay);
+        drawBoxSides(poseStack.last(), sideVc, -0.45F, armBase + 0.56F, -0.10F, -0.30F, armBase + 0.76F, 0.10F, packedLight, overlay);
+        // Right stubby arm on top segment
+        drawBoxSides(poseStack.last(), sideVc, 0.25F, armBase + 0.45F, -0.10F, 0.45F, armBase + 0.63F, 0.10F, packedLight, overlay);
+        drawBoxSides(poseStack.last(), sideVc, 0.30F, armBase + 0.63F, -0.10F, 0.45F, armBase + 0.84F, 0.10F, packedLight, overlay);
 
         VertexConsumer topVc = buffer.getBuffer(RenderType.entityCutoutNoCull(CACTUS_TOP));
-        drawTopAndBottom(poseStack.last(), topVc, -0.25F, 0.0F, -0.25F, 0.25F, 0.95F, 0.25F, packedLight, overlay);
-        drawTopAndBottom(poseStack.last(), topVc, -0.45F, 0.38F, -0.10F, -0.30F, 0.76F, 0.10F, packedLight, overlay);
-        drawTopAndBottom(poseStack.last(), topVc, 0.30F, 0.45F, -0.10F, 0.45F, 0.84F, 0.10F, packedLight, overlay);
+        drawTopAndBottom(poseStack.last(), topVc, -0.25F, 0.0F, -0.25F, 0.25F, topY, 0.25F, packedLight, overlay);
+        drawTopAndBottom(poseStack.last(), topVc, -0.45F, armBase + 0.38F, -0.10F, -0.30F, armBase + 0.76F, 0.10F, packedLight, overlay);
+        drawTopAndBottom(poseStack.last(), topVc, 0.30F, armBase + 0.45F, -0.10F, 0.45F, armBase + 0.84F, 0.10F, packedLight, overlay);
 
         poseStack.popPose();
         super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);

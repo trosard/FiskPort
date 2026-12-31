@@ -286,6 +286,13 @@ public class FiskHeroesClient {
                     Minecraft.getInstance().setScreen(new HeroTreeScreen(payload.pos()));
                 }
             };
+            com.fiskmods.heroes.common.network.PlayHeroSoundPayload.CLIENT_HANDLER = p ->
+                    com.fiskmods.heroes.client.sound.HeroSoundClientHandler.play(p.entityId(), p.soundEventId(), p.isBeam());
+            com.fiskmods.heroes.common.network.PlayHeroAnimationPayload.CLIENT_HANDLER = p ->
+                    com.fiskmods.heroes.client.animation.HeroAnimationState.playFromPacket(
+                            p.entityId(), p.animKey(), p.maxTicks(), p.nextAnimKey(), p.nextMaxTicks());
+            com.fiskmods.heroes.common.animation.FskAnimationRegistry.INSTANCE.setClientCacheClearer(
+                    com.fiskmods.heroes.client.animation.FskModelRunner::clearCache);
             ItemMetahumanLog.OPEN_LOG_CLIENT = () -> Minecraft.getInstance().setScreen(new MetahumanLogScreen());
             DisguiseScreen.ON_SUBMIT = name -> PacketDistributor.sendToServer(new DisguisePayload(name == null ? "" : name));
             HeroRendererRegistry.INSTANCE.loadAll();

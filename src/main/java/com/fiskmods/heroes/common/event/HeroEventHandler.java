@@ -83,7 +83,26 @@ public class HeroEventHandler {
     @SubscribeEvent
     public void onLivingDeath(LivingDeathEvent event) {
         if (!event.getEntity().level().isClientSide) {
+            if (event.getEntity() instanceof LivingEntity living) {
+                HeroPowerEngine.discardOwnedTentacles(living, living.getData(ModAttachments.HERO_DATA));
+            }
             HeroPowerEngine.onPlayerLeave(event.getEntity().getUUID());
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            ModNetworking.syncToTracking(sp);
+            ModNetworking.syncFabricatorData(sp);
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            ModNetworking.syncToTracking(sp);
+            ModNetworking.syncFabricatorData(sp);
         }
     }
 
@@ -146,12 +165,16 @@ public class HeroEventHandler {
     @SubscribeEvent
     public void onEntityTick(EntityTickEvent.Post event) {
         if (event.getEntity() instanceof LivingEntity living && !(living instanceof Player)) {
+            boolean hasArmor = false;
             for (EquipmentSlot slot : HeroTracker.ARMOR_SLOTS) {
                 ItemStack st = living.getItemBySlot(slot);
                 if (!st.isEmpty() && st.getItem() instanceof ItemHeroArmor) {
-                    HeroPowerEngine.tickLivingEntity(living);
+                    hasArmor = true;
                     break;
                 }
+            }
+            if (hasArmor || !living.getData(ModAttachments.HERO_DATA).getLastHeroId().isEmpty()) {
+                HeroPowerEngine.tickLivingEntity(living);
             }
         }
     }
@@ -164,7 +187,7 @@ public class HeroEventHandler {
                 && !source.is(DamageTypeTags.IS_EXPLOSION)
                 && source.getDirectEntity() instanceof LivingEntity;
 
-        // Absolutely intangible or shadowform attackers cannot deal melee damage
+        // Absolutely intangible, shadowform, shield-blocking, or slot -1 active attackers cannot deal melee damage
         if (isMelee && source.getDirectEntity() instanceof LivingEntity attacker) {
             Hero attackerHero = HeroTracker.get(attacker);
             if (attackerHero != null) {
@@ -172,8 +195,13 @@ public class HeroEventHandler {
                     event.setCanceled(true);
                     return;
                 }
+                HeroEntityData aData = attacker.getData(ModAttachments.HERO_DATA);
                 if (attackerHero.hasEnabledModifier(attacker, Modifier.SHADOWFORM)
-                        && attacker.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:shadowform")) {
+                        && aData.getBool("fiskheroes:shadowform")) {
+                    event.setCanceled(true);
+                    return;
+                }
+                if (aData.getBool("fiskheroes:shield_blocking")) {
                     event.setCanceled(true);
                     return;
                 }
@@ -248,6 +276,20 @@ public class HeroEventHandler {
             return;
         }
 
+        // Full DAMAGE_IMMUNITY cancels incoming damage before knockback, armor wear, or hurt flash
+        for (ModifierEntry entry : hero.getEnabledModifiers(entity)) {
+            if (entry.modifier == Modifier.DAMAGE_IMMUNITY) {
+                String dt = entry.getString("damageType", "");
+                if (getDamageTypeFraction(source, dt) >= 1.0F - 1e-4F) {
+                    if (!entity.level().isClientSide) {
+                        ModNetworking.dispatchModifierSound(entity, entry, "APPLY", false);
+                    }
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+        }
+
         // Projectile immunity, barrel-roll dodge, & arrow catching
         if (source.is(DamageTypeTags.IS_PROJECTILE)) {
             if (data.getFloat("fiskheroes:flight_roll_timer") > 0.2F
@@ -296,6 +338,9 @@ public class HeroEventHandler {
         LivingEntity entity = event.getEntity();
         Hero hero = HeroTracker.get(entity);
         DamageSource source = event.getSource();
+        final boolean isMelee = !source.is(DamageTypeTags.IS_PROJECTILE)
+                && !source.is(DamageTypeTags.IS_EXPLOSION)
+                && source.getDirectEntity() instanceof LivingEntity;
         final float originalAmount = event.getOriginalDamage();
         float amount = event.getNewDamage();
 
@@ -414,7 +459,6 @@ public class HeroEventHandler {
 
         if (hero != null && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-            data.set("fiskheroes:time_since_damaged", (short) 0);
 
             // Apply FiskHeroes Tier protection (DAMAGE_REDUCTION)
             if (!source.is(DamageTypeTags.BYPASSES_ARMOR)) {
@@ -536,11 +580,20 @@ public class HeroEventHandler {
                         amountRef[0] *= 0.5F;
                     } else if (entry.modifier == Modifier.FIRE_WEAKNESS && source.is(DamageTypeTags.IS_FIRE)) {
                         amountRef[0] *= 2.0F;
-                    } else if (entry.modifier == Modifier.THORNS) {
+                    } else if (entry.modifier == Modifier.THORNS && isMelee && !source.is(DamageTypes.THORNS)) {
                         Entity attacker = source.getDirectEntity();
                         if (attacker instanceof LivingEntity livingAttacker && attacker != entity) {
                             float factor = entry.getFloat("factor", 0.25F);
-                            livingAttacker.hurt(entity.damageSources().thorns(entity), Math.max(1.0F, originalAmount * factor));
+                            float reflectDmg = Math.max(1.0F, originalAmount * factor);
+                            if (entry.has("damageProfile")) {
+                                DamageProfile dp = entry.getDamageProfile(reflectDmg);
+                                dp.apply(livingAttacker, entity, entity.damageSources().thorns(entity), 1.0F);
+                            } else {
+                                livingAttacker.hurt(entity.damageSources().thorns(entity), reflectDmg);
+                            }
+                            if (!entity.level().isClientSide) {
+                                ModNetworking.dispatchModifierSound(entity, entry, "APPLY", false);
+                            }
                         }
                     }
                 }
@@ -552,8 +605,11 @@ public class HeroEventHandler {
             }
             amount = amountRef[0];
 
-            if (!entity.level().isClientSide && amount > 0.0F) {
-                ModNetworking.dispatchHeroSound(entity, hero, "HURT");
+            if (amount > 0.0F) {
+                data.set("fiskheroes:time_since_damaged", (short) 0);
+                if (!entity.level().isClientSide) {
+                    ModNetworking.dispatchHeroSound(entity, hero, "HURT");
+                }
             }
         }
 
@@ -600,9 +656,14 @@ public class HeroEventHandler {
         if (hero == null) return;
 
         HeroEntityData data = entity.getData(ModAttachments.HERO_DATA);
-        if (data.getBool("fiskheroes:flying") || data.getBool("fiskheroes:intangible") || data.getBool("fiskheroes:gliding")) {
+        if (data.getBool("fiskheroes:flying") || data.getBool("fiskheroes:intangible") || data.getBool("fiskheroes:gliding")
+                || hero.hasEnabledModifier(entity, Modifier.FLIGHT)) {
             event.setCanceled(true);
             return;
+        }
+        float fallScale = data.getFloat("fiskheroes:scale");
+        if (fallScale > 1.0F) {
+            event.setDistance(event.getDistance() / fallScale);
         }
         // Only apply multiplicative (op-1 / op-2) FALL_RESISTANCE here; op-0 is already applied to Attributes.SAFE_FALL_DISTANCE!
         double fallReduction = hero.getAttributeProfile(entity).computeFallReductionFraction();

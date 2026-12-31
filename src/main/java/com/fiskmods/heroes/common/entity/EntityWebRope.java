@@ -263,7 +263,11 @@ public class EntityWebRope extends ThrowableProjectile {
             return;
         }
 
-        // Attached state: track moving hooked entity if any, otherwise stay anchored
+        // Attached state: keep baseTick/xo/yo/zo alive so lifetime, interpolation, and %10 sync work properly!
+        this.xo = this.getX();
+        this.yo = this.getY();
+        this.zo = this.getZ();
+        this.baseTick();
         int hookedId = getHookedEntityId();
         Entity hooked = hookedId >= 0 ? level().getEntity(hookedId) : null;
         if (hooked != null && hooked.isAlive()) {

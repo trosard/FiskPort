@@ -49,7 +49,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
         this.loopKey = entity.getId() + "|" + spec.id;
         this.context = context;
         this.looping = spec.loop;
-        this.delay = Math.max(0, spec.delay);
+        this.delay = 0; // Initial delay is scheduled via SoundManager.playDelayed in playOrRefresh
         this.attenuation = Attenuation.LINEAR;
 
         this.x = entity.getX();
@@ -77,7 +77,11 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
         if (spec.loop) {
             ACTIVE_LOOPS.put(key, inst);
         }
-        Minecraft.getInstance().getSoundManager().play(inst);
+        if (spec.delay > 0) {
+            Minecraft.getInstance().getSoundManager().playDelayed(inst, spec.delay);
+        } else {
+            Minecraft.getInstance().getSoundManager().play(inst);
+        }
     }
 
     public static void clearAll() {
@@ -110,7 +114,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
             } catch (Throwable ignored) {
                 keepPlaying = false;
             }
-        } else if (ticks > 4 && spec.loop) {
+        } else if (ticks > 4) {
             keepPlaying = spec.continueCondition.test(entity);
         }
 
@@ -149,6 +153,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
     }
 
     private void updatePosition() {
+        if (spec.isStatic) return;
         Minecraft mc = Minecraft.getInstance();
         if (isBeam && entity != mc.player && mc.player != null) {
             Vec3 look = entity.getLookAngle();

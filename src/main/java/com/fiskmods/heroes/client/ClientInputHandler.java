@@ -113,10 +113,10 @@ public class ClientInputHandler {
             }
         }
 
-        // Utility Belt / Web Shooter 3D wheel hold vs quick tap toggle
+        // Utility Belt / Web Shooter 3D wheel hold vs quick tap toggle (only when UTILITY_BELT is the ACTIVE keybind!)
         boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                 && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
-        boolean beltDown = hasBelt && isKeyForIdHeld(hero, "UTILITY_BELT");
+        boolean beltDown = hasBelt && hero.isKeyBindActive(player, "UTILITY_BELT") && isKeyForIdHeld(hero, "UTILITY_BELT");
         UtilityBeltWheelHud.setHeld(beltDown);
         if (beltDown && !prevBeltDown) {
             beltScrolledDuringHold = false;
@@ -133,23 +133,8 @@ public class ClientInputHandler {
         }
         prevBeltDown = beltDown;
 
-        // Super Speed hold-vs-tap toggle (1.7.10 KeyReleaseToggleSpeed):
-        // Hold + Scroll adjusts speed level without turning Super Speed off; releasing without scrolling toggles it!
-        boolean hasSuperSpeed = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED);
-        boolean speedKeyDown = hasSuperSpeed && isKeyForIdHeld(hero, "SUPER_SPEED");
-        if (speedKeyDown && !prevSpeedKeyDown) {
-            speedScrolledDuringHold = false;
-        } else if (!speedKeyDown && prevSpeedKeyDown) {
-            if (!speedScrolledDuringHold) {
-                int slot = hero.getKeyBinding("SUPER_SPEED");
-                if (slot >= 1 && slot <= 5) {
-                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, true));
-                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_ABILITY_KEY, slot, false));
-                }
-            }
-            speedScrolledDuringHold = false;
-        }
-        prevSpeedKeyDown = speedKeyDown;
+        // Super Speed hold-vs-tap toggle (1.7.10 KeyReleaseToggleSpeed)
+        updateSuperSpeedHoldState(player, hero);
 
         // Block ability keys while afflicted with synced Tutridium poison (1.7.10 ClientInputHandler:232)
         HeroEntityData dataCheck = player.getData(ModAttachments.HERO_DATA);
@@ -179,7 +164,8 @@ public class ClientInputHandler {
         boolean hasPropFlight = hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT);
         boolean hasFlight = hasCtrlOrStdFlight || hasPropFlight;
         ModifierEntry glideMod = hero.getEnabledModifier(player, Modifier.GLIDING);
-        boolean hasGlide = glideMod != null && glideMod.getBoolean("canJumpActivate", true);
+        boolean hasAnyGlide = glideMod != null;
+        boolean canJumpGlide = glideMod != null && glideMod.getBoolean("canJumpActivate", true);
         boolean jumpDown = mc.options.keyJump.isDown();
         if (jumpTapTicks > 0) jumpTapTicks--;
         if (jumpDown && !prevJumpDown) {
@@ -196,13 +182,17 @@ public class ClientInputHandler {
                         jumpTapTicks = 0;
                     } else {
                         jumpTapTicks = 8;
-                        if (hasGlide && !player.onGround() && !isFlying) {
+                        if (canJumpGlide && !player.onGround() && !isFlying) {
                             PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
                         }
                     }
+                } else if (hasAnyGlide && !canJumpGlide && !player.onGround() && !isFlying && jumpTapTicks > 0) {
+                    // Double-tap Space always toggles gliding even when canJumpActivate is false (Spider-Man Web Wings!)
+                    PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
+                    jumpTapTicks = 0;
                 } else {
-                    jumpTapTicks = hasDeployedTentacles && tentClimbRange > 0.0F ? 7 : 0;
-                    if (hasGlide && !player.onGround() && !isFlying) {
+                    jumpTapTicks = (hasDeployedTentacles && tentClimbRange > 0.0F) || (hasAnyGlide && !canJumpGlide) ? 8 : 0;
+                    if (canJumpGlide && !player.onGround() && !isFlying) {
                         PacketDistributor.sendToServer(new AbilityActionPayload(AbilityActionPayload.ACTION_TOGGLE_GLIDE, 0, true));
                     }
                 }
@@ -324,16 +314,16 @@ public class ClientInputHandler {
                     continue;
                 }
 
-                // Intercept SUPER_SPEED press/release locally so Hold+Scroll works without toggling off
+                // Intercept SUPER_SPEED press/release locally only when SUPER_SPEED is the active keybind on this slot
                 if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED)
-                        && hero.getKeyBindsMatching(slot).size() == 1
-                        && hero.getKeyBindsMatching(slot).contains("SUPER_SPEED")) {
+                        && hero.getKeyBindsMatching(slot).contains("SUPER_SPEED")
+                        && hero.isKeyBindActive(player, "SUPER_SPEED")) {
                     continue;
                 }
 
-                // Intercept UTILITY_BELT press/release locally so the 3D wheel handles hold-scroll & tap-toggle
-                if (hasBelt && hero.getKeyBindsMatching(slot).size() == 1
-                        && hero.getKeyBindsMatching(slot).contains("UTILITY_BELT")) {
+                // Intercept UTILITY_BELT press/release locally only when UTILITY_BELT is the active keybind on this slot
+                if (hasBelt && hero.getKeyBindsMatching(slot).contains("UTILITY_BELT")
+                        && hero.isKeyBindActive(player, "UTILITY_BELT")) {
                     continue;
                 }
 
@@ -382,10 +372,21 @@ public class ClientInputHandler {
         if (hero != null) {
             boolean hasBelt = hero.hasEnabledModifier(player, Modifier.EQUIPMENT)
                     && !HeroSpellEquipment.getEquipment(player, hero).isEmpty();
-            // Super Speed hold-vs-tap toggle (1.7.10 KeyReleaseToggleSpeed):
-        // Hold + Scroll adjusts speed level without turning Super Speed off; releasing without scrolling toggles it!
+            updateSuperSpeedHoldState(player, hero);
+
+            // Block ability keys while afflicted with synced Tutridium poison (1.7.10 ClientInputHandler:232)
+            HeroEntityData dataCheck = player.getData(ModAttachments.HERO_DATA);
+            boolean tutridiumLocked = dataCheck.hasStatusEffect("tutridium")
+                    || player.getPersistentData().getInt("fiskheroes_effect_tutridium") > 0;
+            if (!tutridiumLocked) {
+                pollAbilityKeys(mc, player, hero, hasBelt);
+            }
+        }
+    }
+
+    private void updateSuperSpeedHoldState(Player player, Hero hero) {
         boolean hasSuperSpeed = hero.hasEnabledModifier(player, Modifier.SUPER_SPEED);
-        boolean speedKeyDown = hasSuperSpeed && isKeyForIdHeld(hero, "SUPER_SPEED");
+        boolean speedKeyDown = hasSuperSpeed && hero.isKeyBindActive(player, "SUPER_SPEED") && isKeyForIdHeld(hero, "SUPER_SPEED");
         if (speedKeyDown && !prevSpeedKeyDown) {
             speedScrolledDuringHold = false;
         } else if (!speedKeyDown && prevSpeedKeyDown) {
@@ -399,25 +400,26 @@ public class ClientInputHandler {
             speedScrolledDuringHold = false;
         }
         prevSpeedKeyDown = speedKeyDown;
-
-        // Block ability keys while afflicted with synced Tutridium poison (1.7.10 ClientInputHandler:232)
-        HeroEntityData dataCheck = player.getData(ModAttachments.HERO_DATA);
-        boolean tutridiumLocked = dataCheck.hasStatusEffect("tutridium")
-                || player.getPersistentData().getInt("fiskheroes_effect_tutridium") > 0;
-        if (!tutridiumLocked) {
-            pollAbilityKeys(mc, player, hero, hasBelt);
-        }
-        }
     }
 
     @SubscribeEvent
     public void onRightClickInteract(InputEvent.InteractionKeyMappingTriggered event) {
-        if (!event.isUseItem()) return;
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
         if (player == null || mc.screen != null) return;
         Hero hero = HeroTracker.get(player);
         if (hero == null) return;
+        if (event.isAttack()) {
+            for (String keyId : hero.getKeyBindsMatching(-1)) {
+                if (hero.isKeyBindActive(player, keyId)) {
+                    event.setSwingHand(false);
+                    event.setCanceled(true);
+                    return;
+                }
+            }
+            return;
+        }
+        if (!event.isUseItem()) return;
         if (!player.getMainHandItem().isEmpty()) return;
 
         HeroEntityData data = player.getData(ModAttachments.HERO_DATA);

@@ -313,6 +313,10 @@ public class EntityThrownShield extends ThrowableProjectile {
                 ItemStack stack = getShieldStack();
                 if (owner instanceof LivingEntity living && !isCreativeThrown() && stack.isDamageableItem()) {
                     stack.hurtAndBreak(1, living, net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+                    if (stack.isEmpty()) {
+                        discard();
+                        return;
+                    }
                     setShieldStack(stack);
                 }
             }
@@ -411,7 +415,7 @@ public class EntityThrownShield extends ThrowableProjectile {
             setDeltaMovement(nx, ny, nz);
             Vec3 hit = result.getLocation();
             setPos(hit.x + face.getStepX() * 0.08, hit.y + face.getStepY() * 0.08, hit.z + face.getStepZ() * 0.08);
-            setReturning(shouldReturnToOwner());
+            setReturning(true);
         } else if (em) {
             if (tickCount < 50) {
                 tickCount = 50;

@@ -31,6 +31,7 @@ public record UnlockFabricatorNodePayload(String nodeId) implements CustomPacket
     public static void handleServer(UnlockFabricatorNodePayload payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (!(ctx.player() instanceof ServerPlayer sp)) return;
+            if (!sp.isCreative() && !SaveSuitDrivePayload.isNearSuitDatabase(sp, 64.0)) return;
             FabricatorNode node = FabricatorRegistry.INSTANCE.getNode(payload.nodeId());
             if (node == null) return;
             FabricatorPlayerData data = sp.getData(ModAttachments.FABRICATOR_DATA);

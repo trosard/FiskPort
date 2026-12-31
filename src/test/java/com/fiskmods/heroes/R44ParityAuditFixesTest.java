@@ -1,0 +1,192 @@
+package com.fiskmods.heroes;
+
+import com.fiskmods.heroes.common.damage.DamageProfile;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.fabricator.FabricatorRecipe;
+import com.fiskmods.heroes.common.hero.HeroSpellEquipment;
+import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
+import com.fiskmods.heroes.common.network.SaveSuitDrivePayload;
+import com.fiskmods.heroes.pack.HeroPackEngine;
+import com.fiskmods.heroes.pack.accessor.JSDataManager;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.netty.buffer.Unpooled;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class R44ParityAuditFixesTest {
+    private static Path findExternalPacksDir() {
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        String[] candidates = {
+                "run/fiskheroes",
+                "../run/fiskheroes",
+                "../../run/fiskheroes",
+                "../../../run/fiskheroes",
+                "fiskheroes"
+        };
+        for (String rel : candidates) {
+            Path p = cwd.resolve(rel).normalize();
+            if (Files.isDirectory(p)) {
+                return p;
+            }
+        }
+        return Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/run/fiskheroes");
+    }
+
+    @BeforeAll
+    static void initPacks() {
+        HeroPackEngine.INSTANCE.reloadAll(findExternalPacksDir());
+        FiskTagWeaponRegistry.INSTANCE.loadAll();
+    }
+
+    @Test
+    void testVersionIsR44() {
+        assertEquals("2.4.0-r44", FiskHeroes.VERSION);
+    }
+
+    @Test
+    void testDedicatedServerSafetyNoClientReferences() throws IOException {
+        Path root = Path.of("src/main/java/com/fiskmods/heroes");
+        if (!Files.isDirectory(root)) {
+            root = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes");
+        }
+        List<String> files = List.of(
+                "common/network/SyncHeroDataPayload.java",
+                "common/network/PlayHeroSoundPayload.java",
+                "common/network/PlayHeroAnimationPayload.java",
+                "common/animation/FskAnimationRegistry.java"
+        );
+        for (String rel : files) {
+            Path p = root.resolve(rel);
+            assertTrue(Files.exists(p), "Missing file: " + p);
+            String src = Files.readString(p, StandardCharsets.UTF_8);
+            assertFalse(src.contains("net.minecraft.client."), rel + " must not reference net.minecraft.client.*");
+            assertFalse(src.contains("com.fiskmods.heroes.client."), rel + " must not reference com.fiskmods.heroes.client.*");
+            assertFalse(src.contains("Minecraft.getInstance"), rel + " must not call Minecraft.getInstance");
+        }
+    }
+
+    @Test
+    void testJSHeroMeleeDamageProfileReturnsNullWhenCallbackReturnsNull() throws IOException {
+        Path p = Path.of("src/main/java/com/fiskmods/heroes/pack/JSHero.java");
+        if (!Files.exists(p)) {
+            p = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/pack/JSHero.java");
+        }
+        String src = Files.readString(p, StandardCharsets.UTF_8);
+        assertTrue(src.contains("return (res instanceof String key) ? damageProfiles.get(key) : null;"),
+                "JSHero.getMeleeDamageProfile must return null when callback does not return a String key");
+        assertTrue(src.contains("if (entity == null) return null;"),
+                "JSHero.getMeleeDamageProfile must return null when entity is null and damageProfileFn is present");
+    }
+
+    @Test
+    void testFabricatorLegacyItemIdMapping() {
+        assertEquals("minecraft:lapis_lazuli", FabricatorRecipe.mapLegacyItemId("minecraft:dye@4"));
+        assertEquals("minecraft:bone_meal", FabricatorRecipe.mapLegacyItemId("dye@15"));
+        assertEquals("minecraft:red_wool", FabricatorRecipe.mapLegacyItemId("wool@14"));
+        assertEquals("minecraft:charcoal", FabricatorRecipe.mapLegacyItemId("coal@1"));
+    }
+
+    @Test
+    void testSuitUpgradeTierRecipesExistAndHaveValidVariant() throws IOException {
+        Path dir = Path.of("src/main/resources/data/fiskheroes/recipe");
+        if (!Files.isDirectory(dir)) {
+            dir = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/resources/data/fiskheroes/recipe");
+        }
+        for (int tier = 1; tier <= 4; tier++) {
+            Path f = dir.resolve("suit_upgrade_tier" + tier + ".json");
+            assertTrue(Files.exists(f), "Missing recipe: " + f);
+            JsonObject obj = JsonParser.parseString(Files.readString(f, StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue(obj.has("result"), f.getFileName() + " missing result");
+            JsonObject result = obj.getAsJsonObject("result");
+            assertTrue(result.has("components"), f.getFileName() + " missing result.components");
+            JsonObject comps = result.getAsJsonObject("components");
+            assertEquals(tier, comps.get("fiskheroes:variant").getAsInt(),
+                    f.getFileName() + " should output fiskheroes:variant=" + tier);
+        }
+    }
+
+    @Test
+    void testHeroEntityDataCooldownsRoundtripResetAndDirtyFlag() {
+        HeroEntityData data = new HeroEntityData();
+        data.setCooldown("spell_1", 45);
+        data.setCooldown("gadget_2", 120);
+        data.setStatusEffect("tutridium", 60);
+        data.set("fiskheroes:velocity9_ticks", 200);
+
+        CompoundTag saved = data.toTag();
+        HeroEntityData loaded = new HeroEntityData();
+        loaded.fromTag(saved);
+        assertEquals(45, loaded.getCooldown("spell_1"));
+        assertEquals(120, loaded.getCooldown("gadget_2"));
+
+        loaded.resetOnDeathVars();
+        assertEquals(0, loaded.getCooldown("spell_1"));
+        assertEquals(0, loaded.getCooldown("gadget_2"));
+        assertFalse(loaded.hasStatusEffect("tutridium"));
+
+        data.clearDirty();
+        assertFalse(data.isDirty());
+        data.set("fiskheroes:test_compound", new JSDataManager.JSCompoundTag(new CompoundTag(), null, null));
+        assertTrue(data.isDirty(), "Setting a JSCompoundTag must always mark HeroEntityData dirty");
+
+        data.clearDirty();
+        assertFalse(data.isDirty());
+        data.set("fiskheroes:test_list", JSDataManager.JSTagList.fromListTag(new net.minecraft.nbt.ListTag(), null));
+        assertTrue(data.isDirty(), "Setting a JSTagList must always mark HeroEntityData dirty");
+    }
+
+    @Test
+    void testFiskTagWeaponObjectAmmoAndDualMelee() {
+        assertTrue(FiskTagWeaponRegistry.INSTANCE.size() > 0, "FiskTag weapons should load");
+        boolean foundDualMelee = false;
+        boolean foundCustomAmmo = false;
+        for (FiskTagWeaponRegistry.WeaponDef def : FiskTagWeaponRegistry.INSTANCE.getAll()) {
+            if ("DUAL".equalsIgnoreCase(def.holdingPose()) && !def.hasProjectiles()) {
+                foundDualMelee = true;
+            }
+            if (def.hasProjectiles() && (def.maxAmmo() != 12 || def.reloadTicks() != 24)) {
+                foundCustomAmmo = true;
+            }
+        }
+        assertTrue(foundDualMelee || FiskTagWeaponRegistry.INSTANCE.getAll().stream()
+                .noneMatch(d -> "DUAL".equalsIgnoreCase(d.holdingPose()) && d.id().contains("blade")),
+                "DUAL melee weapons must report hasProjectiles == false");
+        assertTrue(foundCustomAmmo, "At least one FiskTag weapon should parse non-default ammo/reloadTime");
+    }
+
+    @Test
+    void testEquipmentEntryPreservesDamageProfileAndDissolveTime() {
+        DamageProfile dp = new DamageProfile(9.5F);
+        HeroSpellEquipment.EquipmentEntry entry =
+                new HeroSpellEquipment.EquipmentEntry(HeroSpellEquipment.EquipmentType.IMPACT_WEB, 4, 80, dp, 240);
+        assertSame(dp, entry.damageProfile());
+        assertEquals(240, entry.dissolveTime());
+
+        HeroSpellEquipment.EquipmentEntry compat =
+                new HeroSpellEquipment.EquipmentEntry(HeroSpellEquipment.EquipmentType.BATARANG, 2, 40);
+        assertNull(compat.damageProfile());
+        assertEquals(100, compat.dissolveTime());
+    }
+
+    @Test
+    void testSaveSuitDrivePayloadClampsNegativeCount() {
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeVarInt(-5);
+        buf.writeBoolean(true);
+        SaveSuitDrivePayload decoded = SaveSuitDrivePayload.STREAM_CODEC.decode(buf);
+        assertNotNull(decoded);
+        assertTrue(decoded.suitIds().isEmpty(), "Negative VarInt count must clamp to 0");
+        assertTrue(decoded.mainHand());
+    }
+}

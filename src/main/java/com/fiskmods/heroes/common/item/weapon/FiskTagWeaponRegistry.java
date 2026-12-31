@@ -56,13 +56,16 @@ public enum FiskTagWeaponRegistry {
     }
 
     private final Map<String, WeaponDef> weapons = new LinkedHashMap<>();
+    private final Map<String, Map<String, String>> weaponSounds = new LinkedHashMap<>();
 
     public synchronized void clear() {
         weapons.clear();
+        weaponSounds.clear();
     }
 
     public synchronized int loadAll() {
         weapons.clear();
+        weaponSounds.clear();
         HeroPackResourceIndex index = HeroPackResourceIndex.INSTANCE;
         index.ensureBuilt();
         for (HeroPackResourceIndex.IndexedResource res : index.list("data/fisktag/weapons/", ".json")) {
@@ -146,9 +149,18 @@ public enum FiskTagWeaponRegistry {
                     projectileType = obj.get("projectileType").getAsString().toUpperCase(Locale.ROOT);
                 } else if (firstProj != null && firstProj.has("type") && firstProj.get("type").isJsonPrimitive()) {
                     String rawType = firstProj.get("type").getAsString().toUpperCase(Locale.ROOT);
-                    if (rawType.contains("LASER") || rawType.contains("BEAM") || rawType.contains("PLASMA")) {
+                    boolean isBulletDamage = false;
+                    if (obj.has("damageProfile") && obj.get("damageProfile").isJsonObject()) {
+                        JsonObject dp = obj.getAsJsonObject("damageProfile");
+                        if (dp.has("types") && dp.get("types").isJsonObject() && dp.getAsJsonObject("types").has("BULLET")) {
+                            isBulletDamage = true;
+                        }
+                    }
+                    if (!isBulletDamage && (rawType.contains("LASER") || rawType.contains("BEAM") || rawType.contains("PLASMA"))) {
                         projectileType = rawType.contains("PLASMA") ? "PLASMA"
                                 : rawType.contains("BEAM") ? "BEAM" : "LASER";
+                    } else if (isBulletDamage) {
+                        projectileType = "BULLET";
                     }
                 }
 
@@ -172,15 +184,25 @@ public enum FiskTagWeaponRegistry {
                 }
 
                 int maxAmmo = isShotgun ? 6 : (isSniper ? 5 : 12);
+                int reloadTicks = 24;
                 if (obj.has("maxAmmo") && obj.get("maxAmmo").isJsonPrimitive()) {
                     maxAmmo = Math.max(1, obj.get("maxAmmo").getAsInt());
-                } else if (obj.has("ammo") && obj.get("ammo").isJsonPrimitive()) {
-                    maxAmmo = Math.max(1, obj.get("ammo").getAsInt());
+                } else if (obj.has("ammo")) {
+                    if (obj.get("ammo").isJsonPrimitive()) {
+                        maxAmmo = Math.max(1, obj.get("ammo").getAsInt());
+                    } else if (obj.get("ammo").isJsonObject()) {
+                        JsonObject ao = obj.getAsJsonObject("ammo");
+                        if (ao.has("amount") && ao.get("amount").isJsonPrimitive()) {
+                            maxAmmo = Math.max(1, ao.get("amount").getAsInt());
+                        }
+                        if (ao.has("reloadTime") && ao.get("reloadTime").isJsonPrimitive()) {
+                            reloadTicks = Math.max(4, ao.get("reloadTime").getAsInt());
+                        }
+                    }
                 } else if (obj.has("magazine") && obj.get("magazine").isJsonPrimitive()) {
                     maxAmmo = Math.max(1, obj.get("magazine").getAsInt());
                 }
 
-                int reloadTicks = 24;
                 if (obj.has("reloadTicks") && obj.get("reloadTicks").isJsonPrimitive()) {
                     reloadTicks = Math.max(4, obj.get("reloadTicks").getAsInt());
                 } else if (obj.has("reloadTime") && obj.get("reloadTime").isJsonPrimitive()) {
@@ -191,6 +213,21 @@ public enum FiskTagWeaponRegistry {
                 weapons.put(id, new WeaponDef(id, displayName, permission, holdingPose, cooldown, damage, meleeDmg,
                         hasProjectiles, icon, pelletCount, spread, projectileSpeed, projectileType,
                         canScope, scopeZoom, maxAmmo, reloadTicks));
+                if (obj.has("soundEvents") && obj.get("soundEvents").isJsonObject()) {
+                    Map<String, String> soundMap = new LinkedHashMap<>();
+                    for (var entry : obj.getAsJsonObject("soundEvents").entrySet()) {
+                        if (entry.getValue().isJsonPrimitive()) {
+                            soundMap.put(entry.getKey().toUpperCase(Locale.ROOT), entry.getValue().getAsString());
+                        } else if (entry.getValue().isJsonArray() && !entry.getValue().getAsJsonArray().isEmpty()
+                                && entry.getValue().getAsJsonArray().get(0).isJsonPrimitive()) {
+                            soundMap.put(entry.getKey().toUpperCase(Locale.ROOT),
+                                    entry.getValue().getAsJsonArray().get(0).getAsString());
+                        }
+                    }
+                    if (!soundMap.isEmpty()) {
+                        weaponSounds.put(id, soundMap);
+                    }
+                }
             } catch (Throwable t) {
                 FiskHeroes.LOGGER.debug("Failed loading FiskTag weapon {}: {}", id, t.getMessage());
             }
@@ -217,6 +254,12 @@ public enum FiskTagWeaponRegistry {
     public synchronized WeaponDef get(String weaponType) {
         if (weaponType == null || weaponType.isEmpty()) return null;
         return weapons.get(FiskHeroes.namespace(weaponType.trim().toLowerCase(Locale.ROOT)));
+    }
+
+    public synchronized String getSoundEvent(String weaponType, String trigger) {
+        if (weaponType == null || trigger == null) return null;
+        Map<String, String> map = weaponSounds.get(FiskHeroes.namespace(weaponType.trim().toLowerCase(Locale.ROOT)));
+        return map != null ? map.get(trigger.toUpperCase(Locale.ROOT)) : null;
     }
 
     public synchronized Collection<WeaponDef> getAll() {

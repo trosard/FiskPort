@@ -1,9 +1,12 @@
 package com.fiskmods.heroes.common.entity;
 
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -54,9 +57,16 @@ public class EntityFireBlast extends ThrowableProjectile {
         Entity target = result.getEntity();
         if (target == getOwner()) return;
         if (!level().isClientSide) {
-            target.hurt(damageSources().onFire(), damage);
+            DamageSource src = fireDamageSource();
+            target.hurt(src, damage);
             target.igniteForSeconds(5);
         }
+    }
+
+    private DamageSource fireDamageSource() {
+        return new DamageSource(
+                level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.ON_FIRE),
+                this, getOwner());
     }
 
     @Override
@@ -68,8 +78,9 @@ public class EntityFireBlast extends ThrowableProjectile {
                 sl.sendParticles(ParticleTypes.FLAME, getX(), getY(), getZ(), 12, 0.4, 0.4, 0.4, 0.06);
             }
             if (radius > 1.5F) {
+                DamageSource src = fireDamageSource();
                 for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(radius), t -> t != getOwner())) {
-                    e.hurt(damageSources().onFire(), damage * 0.6F);
+                    e.hurt(src, damage * 0.6F);
                     e.igniteForSeconds(3);
                 }
             }

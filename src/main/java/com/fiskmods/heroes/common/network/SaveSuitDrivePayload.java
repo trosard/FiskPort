@@ -41,7 +41,7 @@ public record SaveSuitDrivePayload(List<String> suitIds, boolean mainHand) imple
                         buf.writeBoolean(p.mainHand());
                     },
                     buf -> {
-                        int count = Math.min(MAX_SUITS, buf.readVarInt());
+                        int count = Math.max(0, Math.min(MAX_SUITS, buf.readVarInt()));
                         List<String> list = new ArrayList<>(count);
                         for (int i = 0; i < count; i++) {
                             list.add(buf.readUtf(128));
@@ -55,7 +55,7 @@ public record SaveSuitDrivePayload(List<String> suitIds, boolean mainHand) imple
         return TYPE;
     }
 
-    private static boolean isNearSuitDatabase(ServerPlayer player, double maxDistSq) {
+    public static boolean isNearSuitDatabase(ServerPlayer player, double maxDistSq) {
         BlockPos center = player.blockPosition();
         int r = (int) Math.ceil(Math.sqrt(maxDistSq));
         Level level = player.level();
@@ -98,12 +98,15 @@ public record SaveSuitDrivePayload(List<String> suitIds, boolean mainHand) imple
             }
 
             List<String> validated = new ArrayList<>(Math.min(MAX_SUITS, payload.suitIds().size()));
+            java.util.Set<String> seen = new java.util.HashSet<>();
             for (String rawId : payload.suitIds()) {
                 if (validated.size() >= MAX_SUITS) break;
                 Hero hero = HeroRegistry.INSTANCE.getHero(rawId);
                 if (hero == null) continue;
                 if (!creative && !data.isSuitUnlocked(hero)) continue;
-                validated.add(hero.getName());
+                if (seen.add(hero.getName())) {
+                    validated.add(hero.getName());
+                }
             }
 
             ItemSuitDrive.setSuits(stack, validated, 0);

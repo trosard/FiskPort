@@ -157,9 +157,14 @@ public class EntityGrenade extends ThrowableProjectile {
             Entity owner = getOwner();
             LivingEntity attacker = owner instanceof LivingEntity le ? le : null;
 
-            level().explode(this, getX(), getY(), getZ(), radius, interaction);
-
             if (damageProfile != null) {
+                net.minecraft.world.level.ExplosionDamageCalculator calc = new net.minecraft.world.level.ExplosionDamageCalculator() {
+                    @Override
+                    public boolean shouldDamageEntity(net.minecraft.world.level.Explosion explosion, Entity entity) {
+                        return false;
+                    }
+                };
+                level().explode(this, damageSources().explosion(this, owner), calc, getX(), getY(), getZ(), radius, false, interaction);
                 AABB box = getBoundingBox().inflate(radius);
                 for (Entity entity : level().getEntities(this, box)) {
                     if (!affectsUser && entity == owner) continue;
@@ -171,6 +176,16 @@ public class EntityGrenade extends ThrowableProjectile {
                         }
                     }
                 }
+            } else if (!affectsUser && owner != null) {
+                net.minecraft.world.level.ExplosionDamageCalculator calc = new net.minecraft.world.level.ExplosionDamageCalculator() {
+                    @Override
+                    public boolean shouldDamageEntity(net.minecraft.world.level.Explosion explosion, Entity entity) {
+                        return entity != owner;
+                    }
+                };
+                level().explode(this, damageSources().explosion(this, owner), calc, getX(), getY(), getZ(), radius, false, interaction);
+            } else {
+                level().explode(this, getX(), getY(), getZ(), radius, interaction);
             }
             discard();
         }

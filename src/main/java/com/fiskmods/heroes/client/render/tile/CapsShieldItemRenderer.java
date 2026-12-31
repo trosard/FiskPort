@@ -330,11 +330,14 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
     }
 
     public static ResourceLocation resolveShieldTexture(ItemStack stack, LivingEntity explicitHolder, ItemDisplayContext ctx) {
-        // 1. Prefer the item's own CustomData HeroType/Suit so display stands, thrown shields, GUI, and other players render independently
+        // 1. Prefer the item's own STORED_HERO or CustomData HeroType/Suit so display stands, thrown shields, GUI, and other players render independently
         if (stack != null && !stack.isEmpty()) {
+            String storedHero = stack.get(com.fiskmods.heroes.common.component.ModDataComponents.STORED_HERO.get());
             CustomData cd = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
             CompoundTag tag = cd.copyTag();
-            String heroType = tag.contains("HeroType") ? tag.getString("HeroType") : tag.getString("Suit");
+            String heroType = (storedHero != null && !storedHero.isEmpty())
+                    ? storedHero
+                    : (tag.contains("HeroType") ? tag.getString("HeroType") : tag.getString("Suit"));
             if (heroType != null && !heroType.isEmpty()) {
                 HeroIteration iter = HeroIteration.lookup(heroType);
                 if (iter != null) {

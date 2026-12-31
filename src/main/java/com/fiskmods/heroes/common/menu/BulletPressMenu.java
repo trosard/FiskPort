@@ -118,7 +118,7 @@ public class BulletPressMenu extends AbstractContainerMenu {
     }
 
     public boolean canPress(Player player) {
-        if (blockEntity != null) {
+        if (blockEntity != null && blockEntity.getLevel() != null && !blockEntity.getLevel().isClientSide) {
             return blockEntity.canPress(player);
         }
         boolean creative = player != null && player.getAbilities().instabuild;

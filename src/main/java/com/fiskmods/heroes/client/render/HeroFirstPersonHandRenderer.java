@@ -241,7 +241,8 @@ public class HeroFirstPersonHandRenderer {
                         + "|" + snap.offsetX + "|" + snap.offsetY + "|" + snap.offsetZ
                         + "|" + snap.rotX + "|" + snap.rotY + "|" + snap.rotZ
                         + "|" + snap.scaleX + "|" + snap.scaleY + "|" + snap.scaleZ
-                        + "|" + snap.modelKey + "|" + snap.baseTexKey + "|" + snap.lightsTexKey;
+                        + "|" + snap.modelKey + "|" + snap.baseTexKey + "|" + snap.lightsTexKey
+                        + "|" + snap.shapeKey + "|" + snap.rendererKey;
                 if (!renderedThisPass.contains(dedupKey) && !renderedFrameEffects.add(dedupKey)) {
                     continue;
                 }

@@ -147,6 +147,21 @@ public class AlloySmelteryBlockEntity extends BlockEntity implements MenuProvide
         }
     }
 
+    public void dropStoredExperience(ServerLevel serverLevel, net.minecraft.world.phys.Vec3 pos) {
+        if (storedXp > 0.0F) {
+            float xp = storedXp;
+            storedXp = 0.0F;
+            int whole = Mth.floor(xp);
+            float frac = Mth.frac(xp);
+            if (frac != 0.0F && Math.random() < (double) frac) {
+                whole++;
+            }
+            if (whole > 0) {
+                ExperienceOrb.award(serverLevel, pos, whole);
+            }
+        }
+    }
+
     private static boolean canAcceptOutput(ItemStack current, ItemStack produced) {
         if (current.isEmpty()) return true;
         if (!ItemStack.isSameItemSameComponents(current, produced)) return false;

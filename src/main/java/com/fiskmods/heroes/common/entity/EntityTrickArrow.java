@@ -74,12 +74,13 @@ public class EntityTrickArrow extends AbstractArrow {
             SynchedEntityData.defineId(EntityTrickArrow.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> ARROW_TYPE =
             SynchedEntityData.defineId(EntityTrickArrow.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> GRAPPLE_ACTIVE =
+            SynchedEntityData.defineId(EntityTrickArrow.class, EntityDataSerializers.BOOLEAN);
 
     private boolean triggered = false;
     private int slimeBounces = 0;
     private int pulseTicks = 0;
     private BlockPos stuckBlockPos = null;
-    private boolean grappleActive = false;
     private int grappleTicks = 0;
     private int stuckTicks = 0;
 
@@ -153,6 +154,23 @@ public class EntityTrickArrow extends AbstractArrow {
         super.defineSynchedData(builder);
         builder.define(MODE, 0);
         builder.define(ARROW_TYPE, 0);
+        builder.define(GRAPPLE_ACTIVE, false);
+    }
+
+    public boolean isGrappleActive() {
+        return entityData.get(GRAPPLE_ACTIVE);
+    }
+
+    public void setGrappleActive(boolean active) {
+        entityData.set(GRAPPLE_ACTIVE, active);
+    }
+
+    public boolean isPulseActive() {
+        return pulseTicks > 0;
+    }
+
+    public BlockPos getStuckBlockPos() {
+        return stuckBlockPos;
     }
 
     public Mode getMode() {
@@ -209,6 +227,13 @@ public class EntityTrickArrow extends AbstractArrow {
                         BlockPos adj = stuckBlockPos.relative(d);
                         level().neighborChanged(adj, level().getBlockState(stuckBlockPos).getBlock(), stuckBlockPos);
                     }
+                    // Detonate nearby stuck DETONATOR arrows powered by this redstone pulse
+                    AABB detBox = new AABB(stuckBlockPos).inflate(2.5);
+                    for (EntityTrickArrow other : level().getEntitiesOfClass(EntityTrickArrow.class, detBox)) {
+                        if (other != this && other.getArrowType() == TrickArrowType.DETONATOR && other.inGround) {
+                            other.detonateFromPulse();
+                        }
+                    }
                 }
             }
 
@@ -216,10 +241,7 @@ public class EntityTrickArrow extends AbstractArrow {
             if (type == TrickArrowType.DETONATOR && inGround) {
                 stuckTicks++;
                 if (stuckBlockPos != null && level().hasNeighborSignal(stuckBlockPos)) {
-                    boolean grief = level().getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING);
-                    level().explode(this, getX(), getY(), getZ(), 4.0F,
-                            grief ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
-                    discard();
+                    detonateFromPulse();
                     return;
                 }
                 if (stuckTicks >= 6000) {
@@ -229,11 +251,11 @@ public class EntityTrickArrow extends AbstractArrow {
             }
 
             // GRAPPLING_HOOK / VINE continuous pull tether
-            if (grappleActive && (type == TrickArrowType.GRAPPLING_HOOK || type == TrickArrowType.VINE)) {
+            if (isGrappleActive() && (type == TrickArrowType.GRAPPLING_HOOK || type == TrickArrowType.VINE)) {
                 Entity owner = getOwner();
                 grappleTicks++;
                 if (owner == null || !owner.isAlive() || (owner instanceof LivingEntity le && le.swinging) || grappleTicks > 100 || distanceTo(owner) < 1.8F) {
-                    grappleActive = false;
+                    setGrappleActive(false);
                     if (grappleTicks > 100) discard();
                 } else {
                     Vec3 toHook = position().subtract(owner.position());
@@ -496,7 +518,7 @@ public class EntityTrickArrow extends AbstractArrow {
                 level().playSound(null, blockPosition(), SoundEvents.REDSTONE_TORCH_BURNOUT, SoundSource.NEUTRAL, 0.8F, 1.5F);
             }
             case GRAPPLING_HOOK, VINE -> {
-                grappleActive = true;
+                setGrappleActive(true);
                 grappleTicks = 0;
             }
             case BOXING_GLOVE -> {
@@ -622,6 +644,14 @@ public class EntityTrickArrow extends AbstractArrow {
         }
     }
 
+    private void detonateFromPulse() {
+        if (level().isClientSide || isRemoved()) return;
+        boolean grief = level().getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING);
+        level().explode(this, getX(), getY(), getZ(), 4.0F,
+                grief ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.NONE);
+        discard();
+    }
+
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
@@ -629,7 +659,7 @@ public class EntityTrickArrow extends AbstractArrow {
         tag.putInt("ArrowType", getArrowType().id);
         tag.putInt("StuckTicks", stuckTicks);
         tag.putInt("PulseTicks", pulseTicks);
-        tag.putBoolean("GrappleActive", grappleActive);
+        tag.putBoolean("GrappleActive", isGrappleActive());
         if (stuckBlockPos != null) {
             tag.putInt("StuckX", stuckBlockPos.getX());
             tag.putInt("StuckY", stuckBlockPos.getY());
@@ -646,7 +676,7 @@ public class EntityTrickArrow extends AbstractArrow {
         }
         stuckTicks = tag.getInt("StuckTicks");
         pulseTicks = tag.getInt("PulseTicks");
-        grappleActive = tag.getBoolean("GrappleActive");
+        setGrappleActive(tag.getBoolean("GrappleActive"));
         if (tag.contains("StuckX")) {
             stuckBlockPos = new BlockPos(tag.getInt("StuckX"), tag.getInt("StuckY"), tag.getInt("StuckZ"));
         }

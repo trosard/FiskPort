@@ -145,6 +145,7 @@ public class HeroTreeScreen extends Screen {
                         if (data.canUnlock(player, sel.entry)) {
                             data.unlock(player, sel.entry);
                             PacketDistributor.sendToServer(new UnlockFabricatorNodePayload(sel.entry.id));
+                            this.tree.initNodes();
                         }
                     }
                     this.unlockTimer = 0.0F;

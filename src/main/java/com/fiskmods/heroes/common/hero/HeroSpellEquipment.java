@@ -118,7 +118,11 @@ public final class HeroSpellEquipment {
         }
     }
 
-    public record EquipmentEntry(EquipmentType type, int maxUses, int maxCooldown) {}
+    public record EquipmentEntry(EquipmentType type, int maxUses, int maxCooldown, DamageProfile damageProfile, int dissolveTime) {
+        public EquipmentEntry(EquipmentType type, int maxUses, int maxCooldown) {
+            this(type, maxUses, maxCooldown, null, 100);
+        }
+    }
 
     public static List<SpellEntry> getSpells(LivingEntity entity, Hero hero) {
         if (hero == null) return List.of();
@@ -177,6 +181,8 @@ public final class HeroSpellEquipment {
                 if (et == null || !seen.add(et)) continue;
                 int uses = et.defaultUses;
                 int cd = et.defaultCooldown;
+                DamageProfile dp = null;
+                int dissolveTime = 100;
                 if (e.getValue().isJsonObject()) {
                     JsonObject o = e.getValue().getAsJsonObject();
                     if (o.has("uses") && o.get("uses").isJsonPrimitive()) {
@@ -185,8 +191,14 @@ public final class HeroSpellEquipment {
                     if (o.has("cooldown") && o.get("cooldown").isJsonPrimitive()) {
                         cd = Math.max(1, o.get("cooldown").getAsInt());
                     }
+                    if (o.has("dissolveTime") && o.get("dissolveTime").isJsonPrimitive()) {
+                        dissolveTime = Math.max(0, o.get("dissolveTime").getAsInt());
+                    }
+                    if (o.has("damageProfile") && o.get("damageProfile").isJsonObject()) {
+                        dp = DamageProfile.fromJson(o.getAsJsonObject("damageProfile"));
+                    }
                 }
-                list.add(new EquipmentEntry(et, uses, cd));
+                list.add(new EquipmentEntry(et, uses, cd, dp, dissolveTime));
             }
         }
 

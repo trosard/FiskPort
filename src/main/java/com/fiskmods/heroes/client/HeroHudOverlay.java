@@ -270,7 +270,8 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             List<PowerHudDef> huds = loadPowerHudDefs(power.getName());
             for (PowerHudDef hud : huds) {
                 idx++;
-                if (!"CIRCLE".equals(hud.type) && !"DIAL".equals(hud.type)) continue;
+                if (!"CIRCLE".equals(hud.type) && !"DIAL".equals(hud.type)
+                        && !"CHARGE".equals(hud.type) && !"PROGRESS".equals(hud.type)) continue;
 
                 boolean condOk = true;
                 if (hud.conditionKey != null && !hud.conditionKey.isEmpty()) {
@@ -349,6 +350,20 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
 
                     RenderSystem.enableCull();
                     RenderSystem.disableBlend();
+                } else if ("CHARGE".equals(hud.type) || "PROGRESS".equals(hud.type)) {
+                    if (!condOk || rawVal <= 0.005F) continue;
+                    float frac = Mth.clamp(rawVal, 0.0F, 1.0F);
+                    boolean isCharge = "CHARGE".equals(hud.type);
+                    int barW = 81;
+                    int barH = isCharge ? 9 : 5;
+                    int bx = screenW / 2 - barW / 2;
+                    int by = screenH / 2 + 24 + (isCharge ? 0 : 11);
+                    int fillW = Math.round((barW - 2) * frac);
+                    gui.fill(bx, by, bx + barW, by + barH, 0x99000000);
+                    gui.fill(bx + 1, by + 1, bx + barW - 1, by + barH - 1, 0x44222222);
+                    if (fillW > 0) {
+                        gui.fill(bx + 1, by + 1, bx + 1 + fillW, by + barH - 1, 0xDD000000 | (rgb & 0xFFFFFF));
+                    }
                 }
             }
         }

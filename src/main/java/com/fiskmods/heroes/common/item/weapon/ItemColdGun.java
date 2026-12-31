@@ -4,7 +4,9 @@ import com.fiskmods.heroes.SHConstants;
 import com.fiskmods.heroes.common.block.BlockIceLayer;
 import com.fiskmods.heroes.common.block.ModBlocks;
 import com.fiskmods.heroes.common.config.Rule;
+import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.entity.EntityColdBall;
+import com.fiskmods.heroes.common.entity.EntityFreezeGrenade;
 import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.sound.ModSounds;
@@ -12,12 +14,15 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -123,7 +128,7 @@ public class ItemColdGun extends Item {
             float baseDmg = Rule.DMG_COLDGUN.get(player, hero);
             int cooldown;
             if (mode == MODE_FREEZE_GRENADE) {
-                EntityColdBall grenade = new EntityColdBall(level, player, baseDmg * 1.25F, true);
+                EntityFreezeGrenade grenade = new EntityFreezeGrenade(level, player, new DamageProfile(baseDmg * 1.25F));
                 grenade.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
                 grenade.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.4F, 0.8F);
                 level.addFreshEntity(grenade);
@@ -204,7 +209,10 @@ public class ItemColdGun extends Item {
         if (entityHit != null && entityHit.getEntity() instanceof LivingEntity target) {
             float dmg = Rule.DMG_COLDGUN.get(player, hero);
             int chillTicks = Math.max(20, Rule.TICKS_COLDGUN.get(player, hero));
-            target.hurt(level.damageSources().freeze(), dmg);
+            DamageSource freezeSrc = new DamageSource(
+                    level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.FREEZE),
+                    player);
+            target.hurt(freezeSrc, dmg);
             target.setTicksFrozen(Math.min(300, target.getTicksFrozen() + 25));
             target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, chillTicks, 2));
             if (level instanceof ServerLevel sl && elapsed % 2 == 0) {

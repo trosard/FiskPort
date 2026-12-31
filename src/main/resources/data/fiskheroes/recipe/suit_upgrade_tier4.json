@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["III", "UTU", "III"],
+  "key": {
+    "I": { "item": "fiskheroes:dwarf_star_alloy" },
+    "T": { "item": "fiskheroes:tutridium_gem" },
+    "U": { "type": "neoforge:components", "items": "fiskheroes:suit_upgrade", "components": { "fiskheroes:variant": 3 } }
+  },
+  "result": { "id": "fiskheroes:suit_upgrade", "count": 1, "components": { "fiskheroes:variant": 4 } }
+}

@@ -94,13 +94,14 @@ public final class SpeedsterTrailRenderer {
                     for (int i = 0; i < ls.density; i++) {
                         float yOff = i * space;
                         // Connect latest node straight to live player position (3rd person)
-                        if (!isFirstPerson && latest.lightningFactor != null && oldest.lightningFactor != null) {
-                            Vec3 s = latest.getLightningPos(i).add(0.0, yLift + yOff + oldest.getLightningOffsetY(i) * differ, 0.0);
+                        if (!isFirstPerson && latest.lightningFactor != null) {
+                            Vec3 s = latest.getLightningPos(i).add(0.0, yLift + yOff + latest.getLightningOffsetY(i) * differ, 0.0);
                             Vec3 e = playerPos.add(0.0, yOff + latest.getLightningOffsetY(i) * differ, 0.0);
-                            float aStart = Math.max(0.0F, 1.0F - (latest.progress + partialTick) / latest.trail.fade);
-                            float aEnd = Math.max(0.0F, 1.0F - ((latest.progress - 1) + partialTick) / latest.trail.fade);
+                            float aStart = Mth.clamp(1.0F - (latest.progress + partialTick) / latest.trail.fade, 0.0F, 1.0F);
+                            float aEnd = Mth.clamp(1.0F - ((latest.progress - 1) + partialTick) / latest.trail.fade, 0.0F, 1.0F);
                             lineCmds.add(new LineCmd(s, e, 5.0F, 1.0F, rgb, scale,
-                                    aStart * baseOpacity, aEnd * baseOpacity));
+                                    Mth.clamp(aStart * baseOpacity, 0.0F, 1.0F),
+                                    Mth.clamp(aEnd * baseOpacity, 0.0F, 1.0F)));
                         }
 
                         // Connect consecutive trail nodes (oldest -> newest)
@@ -110,12 +111,13 @@ public final class SpeedsterTrailRenderer {
                             if (prev.lightningFactor == null || next.lightningFactor == null) continue;
                             Vec3 s = prev.getLightningPos(i).add(0.0, yLift + yOff + prev.getLightningOffsetY(i) * differ, 0.0);
                             Vec3 e = next.getLightningPos(i).add(0.0, yLift + yOff + next.getLightningOffsetY(i) * differ, 0.0);
-                            float aStart = Math.max(0.0F, 1.0F - (prev.progress + partialTick) / prev.trail.fade);
-                            float aEnd = Math.max(0.0F, 1.0F - (next.progress + partialTick) / next.trail.fade);
+                            float aStart = Mth.clamp(1.0F - (prev.progress + partialTick) / prev.trail.fade, 0.0F, 1.0F);
+                            float aEnd = Mth.clamp(1.0F - (next.progress + partialTick) / next.trail.fade, 0.0F, 1.0F);
                             if (aStart <= 0.005F && aEnd <= 0.005F) continue;
                             int segRgb = ls.isRgb ? TrailSpec.resolveColor(ls.color, true, age + j * 1.4F) : rgb;
                             lineCmds.add(new LineCmd(s, e, 5.0F, 1.0F, segRgb, scale,
-                                    aStart * baseOpacity, aEnd * baseOpacity));
+                                    Mth.clamp(aStart * baseOpacity, 0.0F, 1.0F),
+                                    Mth.clamp(aEnd * baseOpacity, 0.0F, 1.0F)));
                         }
                     }
                 }
@@ -227,8 +229,8 @@ public final class SpeedsterTrailRenderer {
         for (int layer = 0; layer < GLOW_LAYERS; layer++) {
             float size = (float) ((cmd.innerLineWidth * 0.6 + cmd.lineWidth * layer * layer * (0.125 / GLOW_LAYERS)) * cmd.scale);
             float w = size / 48.0F;
-            float a0 = cmd.alphaStart * 0.5F / GLOW_LAYERS;
-            float a1 = cmd.alphaEnd * 0.5F / GLOW_LAYERS;
+            float a0 = Mth.clamp(cmd.alphaStart * 0.5F / GLOW_LAYERS, 0.0F, 1.0F);
+            float a1 = Mth.clamp(cmd.alphaEnd * 0.5F / GLOW_LAYERS, 0.0F, 1.0F);
             emitPrism(glowBuf, mat, cmd.start, cmd.end, right, up, w, cr, cg, cb, a0, a1);
         }
         return true;
@@ -238,8 +240,8 @@ public final class SpeedsterTrailRenderer {
      * Crisp pure-white inner core prism matching 1.7.10 {@code SHRenderHooks.drawLightningLine}.
      */
     private static boolean drawCoreLayer(BufferBuilder coreBuf, Matrix4f mat, LineCmd cmd) {
-        float c0 = Math.max(cmd.alphaStart - 0.2F, 0.0F);
-        float c1 = Math.max(cmd.alphaEnd - 0.2F, 0.0F);
+        float c0 = Mth.clamp(cmd.alphaStart - 0.2F, 0.0F, 1.0F);
+        float c1 = Mth.clamp(cmd.alphaEnd - 0.2F, 0.0F, 1.0F);
         if (c0 <= 0.005F && c1 <= 0.005F) return false;
 
         Vec3 diff = cmd.end.subtract(cmd.start);
@@ -315,7 +317,7 @@ public final class SpeedsterTrailRenderer {
                 float size = ps.scale * scale * 2.0F;
                 float space = node.height / ps.density;
                 int maxFade = Math.max(node.trail.fade, ps.fade);
-                float alpha = Math.max(0.0F, (1.0F - (node.progress + partialTick) / maxFade) * ps.opacity);
+                float alpha = Mth.clamp((1.0F - (node.progress + partialTick) / maxFade) * ps.opacity, 0.0F, 1.0F);
                 if (alpha <= 0.01F) continue;
 
                 for (int i = 0; i < ps.density; i++) {

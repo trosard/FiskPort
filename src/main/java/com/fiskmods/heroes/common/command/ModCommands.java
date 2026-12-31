@@ -46,12 +46,22 @@ import java.util.Map;
 import java.util.Set;
 
 public class ModCommands {
-    private static final SuggestionProvider<CommandSourceStack> SUIT_SUGGESTIONS = (ctx, builder) ->
-            SharedSuggestionProvider.suggest(HeroIteration.getKeys(), builder);
+    private static String quoteIfNeeded(String s) {
+        if (s.indexOf(':') >= 0 || s.indexOf('#') >= 0 || s.indexOf('*') >= 0 || s.indexOf(' ') >= 0) {
+            return "\"" + s + "\"";
+        }
+        return s;
+    }
+
+    private static final SuggestionProvider<CommandSourceStack> SUIT_SUGGESTIONS_QUOTED = (ctx, builder) ->
+            SharedSuggestionProvider.suggest(HeroIteration.getKeys().stream().map(ModCommands::quoteIfNeeded), builder);
 
     private static final SuggestionProvider<CommandSourceStack> RULE_SUGGESTIONS = (ctx, builder) -> {
-        List<String> names = new ArrayList<>(Rule.getAll().keySet());
+        List<String> names = new ArrayList<>();
         names.add("*");
+        for (String k : Rule.getAll().keySet()) {
+            names.add(quoteIfNeeded(k));
+        }
         return SharedSuggestionProvider.suggest(names, builder);
     };
 
@@ -59,7 +69,7 @@ public class ModCommands {
         List<String> names = new ArrayList<>();
         names.add("*");
         for (FabricatorNode node : FabricatorRegistry.INSTANCE.getAllNodes()) {
-            names.add(node.id);
+            names.add(quoteIfNeeded(node.id));
         }
         return SharedSuggestionProvider.suggest(names, builder);
     };
@@ -68,11 +78,11 @@ public class ModCommands {
     public void onRegisterCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
 
-        // /suit <hero_or_iteration> [player]
+        // /suit <hero_or_iteration> [player] (supports unquoted domain:name#iteration via quotes-safe suggestions)
         dispatcher.register(Commands.literal("suit")
                 .requires(src -> src.hasPermission(2))
                 .then(Commands.argument("suit", StringArgumentType.string())
-                        .suggests(SUIT_SUGGESTIONS)
+                        .suggests(SUIT_SUGGESTIONS_QUOTED)
                         .executes(ctx -> giveSuit(ctx.getSource(), StringArgumentType.getString(ctx, "suit"), ctx.getSource().getPlayerOrException(), true))
                         .then(Commands.argument("target", EntityArgument.player())
                                 .executes(ctx -> giveSuit(ctx.getSource(), StringArgumentType.getString(ctx, "suit"), EntityArgument.getPlayer(ctx, "target"), true)))
@@ -136,6 +146,8 @@ public class ModCommands {
                 .then(Commands.literal("rules")
                         .requires(src -> src.hasPermission(2))
                         .then(Commands.literal("get")
+                                .then(Commands.literal("*")
+                                        .executes(ctx -> getRule(ctx.getSource(), "*")))
                                 .then(Commands.argument("rule", StringArgumentType.string())
                                         .suggests(RULE_SUGGESTIONS)
                                         .executes(ctx -> getRule(ctx.getSource(), StringArgumentType.getString(ctx, "rule")))))
@@ -147,12 +159,18 @@ public class ModCommands {
                                                         StringArgumentType.getString(ctx, "rule"),
                                                         StringArgumentType.getString(ctx, "value"))))))
                         .then(Commands.literal("reset")
+                                .then(Commands.literal("*")
+                                        .executes(ctx -> resetRule(ctx.getSource(), "*")))
                                 .then(Commands.argument("rule", StringArgumentType.string())
                                         .suggests(RULE_SUGGESTIONS)
                                         .executes(ctx -> resetRule(ctx.getSource(), StringArgumentType.getString(ctx, "rule"))))))
                 .then(Commands.literal("fabricator")
                         .requires(src -> src.hasPermission(2))
                         .then(Commands.literal("give")
+                                .then(Commands.literal("*")
+                                        .executes(ctx -> modifyFabricator(ctx.getSource(), "*", ctx.getSource().getPlayerOrException(), true))
+                                        .then(Commands.argument("target", EntityArgument.player())
+                                                .executes(ctx -> modifyFabricator(ctx.getSource(), "*", EntityArgument.getPlayer(ctx, "target"), true))))
                                 .then(Commands.argument("node", StringArgumentType.string())
                                         .suggests(FABRICATOR_NODE_SUGGESTIONS)
                                         .executes(ctx -> modifyFabricator(ctx.getSource(),
@@ -163,6 +181,10 @@ public class ModCommands {
                                                         StringArgumentType.getString(ctx, "node"),
                                                         EntityArgument.getPlayer(ctx, "target"), true)))))
                         .then(Commands.literal("take")
+                                .then(Commands.literal("*")
+                                        .executes(ctx -> modifyFabricator(ctx.getSource(), "*", ctx.getSource().getPlayerOrException(), false))
+                                        .then(Commands.argument("target", EntityArgument.player())
+                                                .executes(ctx -> modifyFabricator(ctx.getSource(), "*", EntityArgument.getPlayer(ctx, "target"), false))))
                                 .then(Commands.argument("node", StringArgumentType.string())
                                         .suggests(FABRICATOR_NODE_SUGGESTIONS)
                                         .executes(ctx -> modifyFabricator(ctx.getSource(),

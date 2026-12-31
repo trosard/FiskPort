@@ -56,7 +56,12 @@ public class DisplayStandMenu extends AbstractContainerMenu {
         }
         // 4: Stand back/extra equipment (46, 18), 5: Display casing/hand (16, 18)
         addSlot(new Slot(container, 4, 46, 18));
-        addSlot(new Slot(container, 5, 16, 18));
+        addSlot(new Slot(container, 5, 16, 18) {
+            @Override
+            public int getMaxStackSize() {
+                return 1;
+            }
+        });
 
         // 6..9: Player Armor slots (152, 18 + i*18)
         for (int i = 0; i < 4; i++) {
@@ -116,6 +121,8 @@ public class DisplayStandMenu extends AbstractContainerMenu {
                     default -> -1;
                 };
                 if (sIdx < 0 || !moveItemStackTo(stack, sIdx, sIdx + 1, false)) return ItemStack.EMPTY;
+            } else if (stack.is(com.fiskmods.heroes.common.item.ModItems.DISPLAY_CASE.get())) {
+                if (!moveItemStackTo(stack, 5, 6, false)) return ItemStack.EMPTY;
             } else if (!moveItemStackTo(stack, 4, 6, false)) {
                 return ItemStack.EMPTY;
             }

@@ -34,8 +34,15 @@ public class ThrownShieldRenderer extends EntityRenderer<EntityThrownShield> {
         LivingEntity thrower = (owner instanceof LivingEntity living) ? living : null;
 
         poseStack.pushPose();
+        float yaw = net.minecraft.util.Mth.lerp(partialTick, entity.yRotO, entity.getYRot());
+        float pitch = net.minecraft.util.Mth.lerp(partialTick, entity.xRotO, entity.getXRot());
+        float spin = net.minecraft.util.Mth.lerp(partialTick, entity.prevSpinTime, entity.spinTime) * 32.0F;
+        poseStack.mulPose(Axis.YP.rotationDegrees(yaw - 90.0F));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(pitch));
+        // 1.7.10 RenderThrownShield: flip 180 deg around X so star faces UP and leather straps face DOWN
+        poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
+        poseStack.mulPose(Axis.YP.rotationDegrees(spin));
         poseStack.scale(1.35F, 1.35F, 1.35F);
-        poseStack.mulPose(Axis.YP.rotationDegrees((entity.tickCount + partialTick) * 48.0F));
         CapsShieldItemRenderer.renderShieldModel(
                 stack,
                 poseStack,

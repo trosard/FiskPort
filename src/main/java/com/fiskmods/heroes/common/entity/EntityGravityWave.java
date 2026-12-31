@@ -144,6 +144,8 @@ public class EntityGravityWave extends Entity {
         return false;
     }
 
+    private static final Map<UUID, Long> GLOBAL_GRAVITY_EXPIRY = new java.util.concurrent.ConcurrentHashMap<>();
+
     private void applyGravityEffect() {
         if (level().isClientSide || applied) return;
         applied = true;
@@ -165,6 +167,7 @@ public class EntityGravityWave extends Entity {
                         GRAVITY_MODIFIER_ID, delta, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
                 inst.addOrUpdateTransientModifier(mod);
                 affectedExpiry.put(living.getUUID(), expiryTick);
+                GLOBAL_GRAVITY_EXPIRY.merge(living.getUUID(), expiryTick, Math::max);
             }
         }
     }
@@ -175,13 +178,18 @@ public class EntityGravityWave extends Entity {
         Iterator<Map.Entry<UUID, Long>> it = affectedExpiry.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Long> entry = it.next();
+            UUID id = entry.getKey();
+            long globalExp = GLOBAL_GRAVITY_EXPIRY.getOrDefault(id, entry.getValue());
             if (forceAll || now >= entry.getValue()) {
-                Entity e = sl.getEntity(entry.getKey());
-                if (e instanceof LivingEntity living) {
-                    AttributeInstance inst = living.getAttribute(Attributes.GRAVITY);
-                    if (inst != null) {
-                        inst.removeModifier(GRAVITY_MODIFIER_ID);
+                if (now >= globalExp) {
+                    Entity e = sl.getEntity(id);
+                    if (e instanceof LivingEntity living) {
+                        AttributeInstance inst = living.getAttribute(Attributes.GRAVITY);
+                        if (inst != null) {
+                            inst.removeModifier(GRAVITY_MODIFIER_ID);
+                        }
                     }
+                    GLOBAL_GRAVITY_EXPIRY.remove(id);
                 }
                 it.remove();
             }

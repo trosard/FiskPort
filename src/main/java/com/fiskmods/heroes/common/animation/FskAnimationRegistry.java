@@ -3,7 +3,6 @@ package com.fiskmods.heroes.common.animation;
 import com.fiskmods.fsk.Compiler;
 import com.fiskmods.fsk.Script;
 import com.fiskmods.heroes.FiskHeroes;
-import com.fiskmods.heroes.client.animation.FskModelRunner;
 import com.fiskmods.heroes.pack.HeroPackResourceIndex;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -26,15 +25,21 @@ public enum FskAnimationRegistry {
     private final Map<String, Script> compiled = new ConcurrentHashMap<>();
     private final Map<String, String> rawSources = new ConcurrentHashMap<>();
     private final List<String> errors = new ArrayList<>();
+    private Runnable clientCacheClearer;
+
+    public void setClientCacheClearer(Runnable clearer) {
+        this.clientCacheClearer = clearer;
+    }
 
     public synchronized int loadAll() {
         compiled.clear();
         rawSources.clear();
         errors.clear();
-        try {
-            FskModelRunner.clearCache();
-        } catch (Throwable ignored) {
-            // Safe when running headless server / JUnit without client classes
+        Runnable clearer = this.clientCacheClearer;
+        if (clearer != null) {
+            try {
+                clearer.run();
+            } catch (Throwable ignored) {}
         }
 
         Map<String, String> animJsons = new LinkedHashMap<>();

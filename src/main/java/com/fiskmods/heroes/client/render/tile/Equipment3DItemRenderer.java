@@ -4,6 +4,7 @@ import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.client.model.item.FiskEquipmentModels;
 import com.fiskmods.heroes.client.render.WornEquipmentLayer;
 import com.fiskmods.heroes.common.component.ModDataComponents;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -132,15 +133,22 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
 
         LivingEntity holder = resolveHolder(stack, ctx);
         ResourceLocation tex = WornEquipmentLayer.resolveEquipmentLivery(holder, e.liveryKey, e.tex);
+        boolean flipTonfa = e.kind == FiskEquipmentModels.Kind.TONFA
+                && holder != null
+                && (ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                    || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
+                    || ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                    || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND)
+                && holder.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:tonfa_state");
 
         if (dual && ctx == ItemDisplayContext.GUI) {
             poseStack.pushPose();
             poseStack.translate(-0.14F, 0.05F, -0.05F);
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, false);
             poseStack.popPose();
             poseStack.pushPose();
             poseStack.translate(0.14F, -0.05F, 0.05F);
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, false);
             poseStack.popPose();
             return;
         }
@@ -148,30 +156,30 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
         if (dual && (ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND)) {
             // Render primary weapon in hand and mirrored twin slightly offset so dual-wield reads crisply in 1st person
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, flipTonfa);
             poseStack.pushPose();
             float m = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND ? 1.0F : -1.0F;
             poseStack.translate(m * 0.92F, -0.04F, 0.02F);
             poseStack.mulPose(Axis.YP.rotationDegrees(m * -16.0F));
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, flipTonfa);
             poseStack.popPose();
             return;
         }
 
         if (dual && (ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
                 || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND)) {
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, flipTonfa);
             poseStack.pushPose();
             float m = ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND ? 1.0F : -1.0F;
             // Offset across torso to render paired twin weapon in the opposite hand
             poseStack.translate(m * 0.72F, 0.0F, 0.0F);
             poseStack.mulPose(Axis.YP.rotationDegrees(m * 6.0F));
-            renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+            renderSingle(poseStack, buffer, model, e, tex, ctx, light, flipTonfa);
             poseStack.popPose();
             return;
         }
 
-        renderSingle(poseStack, buffer, model, e, tex, ctx, light);
+        renderSingle(poseStack, buffer, model, e, tex, ctx, light, flipTonfa);
     }
 
     private static LivingEntity resolveHolder(ItemStack stack, ItemDisplayContext ctx) {
@@ -192,7 +200,7 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
     }
 
     private static void renderSingle(PoseStack poseStack, MultiBufferSource buffer, FiskEquipmentModels.BuiltModel model,
-                                     Entry e, ResourceLocation tex, ItemDisplayContext ctx, int light) {
+                                     Entry e, ResourceLocation tex, ItemDisplayContext ctx, int light, boolean flipTonfa) {
         poseStack.pushPose();
         poseStack.translate(0.5F, 0.5F, 0.5F);
         switch (ctx) {
@@ -206,12 +214,15 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
             case FIRST_PERSON_RIGHT_HAND, FIRST_PERSON_LEFT_HAND -> {
                 float m = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND ? -1.0F : 1.0F;
                 poseStack.translate(m * 0.08F, 0.08F, -0.10F);
-                poseStack.mulPose(Axis.YP.rotationDegrees(m * 10.0F));
+                poseStack.mulPose(Axis.YP.rotationDegrees(m * 10.0F + (flipTonfa ? 180.0F : 0.0F)));
                 poseStack.scale(e.handScale, -e.handScale, -e.handScale);
             }
             case THIRD_PERSON_RIGHT_HAND, THIRD_PERSON_LEFT_HAND -> {
                 poseStack.translate(0.0F, 0.10F, -0.05F);
                 poseStack.mulPose(Axis.XP.rotationDegrees(10.0F));
+                if (flipTonfa) {
+                    poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                }
                 poseStack.scale(e.handScale, -e.handScale, -e.handScale);
             }
             default -> poseStack.scale(e.guiScale * 0.8F, -e.guiScale * 0.8F, -e.guiScale * 0.8F);

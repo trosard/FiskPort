@@ -31,17 +31,24 @@ public class GrapplingPairRenderer extends EntityRenderer<EntityGrapplingPair> {
     @Override
     public void render(EntityGrapplingPair entity, float entityYaw, float partialTick, PoseStack poseStack,
                        MultiBufferSource buffer, int packedLight) {
-        if (entity instanceof TraceableEntity te) {
-            Entity owner = te.getOwner();
-            if (owner != null) {
-                Vec3 hookPos = new Vec3(
-                        Mth.lerp(partialTick, entity.xo, entity.getX()),
-                        Mth.lerp(partialTick, entity.yo, entity.getY()),
-                        Mth.lerp(partialTick, entity.zo, entity.getZ())
-                );
-                Vec3 handPos = GrappleHookRenderer.resolveOwnerHandWorld(owner, partialTick);
-                GrappleHookRenderer.renderShadedRope(poseStack, handPos.subtract(hookPos), 0.015625F, ROPE_SEGMENTS);
-            }
+        Entity target = entity.getHookedEntity();
+        if (target == null && entity instanceof TraceableEntity te) {
+            target = te.getOwner();
+        }
+        if (target != null) {
+            Vec3 hookPos = new Vec3(
+                    Mth.lerp(partialTick, entity.xo, entity.getX()),
+                    Mth.lerp(partialTick, entity.yo, entity.getY()),
+                    Mth.lerp(partialTick, entity.zo, entity.getZ())
+            );
+            Vec3 anchorPos = target == entity.getHookedEntity()
+                    ? new Vec3(
+                            Mth.lerp(partialTick, target.xo, target.getX()),
+                            Mth.lerp(partialTick, target.yo, target.getY()) + target.getBbHeight() * 0.5,
+                            Mth.lerp(partialTick, target.zo, target.getZ())
+                    )
+                    : GrappleHookRenderer.resolveOwnerHandWorld(target, partialTick);
+            GrappleHookRenderer.renderShadedRope(poseStack, anchorPos.subtract(hookPos), 0.015625F, ROPE_SEGMENTS);
         }
 
         float open = Mth.clamp((entity.tickCount + partialTick) / 4.0F, 0.0F, 1.0F);

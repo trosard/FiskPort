@@ -5,16 +5,8 @@ import com.fiskmods.heroes.common.entity.EntityTrickArrow;
 import com.fiskmods.heroes.common.item.ItemQuiver;
 import com.fiskmods.heroes.common.item.TrickArrowType;
 import com.fiskmods.heroes.common.item.weapon.ItemCompoundBow;
-import com.mojang.blaze3d.platform.GlStateManager;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
@@ -24,7 +16,6 @@ import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -35,7 +26,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import org.joml.Matrix4f;
 
 /**
  * 3D Compound Bow renderer using FiskHeroes 1.7.10 {@code textures/models/compound_bow.png}:
@@ -171,7 +161,7 @@ public class CompoundBowItemRenderer extends BlockEntityWithoutLevelRenderer {
         float botZ = (2.4F + Mth.sin(flexRad) * limbLen) * 0.0625F;
         float nockZ = topZ + draw * 0.52F;
 
-        renderBowString(poseStack, topY, topZ, botY, botZ, nockZ);
+        renderBowString(poseStack, buffer, topY, topZ, botY, botZ, nockZ, light);
 
         // Render currently-nocked Trick Arrow on the flexing string when drawing
         if (drawing) {
@@ -188,38 +178,33 @@ public class CompoundBowItemRenderer extends BlockEntityWithoutLevelRenderer {
         poseStack.popPose();
     }
 
-    private static void renderBowString(PoseStack poseStack, float topY, float topZ, float botY, float botZ, float nockZ) {
-        RenderSystem.disableCull();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+    private static final ResourceLocation STRING_TEX =
+            ResourceLocation.withDefaultNamespace("textures/misc/white.png");
 
-        Matrix4f mat = poseStack.last().pose();
-        BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+    private static void renderBowString(PoseStack poseStack, MultiBufferSource buffer,
+                                        float topY, float topZ, float botY, float botZ,
+                                        float nockZ, int light) {
+        VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(STRING_TEX));
+        PoseStack.Pose pose = poseStack.last();
         float w = 0.008F;
 
         // Upper string segment
-        emitStringQuad(buf, mat, 0.0F, topY, topZ, 0.0F, 0.0F, nockZ, w, 225, 228, 232, 255);
+        emitStringQuad(vc, pose, 0.0F, topY, topZ, 0.0F, 0.0F, nockZ, w, light, 225, 228, 232, 255);
         // Lower string segment
-        emitStringQuad(buf, mat, 0.0F, 0.0F, nockZ, 0.0F, botY, botZ, w, 225, 228, 232, 255);
+        emitStringQuad(vc, pose, 0.0F, 0.0F, nockZ, 0.0F, botY, botZ, w, light, 225, 228, 232, 255);
         // Subtle twin compound tension cables
-        emitStringQuad(buf, mat, 0.025F, topY * 0.85F, topZ * 0.9F, 0.025F, botY * 0.85F, botZ * 0.9F, w * 0.7F, 70, 74, 80, 255);
-        emitStringQuad(buf, mat, -0.025F, topY * 0.85F, topZ * 0.9F, -0.025F, botY * 0.85F, botZ * 0.9F, w * 0.7F, 70, 74, 80, 255);
-
-        MeshData mesh = buf.build();
-        if (mesh != null) {
-            BufferUploader.drawWithShader(mesh);
-        }
-        RenderSystem.enableCull();
+        emitStringQuad(vc, pose, 0.025F, topY * 0.85F, topZ * 0.9F, 0.025F, botY * 0.85F, botZ * 0.9F, w * 0.7F, light, 70, 74, 80, 255);
+        emitStringQuad(vc, pose, -0.025F, topY * 0.85F, topZ * 0.9F, -0.025F, botY * 0.85F, botZ * 0.9F, w * 0.7F, light, 70, 74, 80, 255);
     }
 
-    private static void emitStringQuad(BufferBuilder buf, Matrix4f mat,
+    private static void emitStringQuad(VertexConsumer vc, PoseStack.Pose pose,
                                        float x0, float y0, float z0,
                                        float x1, float y1, float z1,
-                                       float w, int r, int g, int b, int a) {
-        buf.addVertex(mat, x0 - w, y0, z0).setColor(r, g, b, a);
-        buf.addVertex(mat, x0 + w, y0, z0).setColor(r, g, b, a);
-        buf.addVertex(mat, x1 + w, y1, z1).setColor(r, g, b, a);
-        buf.addVertex(mat, x1 - w, y1, z1).setColor(r, g, b, a);
+                                       float w, int light, int r, int g, int b, int a) {
+        vc.addVertex(pose, x0 - w, y0, z0).setColor(r, g, b, a).setUv(0.0F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0.0F, 0.0F, 1.0F);
+        vc.addVertex(pose, x0 + w, y0, z0).setColor(r, g, b, a).setUv(1.0F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0.0F, 0.0F, 1.0F);
+        vc.addVertex(pose, x1 + w, y1, z1).setColor(r, g, b, a).setUv(1.0F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0.0F, 0.0F, 1.0F);
+        vc.addVertex(pose, x1 - w, y1, z1).setColor(r, g, b, a).setUv(0.0F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, 0.0F, 0.0F, 1.0F);
     }
 
     private static void renderNockedArrow(PoseStack poseStack, MultiBufferSource buffer,

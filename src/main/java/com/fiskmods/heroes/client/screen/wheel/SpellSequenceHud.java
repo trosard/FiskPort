@@ -51,6 +51,11 @@ public final class SpellSequenceHud {
     }
 
     public static int getCooldownTicks(HeroSpellEquipment.SpellType type) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            int synced = mc.player.getData(ModAttachments.HERO_DATA).getCooldown("spell_" + type.ordinalIdx);
+            return Math.max(synced, CLIENT_COOLDOWNS.getOrDefault(type, 0));
+        }
         return CLIENT_COOLDOWNS.getOrDefault(type, 0);
     }
 
@@ -88,10 +93,32 @@ public final class SpellSequenceHud {
         timeoutTicks = 0;
         visualFraction = 0.0F;
         prevVisualFraction = 0.0F;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            mc.player.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", 0.0F);
+        }
+    }
+
+    public static void reset() {
+        CLIENT_COOLDOWNS.clear();
+        cancel();
     }
 
     public static void tickClient() {
         prevVisualFraction = visualFraction;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) {
+            if (!CLIENT_COOLDOWNS.isEmpty() || activeSpell != null) {
+                CLIENT_COOLDOWNS.clear();
+                activeSpell = null;
+                sequenceChars = null;
+                seqIndex = 0;
+                timeoutTicks = 0;
+                visualFraction = 0.0F;
+                prevVisualFraction = 0.0F;
+            }
+            return;
+        }
         if (!CLIENT_COOLDOWNS.isEmpty()) {
             CLIENT_COOLDOWNS.entrySet().removeIf(e -> {
                 int next = e.getValue() - 1;
@@ -104,7 +131,6 @@ public final class SpellSequenceHud {
             visualFraction = 0.0F;
             return;
         }
-        Minecraft mc = Minecraft.getInstance();
         if (mc.isPaused()) return;
         float target = (sequenceChars != null && sequenceChars.length > 0)
                 ? (float) seqIndex / sequenceChars.length
@@ -114,8 +140,10 @@ public final class SpellSequenceHud {
             visualFraction = target;
         }
         Player p = mc.player;
-        if (p == null || !p.isAlive() || p.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:shield_blocking") || ++timeoutTicks > 100) {
+        if (!p.isAlive() || p.getData(ModAttachments.HERO_DATA).getBool("fiskheroes:shield_blocking") || ++timeoutTicks > 100) {
             cancel();
+        } else {
+            p.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", visualFraction);
         }
     }
 
@@ -169,6 +197,9 @@ public final class SpellSequenceHud {
         timeoutTicks = 0;
         visualFraction = 0.0F;
         prevVisualFraction = 0.0F;
+        if (mc.player != null) {
+            mc.player.getData(ModAttachments.HERO_DATA).setFloat("fiskheroes:spell_fraction", 0.0F);
+        }
     }
 
     public static void render(GuiGraphics gui, int width, int height) {

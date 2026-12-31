@@ -5,6 +5,8 @@ import com.fiskmods.heroes.client.model.item.FiskEquipmentModels;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
 import com.fiskmods.heroes.client.render.hero.JSRendererProxies;
+import com.fiskmods.heroes.common.data.HeroEntityData;
+import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
@@ -15,6 +17,7 @@ import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -145,33 +148,54 @@ public class WornEquipmentLayer<T extends LivingEntity, M extends HumanoidModel<
             }
         }
 
-        if (quiver.isEmpty() && ammoBag.isEmpty() && tachyonDevice.isEmpty() && tachyonProto.isEmpty()) {
+        boolean hasQuiver = !quiver.isEmpty();
+        boolean quiverHasArrow = false;
+        if (hasQuiver) {
+            NonNullList<ItemStack> contents = ItemQuiver.loadContents(quiver);
+            for (ItemStack slot : contents) {
+                if (ItemQuiver.isArrow(slot)) {
+                    quiverHasArrow = true;
+                    break;
+                }
+            }
+        }
+        boolean hasAmmoBag = !ammoBag.isEmpty();
+        boolean hasTachyonDev = !tachyonDevice.isEmpty();
+        boolean hasTachyonProto = !tachyonProto.isEmpty();
+        boolean tachyonActive = hasTachyonDev
+                ? (ItemTachyonDevice.isActive(tachyonDevice) && ItemTachyonDevice.getCharge(tachyonDevice) > 0)
+                : (hasTachyonProto && ItemTachyonDevice.isActive(tachyonProto) && ItemTachyonDevice.getCharge(tachyonProto) > 0);
+
+        if (!hasQuiver && !hasAmmoBag && !hasTachyonDev && !hasTachyonProto
+                && player != Minecraft.getInstance().player) {
+            HeroEntityData syncData = player.getData(ModAttachments.HERO_DATA);
+            int flags = syncData.getInt("fiskheroes:worn_equipment_flags");
+            hasQuiver = (flags & 1) != 0;
+            quiverHasArrow = (flags & 2) != 0;
+            hasAmmoBag = (flags & 4) != 0;
+            hasTachyonDev = (flags & 8) != 0;
+            hasTachyonProto = (flags & 16) != 0;
+            tachyonActive = (flags & 32) != 0;
+        }
+
+        if (!hasQuiver && !hasAmmoBag && !hasTachyonDev && !hasTachyonProto) {
             return;
         }
 
         poseStack.pushPose();
         getParentModel().body.translateAndRotate(poseStack);
 
-        if (!quiver.isEmpty()) {
+        if (hasQuiver) {
             ResourceLocation qTex = resolveEquipmentLivery(entity, "QUIVER", TEX_QUIVER);
             VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(qTex));
             quiverPart.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            // Render peeking arrows if quiver isn't empty
-            NonNullList<ItemStack> contents = ItemQuiver.loadContents(quiver);
-            boolean hasArrow = false;
-            for (ItemStack slot : contents) {
-                if (ItemQuiver.isArrow(slot)) {
-                    hasArrow = true;
-                    break;
-                }
-            }
-            if (hasArrow) {
+            if (quiverHasArrow) {
                 VertexConsumer avc = buffer.getBuffer(RenderType.entityCutoutNoCull(TEX_ARROW_PEEK));
                 arrowPeekPart.render(poseStack, avc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
         }
 
-        if (!ammoBag.isEmpty()) {
+        if (hasAmmoBag) {
             ResourceLocation bTex = resolveEquipmentLivery(entity, "AMMO_BAG", TEX_AMMO_BAG);
             VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(bTex));
             poseStack.pushPose();
@@ -180,8 +204,7 @@ public class WornEquipmentLayer<T extends LivingEntity, M extends HumanoidModel<
             poseStack.popPose();
         }
 
-        if (!tachyonDevice.isEmpty()) {
-            boolean active = ItemTachyonDevice.isActive(tachyonDevice) && ItemTachyonDevice.getCharge(tachyonDevice) > 0;
+        if (hasTachyonDev) {
             FiskEquipmentModels.BuiltModel model = FiskEquipmentModels.get(FiskEquipmentModels.Kind.TACHYON_DEVICE);
             poseStack.pushPose();
             poseStack.translate(0.0F, 0.28F, -0.17F);
@@ -189,13 +212,12 @@ public class WornEquipmentLayer<T extends LivingEntity, M extends HumanoidModel<
             poseStack.scale(0.62F, 0.62F, 0.62F);
             VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(TEX_TACHYON_DEV));
             model.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            if (active) {
+            if (tachyonActive) {
                 VertexConsumer gvc = buffer.getBuffer(RenderType.eyes(TEX_TACHYON_GLOW));
                 model.render(poseStack, gvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
             poseStack.popPose();
-        } else if (!tachyonProto.isEmpty()) {
-            boolean active = ItemTachyonDevice.isActive(tachyonProto) && ItemTachyonDevice.getCharge(tachyonProto) > 0;
+        } else if (hasTachyonProto) {
             FiskEquipmentModels.BuiltModel model = FiskEquipmentModels.get(FiskEquipmentModels.Kind.TACHYON_PROTOTYPE);
             poseStack.pushPose();
             poseStack.translate(0.0F, 0.30F, -0.16F);
@@ -203,7 +225,7 @@ public class WornEquipmentLayer<T extends LivingEntity, M extends HumanoidModel<
             poseStack.scale(0.55F, 0.55F, 0.55F);
             VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(TEX_TACHYON_PROTO));
             model.render(poseStack, vc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            if (active) {
+            if (tachyonActive) {
                 VertexConsumer gvc = buffer.getBuffer(RenderType.eyes(TEX_TACHYON_GLOW));
                 model.render(poseStack, gvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFF44CCFF);
             }

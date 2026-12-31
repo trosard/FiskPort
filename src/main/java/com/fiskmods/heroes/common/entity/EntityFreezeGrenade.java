@@ -5,12 +5,15 @@ import com.fiskmods.heroes.common.damage.DamageProfile;
 import com.fiskmods.heroes.common.sound.ModSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -121,13 +124,16 @@ public class EntityFreezeGrenade extends ThrowableProjectile {
 
         Entity owner = getOwner();
         LivingEntity attacker = owner instanceof LivingEntity le ? le : null;
+        DamageSource freezeSrc = new DamageSource(
+                level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.FREEZE),
+                this, owner);
         AABB box = new AABB(x - r, y - r, z - r, x + r, y + r, z + r).inflate(0.5);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box)) {
             if (target == owner) continue;
             double dist = Math.sqrt(target.distanceToSqr(x, y, z));
             if (dist <= r + 0.5) {
                 float scale = (float) Mth.clamp(1.0 - dist / (r + 1.0), 0.25, 1.0);
-                damageProfile.apply(target, attacker, damageSources().freeze(), scale);
+                damageProfile.apply(target, attacker, freezeSrc, scale);
                 target.setTicksFrozen(Math.min(340, target.getTicksFrozen() + Mth.ceil(200 * scale)));
                 target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, Mth.ceil(160 * scale), 3));
             }

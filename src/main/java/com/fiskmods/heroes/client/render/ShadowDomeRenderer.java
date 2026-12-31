@@ -62,17 +62,12 @@ public class ShadowDomeRenderer extends EntityRenderer<EntityShadowDome> {
     public void render(EntityShadowDome entity, float entityYaw, float partialTick, PoseStack poseStack,
                        MultiBufferSource buffer, int packedLight) {
         float age = entity.tickCount + partialTick;
-        float maxLife = Math.max(1.0F, entity.getLifeTicks());
-
-        // Smooth expansion ease-out over first 18 ticks
-        float expandT = Mth.clamp(age / 18.0F, 0.0F, 1.0F);
-        float expandEase = 1.0F - (1.0F - expandT) * (1.0F - expandT) * (1.0F - expandT);
+        float castTimer = Mth.clamp(entity.getCastTimer(partialTick), 0.0F, 1.0F);
+        float expandEase = 1.0F - (1.0F - castTimer) * (1.0F - castTimer) * (1.0F - castTimer);
         float radius = entity.getRadius() * (0.12F + 0.88F * expandEase);
 
-        // Smooth fade-in (15 ticks) and fade-out (25 ticks)
-        float fadeIn = Mth.clamp(age / 15.0F, 0.0F, 1.0F);
-        float fadeOut = Mth.clamp((maxLife - age) / 25.0F, 0.0F, 1.0F);
-        float lifeAlpha = Math.min(fadeIn, fadeOut);
+        // Drive dome visibility/fade from synced castTimer (supports early dissolve & custom durations)
+        float lifeAlpha = Mth.clamp(castTimer, 0.0F, 1.0F);
         if (lifeAlpha <= 0.01F) return;
 
         int[] shape = new int[]{DEFAULT_SLICES, DEFAULT_STACKS};
@@ -173,6 +168,13 @@ public class ShadowDomeRenderer extends EntityRenderer<EntityShadowDome> {
 
     private static LivingEntity findCaster(EntityShadowDome entity) {
         if (entity.level() == null) return null;
+        int ownerId = entity.getOwnerId();
+        if (ownerId >= 0) {
+            net.minecraft.world.entity.Entity e = entity.level().getEntity(ownerId);
+            if (e instanceof LivingEntity le) {
+                return le;
+            }
+        }
         UUID ownerUuid = entity.getOwnerUuid();
         if (ownerUuid != null) {
             for (Player p : entity.level().players()) {

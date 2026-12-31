@@ -41,6 +41,8 @@ public class EntityShadowDome extends Entity {
             SynchedEntityData.defineId(EntityShadowDome.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Boolean> DISSOLVING =
             SynchedEntityData.defineId(EntityShadowDome.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> OWNER_ID =
+            SynchedEntityData.defineId(EntityShadowDome.class, EntityDataSerializers.INT);
 
     private UUID ownerUuid;
     private int lifeTicks = MAX_LIFE_TICKS;
@@ -61,6 +63,7 @@ public class EntityShadowDome extends Entity {
         setPos(x, y, z);
         if (owner != null) {
             this.ownerUuid = owner.getUUID();
+            entityData.set(OWNER_ID, owner.getId());
         }
         setRadius(radius);
         setColor(color);
@@ -72,6 +75,7 @@ public class EntityShadowDome extends Entity {
         builder.define(COLOR, DEFAULT_COLOR);
         builder.define(CAST_TIMER, 0.0F);
         builder.define(DISSOLVING, false);
+        builder.define(OWNER_ID, -1);
     }
 
     public float getRadius() {
@@ -112,6 +116,11 @@ public class EntityShadowDome extends Entity {
 
     public void setOwner(LivingEntity owner) {
         this.ownerUuid = owner != null ? owner.getUUID() : null;
+        entityData.set(OWNER_ID, owner != null ? owner.getId() : -1);
+    }
+
+    public int getOwnerId() {
+        return entityData.get(OWNER_ID);
     }
 
     public void setOwnerUuid(UUID ownerUuid) {
@@ -136,12 +145,22 @@ public class EntityShadowDome extends Entity {
     }
 
     private LivingEntity resolveCaster() {
-        if (ownerUuid == null) return null;
-        if (level() instanceof ServerLevel sl) {
+        if (ownerUuid != null && level() instanceof ServerLevel sl) {
             Entity e = sl.getEntity(ownerUuid);
-            return e instanceof LivingEntity le ? le : null;
+            if (e instanceof LivingEntity le) {
+                if (getOwnerId() != le.getId()) {
+                    entityData.set(OWNER_ID, le.getId());
+                }
+                return le;
+            }
+            return null;
         }
-        return level().getPlayerByUUID(ownerUuid);
+        int id = getOwnerId();
+        if (id >= 0) {
+            Entity e = level().getEntity(id);
+            if (e instanceof LivingEntity le) return le;
+        }
+        return ownerUuid != null ? level().getPlayerByUUID(ownerUuid) : null;
     }
 
     @Override

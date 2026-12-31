@@ -193,6 +193,32 @@ public class TrickArrowRenderer extends ArrowRenderer<EntityTrickArrow> {
         renderArrowHead(entity, type, mode, partialTick, poseStack, buffer, packedLight);
 
         poseStack.popPose();
+
+        // Rope/vine tether back to owner when grappling hook or vine arrow is actively pulling
+        if (entity.isGrappleActive() && (type == TrickArrowType.GRAPPLING_HOOK || type == TrickArrowType.VINE)) {
+            net.minecraft.world.entity.Entity owner = entity.getOwner();
+            if (owner != null) {
+                double ex = Mth.lerp(partialTick, entity.xo, entity.getX());
+                double ey = Mth.lerp(partialTick, entity.yo, entity.getY());
+                double ez = Mth.lerp(partialTick, entity.zo, entity.getZ());
+                double ox = Mth.lerp(partialTick, owner.xo, owner.getX());
+                double oy = Mth.lerp(partialTick, owner.yo, owner.getY()) + owner.getBbHeight() * 0.55;
+                double oz = Mth.lerp(partialTick, owner.zo, owner.getZ());
+                float dx = (float) (ox - ex);
+                float dy = (float) (oy - ey);
+                float dz = (float) (oz - ez);
+                float len = Mth.sqrt(dx * dx + dy * dy + dz * dz);
+                if (len > 0.05F) {
+                    VertexConsumer lvc = buffer.getBuffer(RenderType.lines());
+                    PoseStack.Pose p = poseStack.last();
+                    int cr = type == TrickArrowType.VINE ? 58 : 195;
+                    int cg = type == TrickArrowType.VINE ? 148 : 205;
+                    int cb = type == TrickArrowType.VINE ? 48 : 220;
+                    lvc.addVertex(p, 0.0F, 0.0F, 0.0F).setColor(cr, cg, cb, 255).setNormal(p, dx / len, dy / len, dz / len);
+                    lvc.addVertex(p, dx, dy, dz).setColor(cr, cg, cb, 255).setNormal(p, dx / len, dy / len, dz / len);
+                }
+            }
+        }
     }
 
     private static void renderArrowHead(EntityTrickArrow entity, TrickArrowType type, EntityTrickArrow.Mode mode,

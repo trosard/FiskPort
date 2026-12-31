@@ -76,6 +76,7 @@ public class MasonryOvenBlockEntity extends BlockEntity {
             }
         }
         setChanged();
+        syncToClient();
         return true;
     }
 
@@ -92,7 +93,15 @@ public class MasonryOvenBlockEntity extends BlockEntity {
             level.playSound(null, worldPosition, SoundEvents.ITEM_PICKUP, SoundSource.BLOCKS, 0.7F, 1.0F);
         }
         setChanged();
+        syncToClient();
         return true;
+    }
+
+    private void syncToClient() {
+        if (level != null && !level.isClientSide) {
+            BlockState st = getBlockState();
+            level.sendBlockUpdated(worldPosition, st, st, 3);
+        }
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, MasonryOvenBlockEntity be) {
@@ -128,8 +137,9 @@ public class MasonryOvenBlockEntity extends BlockEntity {
                 if (state.hasProperty(BlockMasonryOven.LIT) && state.getValue(BlockMasonryOven.LIT)) {
                     level.setBlock(pos, state.setValue(BlockMasonryOven.LIT, false), 3);
                 }
+                be.setChanged();
+                be.syncToClient();
             }
-            be.setChanged();
         } else {
             if (be.bakeProgress != 0) {
                 be.bakeProgress = 0;
@@ -159,5 +169,27 @@ public class MasonryOvenBlockEntity extends BlockEntity {
         input = items.get(0);
         output = items.get(1);
         bakeProgress = Math.max(0, tag.getInt("BakeProgress"));
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        CompoundTag tag = super.getUpdateTag(registries);
+        saveAdditional(tag, registries);
+        return tag;
+    }
+
+    @Override
+    public net.minecraft.network.protocol.Packet<net.minecraft.network.protocol.game.ClientGamePacketListener> getUpdatePacket() {
+        return net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    @Override
+    public void onDataPacket(net.minecraft.network.Connection net,
+                             net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket pkt,
+                             HolderLookup.Provider lookupProvider) {
+        CompoundTag tag = pkt.getTag();
+        if (tag != null) {
+            loadAdditional(tag, lookupProvider);
+        }
     }
 }

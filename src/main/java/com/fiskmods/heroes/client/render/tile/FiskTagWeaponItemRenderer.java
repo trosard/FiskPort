@@ -242,6 +242,25 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
         int argb = FastColor.ARGB32.color((int) (alpha * 255.0F), 255, 255, 255);
         int overlay = OverlayTexture.NO_OVERLAY;
 
+        renderModelPasses(tbl, poseStack, buffer, baseTex, lightsTex, stack.hasFoil(), packedLight, overlay, argb);
+
+        // Dual-wielding weapons render a mirrored twin weapon when shown in inventory/world/left hand
+        if (isDual && (ctx == ItemDisplayContext.GUI || ctx == ItemDisplayContext.GROUND || ctx == ItemDisplayContext.FIXED)) {
+            poseStack.pushPose();
+            poseStack.translate(ctx == ItemDisplayContext.GUI ? 0.35F : 0.45F, 0.0F, 0.0F);
+            poseStack.scale(-1.0F, 1.0F, 1.0F);
+            renderModelPasses(tbl, poseStack, buffer, baseTex, lightsTex, stack.hasFoil(), packedLight, overlay, argb);
+            poseStack.popPose();
+        }
+
+        tbl.resetPose();
+        poseStack.popPose();
+        return true;
+    }
+
+    private static void renderModelPasses(TabulaModel tbl, PoseStack poseStack, MultiBufferSource buffer,
+                                          ResourceLocation baseTex, ResourceLocation lightsTex, boolean hasFoil,
+                                          int packedLight, int overlay, int argb) {
         // 1. Base textured 3D model (entityTranslucent disables backface culling for mirrored/negative scales)
         VertexConsumer baseVc = buffer.getBuffer(RenderType.entityTranslucent(baseTex));
         tbl.render(poseStack, baseVc, packedLight, overlay, argb);
@@ -253,14 +272,10 @@ public class FiskTagWeaponItemRenderer extends BlockEntityWithoutLevelRenderer {
         }
 
         // 3. Enchantment glint overlay
-        if (stack.hasFoil()) {
+        if (hasFoil) {
             VertexConsumer glintVc = buffer.getBuffer(RenderType.armorEntityGlint());
             tbl.render(poseStack, glintVc, packedLight, overlay, 0xFFFFFFFF);
         }
-
-        tbl.resetPose();
-        poseStack.popPose();
-        return true;
     }
 
     private static LivingEntity resolveHolder(Minecraft mc, ItemStack stack, ItemDisplayContext ctx) {

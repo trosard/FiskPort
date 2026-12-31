@@ -490,7 +490,7 @@ public class DatabaseNodeTree {
 
         // Compute hovered node (unless hovering sidebar / unlock tooltip)
         this.hovered = null;
-        if (!this.parent.sidebar.isUnlockHovered() && mouseX != Integer.MIN_VALUE) {
+        if (!this.parent.sidebar.isUnlockHovered() && !this.parent.sidebar.isOverSidebar(mouseX, partialTick) && mouseX != Integer.MIN_VALUE) {
             float tx = (mouseX - x) / scale;
             float ty = (mouseY - y) / scale;
             for (DatabaseNode n : this.nodes) {

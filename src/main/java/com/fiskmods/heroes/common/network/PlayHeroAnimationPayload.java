@@ -1,14 +1,17 @@
 package com.fiskmods.heroes.common.network;
 
 import com.fiskmods.heroes.FiskHeroes;
-import com.fiskmods.heroes.client.animation.HeroAnimationState;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import java.util.function.Consumer;
+
 public record PlayHeroAnimationPayload(int entityId, String animKey, int maxTicks, String nextAnimKey, int nextMaxTicks) implements CustomPacketPayload {
+    public static Consumer<PlayHeroAnimationPayload> CLIENT_HANDLER = p -> {};
+
     public static final Type<PlayHeroAnimationPayload> TYPE = new Type<>(FiskHeroes.id("play_hero_animation"));
 
     public static final StreamCodec<ByteBuf, PlayHeroAnimationPayload> STREAM_CODEC = StreamCodec.composite(
@@ -26,9 +29,6 @@ public record PlayHeroAnimationPayload(int entityId, String animKey, int maxTick
     }
 
     public static void handleClient(PlayHeroAnimationPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> HeroAnimationState.playFromPacket(
-                payload.entityId(), payload.animKey(), payload.maxTicks(),
-                payload.nextAnimKey(), payload.nextMaxTicks()
-        ));
+        context.enqueueWork(() -> CLIENT_HANDLER.accept(payload));
     }
 }

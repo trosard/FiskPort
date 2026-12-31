@@ -13,6 +13,7 @@ import com.fiskmods.heroes.common.hero.HeroTextureResolver;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.common.item.ItemDisplayStand;
 import com.fiskmods.heroes.common.item.ItemQuiver;
+import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.ItemCapsShield;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -364,48 +365,112 @@ public class DisplayStandBlockEntityRenderer implements BlockEntityRenderer<Disp
             poseStack.mulPose(Axis.XP.rotationDegrees(-90.0F));
             poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
             poseStack.scale(0.85F, 0.85F, 0.85F);
-            itemRenderer.renderStatic(
-                    held,
-                    ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
-                    packedLight,
-                    packedOverlay,
-                    poseStack,
-                    buffer,
-                    be.getLevel(),
-                    (int) be.getBlockPos().asLong()
-            );
+            CapsShieldItemRenderer.CURRENT_HOLDER.set(previewEntity);
+            Equipment3DItemRenderer.CURRENT_HOLDER.set(previewEntity);
+            FiskTagWeaponItemRenderer.CURRENT_HOLDER.set(previewEntity);
+            CompoundBowItemRenderer.CURRENT_HOLDER.set(previewEntity);
+            try {
+                itemRenderer.renderStatic(
+                        held,
+                        ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
+                        packedLight,
+                        packedOverlay,
+                        poseStack,
+                        buffer,
+                        be.getLevel(),
+                        (int) be.getBlockPos().asLong()
+                );
+            } finally {
+                CapsShieldItemRenderer.CURRENT_HOLDER.remove();
+                Equipment3DItemRenderer.CURRENT_HOLDER.remove();
+                FiskTagWeaponItemRenderer.CURRENT_HOLDER.remove();
+                CompoundBowItemRenderer.CURRENT_HOLDER.remove();
+            }
             poseStack.popPose();
         }
 
-        // 4. Render back/case equipment in slot 5 (e.g. shield, quiver, weapon)
+        // 4. Render back/case equipment in slot 5 (e.g. display case enclosure, shield, quiver, weapon)
         ItemStack back = be.getInventory().getItem(5);
         if (!back.isEmpty()) {
-            poseStack.pushPose();
-            poseStack.translate(0.0F, 0.35F, 0.19F);
-            if (back.getItem() instanceof ItemCapsShield) {
-                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
-                poseStack.scale(0.9F, 0.9F, 0.9F);
-            } else if (back.getItem() instanceof ItemQuiver) {
-                poseStack.mulPose(Axis.ZP.rotationDegrees(-25.0F));
-                poseStack.scale(0.75F, 0.75F, 0.75F);
+            if (back.is(ModItems.DISPLAY_CASE.get())) {
+                renderGlassDisplayCase(poseStack, buffer, packedLight);
             } else {
-                poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
-                poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
-                poseStack.scale(0.75F, 0.75F, 0.75F);
+                poseStack.pushPose();
+                poseStack.translate(0.0F, 0.35F, 0.19F);
+                if (back.getItem() instanceof ItemCapsShield) {
+                    poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                    poseStack.scale(0.9F, 0.9F, 0.9F);
+                } else if (back.getItem() instanceof ItemQuiver) {
+                    poseStack.mulPose(Axis.ZP.rotationDegrees(-25.0F));
+                    poseStack.scale(0.75F, 0.75F, 0.75F);
+                } else {
+                    poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
+                    poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                    poseStack.scale(0.75F, 0.75F, 0.75F);
+                }
+                CapsShieldItemRenderer.CURRENT_HOLDER.set(previewEntity);
+                Equipment3DItemRenderer.CURRENT_HOLDER.set(previewEntity);
+                FiskTagWeaponItemRenderer.CURRENT_HOLDER.set(previewEntity);
+                CompoundBowItemRenderer.CURRENT_HOLDER.set(previewEntity);
+                try {
+                    itemRenderer.renderStatic(
+                            back,
+                            ItemDisplayContext.FIXED,
+                            packedLight,
+                            packedOverlay,
+                            poseStack,
+                            buffer,
+                            be.getLevel(),
+                            (int) be.getBlockPos().asLong() + 5
+                    );
+                } finally {
+                    CapsShieldItemRenderer.CURRENT_HOLDER.remove();
+                    Equipment3DItemRenderer.CURRENT_HOLDER.remove();
+                    FiskTagWeaponItemRenderer.CURRENT_HOLDER.remove();
+                    CompoundBowItemRenderer.CURRENT_HOLDER.remove();
+                }
+                poseStack.popPose();
             }
-            itemRenderer.renderStatic(
-                    back,
-                    ItemDisplayContext.FIXED,
-                    packedLight,
-                    packedOverlay,
-                    poseStack,
-                    buffer,
-                    be.getLevel(),
-                    (int) be.getBlockPos().asLong() + 5
-            );
-            poseStack.popPose();
         }
 
         poseStack.popPose();
+    }
+
+    private static final ResourceLocation CASE_GLASS_TEX =
+            ResourceLocation.withDefaultNamespace("textures/block/glass.png");
+
+    private static void renderGlassDisplayCase(PoseStack poseStack, MultiBufferSource buffer, int packedLight) {
+        // In stand-flipped model coords, feet are at y=1.5F and head top is around y=-0.5F
+        float x0 = -0.52F, x1 = 0.52F;
+        float y0 = -0.62F, y1 = 1.50F;
+        float z0 = -0.52F, z1 = 0.52F;
+        VertexConsumer vc = buffer.getBuffer(RenderType.entityTranslucent(CASE_GLASS_TEX));
+        PoseStack.Pose p = poseStack.last();
+        int a = 155;
+        // Front (+Z)
+        vc.addVertex(p, x0, y0, z1).setColor(220, 240, 255, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, 1);
+        vc.addVertex(p, x1, y0, z1).setColor(220, 240, 255, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, 1);
+        vc.addVertex(p, x1, y1, z1).setColor(220, 240, 255, a).setUv(1, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, 1);
+        vc.addVertex(p, x0, y1, z1).setColor(220, 240, 255, a).setUv(0, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, 1);
+        // Back (-Z)
+        vc.addVertex(p, x1, y0, z0).setColor(220, 240, 255, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, -1);
+        vc.addVertex(p, x0, y0, z0).setColor(220, 240, 255, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, -1);
+        vc.addVertex(p, x0, y1, z0).setColor(220, 240, 255, a).setUv(1, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, -1);
+        vc.addVertex(p, x1, y1, z0).setColor(220, 240, 255, a).setUv(0, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, 0, -1);
+        // Left (-X)
+        vc.addVertex(p, x0, y0, z0).setColor(220, 240, 255, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, -1, 0, 0);
+        vc.addVertex(p, x0, y0, z1).setColor(220, 240, 255, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, -1, 0, 0);
+        vc.addVertex(p, x0, y1, z1).setColor(220, 240, 255, a).setUv(1, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, -1, 0, 0);
+        vc.addVertex(p, x0, y1, z0).setColor(220, 240, 255, a).setUv(0, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, -1, 0, 0);
+        // Right (+X)
+        vc.addVertex(p, x1, y0, z1).setColor(220, 240, 255, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 1, 0, 0);
+        vc.addVertex(p, x1, y0, z0).setColor(220, 240, 255, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 1, 0, 0);
+        vc.addVertex(p, x1, y1, z0).setColor(220, 240, 255, a).setUv(1, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 1, 0, 0);
+        vc.addVertex(p, x1, y1, z1).setColor(220, 240, 255, a).setUv(0, 2).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 1, 0, 0);
+        // Top (y0 in flipped coords)
+        vc.addVertex(p, x0, y0, z0).setColor(220, 240, 255, a).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, -1, 0);
+        vc.addVertex(p, x1, y0, z0).setColor(220, 240, 255, a).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, -1, 0);
+        vc.addVertex(p, x1, y0, z1).setColor(220, 240, 255, a).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, -1, 0);
+        vc.addVertex(p, x0, y0, z1).setColor(220, 240, 255, a).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(p, 0, -1, 0);
     }
 }

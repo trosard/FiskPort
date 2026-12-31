@@ -86,7 +86,11 @@ public class ItemFirearm extends Item {
 
     public static void setAmmo(ItemStack stack, int ammo) {
         if (stack == null || stack.isEmpty()) return;
-        stack.set(ModDataComponents.GUN_AMMO.get(), Math.max(0, ammo));
+        int clamped = Math.max(0, ammo);
+        stack.set(ModDataComponents.GUN_AMMO.get(), clamped);
+        if (clamped == 0) {
+            stack.remove(ModDataComponents.BULLET_DATA.get());
+        }
     }
 
     public int getMaxAmmo(ItemStack stack) {
@@ -144,7 +148,7 @@ public class ItemFirearm extends Item {
             return false;
         }
 
-        ModDataComponents.BulletData loadedType = stack.get(ModDataComponents.BULLET_DATA.get());
+        ModDataComponents.BulletData loadedType = cur > 0 ? stack.get(ModDataComponents.BULLET_DATA.get()) : null;
         int loaded = 0;
 
         if (player.getAbilities().instabuild) {
@@ -156,8 +160,14 @@ public class ItemFirearm extends Item {
             while (loaded < needed) {
                 ItemStack fromBag = ItemAmmoBag.findAndConsumeBullet(player);
                 if (fromBag.isEmpty()) break;
+                ModDataComponents.BulletData foundBd = BulletRegistry.getData(fromBag);
                 if (loadedType == null) {
-                    loadedType = BulletRegistry.getData(fromBag);
+                    loadedType = foundBd;
+                } else if (!loadedType.equals(foundBd)) {
+                    if (!player.getInventory().add(fromBag)) {
+                        player.drop(fromBag, false);
+                    }
+                    break;
                 }
                 loaded++;
             }
@@ -165,8 +175,11 @@ public class ItemFirearm extends Item {
                 for (int i = 0; i < player.getInventory().getContainerSize() && loaded < needed; i++) {
                     ItemStack invStack = player.getInventory().getItem(i);
                     if (!invStack.is(ModItems.BULLET.get())) continue;
+                    ModDataComponents.BulletData invBd = BulletRegistry.getData(invStack);
                     if (loadedType == null) {
-                        loadedType = BulletRegistry.getData(invStack);
+                        loadedType = invBd;
+                    } else if (!loadedType.equals(invBd)) {
+                        continue;
                     }
                     int take = Math.min(invStack.getCount(), needed - loaded);
                     invStack.shrink(take);

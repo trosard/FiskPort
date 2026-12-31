@@ -5,6 +5,7 @@ import com.fiskmods.heroes.common.entity.EntityCreetle;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 import net.minecraft.client.model.geom.builders.CubeListBuilder;
@@ -19,6 +20,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemDisplayContext;
 
 /**
  * 1:1 Blaze3D port of FiskHeroes 1.7.10 {@code ModelCreetle} and {@code RenderCreetle},
@@ -132,7 +134,9 @@ public class CreetleRenderer extends EntityRenderer<EntityCreetle> {
         float yaw = Mth.rotLerp(partialTick, entity.yBodyRotO, entity.yBodyRot);
         float headYaw = Mth.rotLerp(partialTick, entity.yHeadRotO, entity.yHeadRot) - yaw;
         float headPitch = Mth.lerp(partialTick, entity.xRotO, entity.getXRot());
-        float flightT = entity.onGround() ? 0.0F : 1.0F;
+        float flightT = Mth.clamp(Mth.lerp(partialTick, entity.prevFlightTimer, entity.flightTimer), 0.0F, 1.0F);
+        int size = Math.max(1, entity.getSize());
+        this.shadowRadius = 0.35F * size;
         int overlay = entity.hurtTime > 0
                 ? OverlayTexture.pack(OverlayTexture.u(0.0F), OverlayTexture.v(true))
                 : OverlayTexture.NO_OVERLAY;
@@ -177,15 +181,37 @@ public class CreetleRenderer extends EntityRenderer<EntityCreetle> {
 
         poseStack.pushPose();
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - yaw));
-        poseStack.scale(-1.0F, -1.0F, 1.0F);
+        poseStack.scale(-size, -size, size);
         poseStack.translate(0.0F, -1.501F, 0.0F);
 
         VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(TEXTURE));
         body.render(poseStack, vc, packedLight, overlay, 0xFFFFFFFF);
 
-        // Full-bright bioluminescent eyes overlay
-        VertexConsumer eyeVc = buffer.getBuffer(RenderType.eyes(TEXTURE_EYES));
-        body.render(poseStack, eyeVc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        // Full-bright bioluminescent eyes overlay (only when angry, matching 1.7.10 RenderCreetle)
+        if (entity.isAngry()) {
+            VertexConsumer eyeVc = buffer.getBuffer(RenderType.eyes(TEXTURE_EYES));
+            body.render(poseStack, eyeVc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        }
+
+        // Render carried Desert Eagle when Creetle has picked up a gun
+        if (entity.hasGun()) {
+            poseStack.pushPose();
+            poseStack.translate(0.0F, 1.28F, -0.35F);
+            poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
+            poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+            poseStack.scale(0.55F, 0.55F, 0.55F);
+            Minecraft.getInstance().getItemRenderer().renderStatic(
+                    entity.getMainHandItem(),
+                    ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
+                    packedLight,
+                    OverlayTexture.NO_OVERLAY,
+                    poseStack,
+                    buffer,
+                    entity.level(),
+                    entity.getId()
+            );
+            poseStack.popPose();
+        }
         poseStack.popPose();
 
         super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);

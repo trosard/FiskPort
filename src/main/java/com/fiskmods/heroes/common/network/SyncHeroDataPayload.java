@@ -4,7 +4,6 @@ import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -28,9 +27,8 @@ public record SyncHeroDataPayload(int entityId, CompoundTag dataTag) implements 
 
     public static void handleClient(SyncHeroDataPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.level != null) {
-                Entity e = mc.level.getEntity(payload.entityId());
+            if (context.player() != null && context.player().level() != null) {
+                Entity e = context.player().level().getEntity(payload.entityId());
                 if (e != null) {
                     HeroEntityData data = e.getData(ModAttachments.HERO_DATA);
                     data.fromTag(payload.dataTag());

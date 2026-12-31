@@ -5,6 +5,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -261,6 +263,13 @@ public class EntityEarthCrack extends Entity {
         if (tag.contains("DamageProfile", Tag.TAG_COMPOUND)) {
             damageProfile = EntityBatarang.loadDamageProfile(tag.getCompound("DamageProfile"));
         }
+        capturedTargetIds.clear();
+        if (tag.contains("CapturedTargets", Tag.TAG_LIST)) {
+            ListTag list = tag.getList("CapturedTargets", Tag.TAG_INT_ARRAY);
+            for (Tag t : list) {
+                capturedTargetIds.add(NbtUtils.loadUUID(t));
+            }
+        }
     }
 
     @Override
@@ -270,6 +279,13 @@ public class EntityEarthCrack extends Entity {
         tag.putInt("TargetId", getTargetId());
         if (damageProfile != null) {
             tag.put("DamageProfile", EntityBatarang.saveDamageProfile(damageProfile));
+        }
+        if (!capturedTargetIds.isEmpty()) {
+            ListTag list = new ListTag();
+            for (UUID uuid : capturedTargetIds) {
+                list.add(NbtUtils.createUUID(uuid));
+            }
+            tag.put("CapturedTargets", list);
         }
     }
 }

@@ -79,11 +79,16 @@ public class ItemGrapplingGun extends Item {
             UUID existingId = getActiveHookUUID(stack);
             Entity existing = existingId != null ? sl.getEntity(existingId) : null;
             if (existing instanceof EntityGrappleHook hook && hook.isAlive() && hook.getOwner() == player) {
+                if (hook.getHookedEntity() != null) {
+                    hook.createPairTo(player.getLookAngle(), 3.0F);
+                    setActiveHookUUID(stack, null);
+                    level.playSound(null, player.blockPosition(), SoundEvents.FISHING_BOBBER_THROW, SoundSource.PLAYERS, 1.0F, 1.0F);
+                    return InteractionResultHolder.consume(stack);
+                }
                 player.startUsingItem(hand);
                 return InteractionResultHolder.consume(stack);
             }
 
-            // Launch new hook (EntityGrapplingPair secondary tether requires common/entity registration in a later wave).
             EntityGrappleHook hook = new EntityGrappleHook(level, player);
             hook.setPos(player.getX(), player.getEyeY() - 0.1, player.getZ());
             hook.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 3.0F, 0.2F);
@@ -119,36 +124,9 @@ public class ItemGrapplingGun extends Item {
             return;
         }
 
-        // If crouching and a mob is right next to the hook, pull the mob toward the player
-        if (player.isShiftKeyDown()) {
-            List<LivingEntity> mobs = level.getEntitiesOfClass(
-                    LivingEntity.class,
-                    hook.getBoundingBox().inflate(1.5),
-                    e -> e != player && e.isAlive()
-            );
-            if (!mobs.isEmpty()) {
-                LivingEntity mob = mobs.get(0);
-                Vec3 pull = player.position().subtract(mob.position());
-                if (pull.lengthSqr() > 1.0) {
-                    Vec3 vel = pull.normalize().scale(0.85);
-                    mob.setDeltaMovement(vel.x, Math.max(0.25, vel.y + 0.15), vel.z);
-                    mob.hurtMarked = true;
-                }
-            }
-        } else {
-            // Reel player toward hook anchor
-            Vec3 pull = hook.position().subtract(player.position());
-            double dist = pull.length();
-            if (dist > 1.2) {
-                Vec3 vel = pull.normalize().scale(Math.min(1.35, 0.45 + dist * 0.03));
-                player.setDeltaMovement(vel.x, Math.max(0.25, vel.y + 0.15), vel.z);
-                player.hurtMarked = true;
-                player.resetFallDistance();
-            }
-        }
-
+        // EntityGrappleHook.applyPull() handles reeling strictly when anchored/hooked (no mid-air infinite flight).
         int elapsed = getUseDuration(stack, living) - remainingUseDuration;
-        if (elapsed % 8 == 0) {
+        if (hook.isAnchored() && elapsed % 8 == 0) {
             level.playSound(null, player.blockPosition(), SoundEvents.FISHING_BOBBER_RETRIEVE,
                     SoundSource.PLAYERS, 0.65F, 1.35F);
         }

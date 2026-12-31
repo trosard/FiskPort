@@ -134,13 +134,7 @@ public class ItemFiskTagWeapon extends Item {
     }
 
     private static boolean isScopingCapable(ItemStack stack) {
-        if (stack.isEmpty()) return false;
-        if (stack.is(ModItems.CHRONOS_RIFLE.get())) return true;
-        if (stack.getItem() instanceof ItemFiskTagWeapon) {
-            FiskTagWeaponRegistry.WeaponDef def = getWeaponDef(stack);
-            return def != null && def.canScope();
-        }
-        return false;
+        return ItemFirearm.isScopingWeapon(stack);
     }
 
     @Override
@@ -175,7 +169,13 @@ public class ItemFiskTagWeapon extends Item {
             }
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
-        if (def != null && (def.hasProjectiles() || "DOUBLE".equalsIgnoreCase(def.holdingPose()) || "DUAL".equalsIgnoreCase(def.holdingPose()))) {
+        if (def != null && def.hasProjectiles()) {
+            if (def.permission() != null && !def.permission().isEmpty() && !player.isCreative()) {
+                com.fiskmods.heroes.common.hero.Hero hero = com.fiskmods.heroes.common.hero.HeroTracker.get(player);
+                if (hero == null || !hero.hasPermission(player, def.permission())) {
+                    return InteractionResultHolder.fail(stack);
+                }
+            }
             int ammo = getAmmo(stack, def);
             if (!player.getAbilities().instabuild && ammo <= 0) {
                 if (!level.isClientSide) {

@@ -73,6 +73,11 @@ public class SuitDatabaseMenu extends AbstractContainerMenu {
         if (drive.isEmpty() || !drive.is(ModItems.SUIT_DATA_DRIVE.get())) return false;
 
         Hero hero = catalog.get(heroIndex);
+        if (!player.isCreative()) {
+            com.fiskmods.heroes.common.fabricator.FabricatorPlayerData data =
+                    player.getData(com.fiskmods.heroes.common.data.ModAttachments.FABRICATOR_DATA);
+            if (!data.isSuitUnlocked(hero)) return false;
+        }
         ItemSuitDrive.addOrSelectHero(drive, hero.getName());
         driveSlot.setChanged();
         access.execute((level, pos) ->

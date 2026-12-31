@@ -541,13 +541,14 @@ public class JSHero {
         @Override
         public DamageProfile getMeleeDamageProfile(LivingEntity entity) {
             if (damageProfiles.isEmpty()) return null;
-            if (entity != null && damageProfileFn != null) {
+            if (damageProfileFn != null) {
+                if (entity == null) return null;
                 try {
                     Object res = damageProfileFn.call(null, JSEntity.wrap(entity));
-                    if (res instanceof String key) {
-                        return damageProfiles.get(key);
-                    }
-                } catch (Throwable ignored) {}
+                    return (res instanceof String key) ? damageProfiles.get(key) : null;
+                } catch (Throwable ignored) {
+                    return null;
+                }
             }
             return damageProfiles.values().iterator().next();
         }

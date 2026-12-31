@@ -1,14 +1,17 @@
 package com.fiskmods.heroes.common.network;
 
 import com.fiskmods.heroes.FiskHeroes;
-import com.fiskmods.heroes.client.sound.HeroSoundClientHandler;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+import java.util.function.Consumer;
+
 public record PlayHeroSoundPayload(int entityId, String soundEventId, boolean isBeam) implements CustomPacketPayload {
+    public static Consumer<PlayHeroSoundPayload> CLIENT_HANDLER = p -> {};
+
     public static final Type<PlayHeroSoundPayload> TYPE = new Type<>(FiskHeroes.id("play_hero_sound"));
 
     public static final StreamCodec<ByteBuf, PlayHeroSoundPayload> STREAM_CODEC = StreamCodec.composite(
@@ -24,6 +27,6 @@ public record PlayHeroSoundPayload(int entityId, String soundEventId, boolean is
     }
 
     public static void handleClient(PlayHeroSoundPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> HeroSoundClientHandler.play(payload.entityId(), payload.soundEventId(), payload.isBeam()));
+        context.enqueueWork(() -> CLIENT_HANDLER.accept(payload));
     }
 }

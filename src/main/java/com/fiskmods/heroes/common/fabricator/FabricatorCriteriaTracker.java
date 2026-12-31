@@ -311,6 +311,7 @@ public class FabricatorCriteriaTracker {
             try {
                 // Early-return when node already unlocked or criterion already met
                 if (data.isUnlocked(cc.node.id)) continue;
+                if (!cc.info.ignoreRequirements() && !data.isOpen(cc.node)) continue;
                 FabricatorPlayerData.NodeEntry entry = data.get(cc.node.id);
                 int cur = entry.getSuccessCount(cc.info.key());
                 int minSuccess = cc.info.minSuccessCount();
@@ -659,6 +660,9 @@ public class FabricatorCriteriaTracker {
             return new CriterionWorld(level).getDimension();
         }
 
+        private static final Map<String, NexusScanCache> NEXUS_SCAN_CACHE = new ConcurrentHashMap<>();
+        private record NexusScanCache(long gameTime, boolean found) {}
+
         public String getStructure() {
             if (level == null) return "";
             try {
@@ -672,12 +676,20 @@ public class FabricatorCriteriaTracker {
                 }
             } catch (Throwable ignored) {}
             try {
+                String cacheKey = level.dimension().location() + "|" + (pos.getX() >> 4) + "," + (pos.getZ() >> 4);
+                long now = level.getGameTime();
+                NexusScanCache cached = NEXUS_SCAN_CACHE.get(cacheKey);
+                if (cached != null && now >= cached.gameTime && now - cached.gameTime < 100L) {
+                    return cached.found ? "eternity_nexus" : "";
+                }
+                boolean found = false;
                 Block nexusSoil = ModBlocks.NEXUS_SOIL.get();
                 Block nexusBricks = ModBlocks.NEXUS_BRICKS.get();
                 BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
                 int bx = pos.getX();
                 int by = pos.getY();
                 int bz = pos.getZ();
+                outer:
                 for (int dy = -8; dy <= 8; dy++) {
                     int y = by + dy;
                     if (level.isOutsideBuildHeight(y)) continue;
@@ -687,11 +699,17 @@ public class FabricatorCriteriaTracker {
                             if (!level.hasChunkAt(mpos)) continue;
                             BlockState bs = level.getBlockState(mpos);
                             if (bs.is(nexusSoil) || bs.is(nexusBricks)) {
-                                return "eternity_nexus";
+                                found = true;
+                                break outer;
                             }
                         }
                     }
                 }
+                if (NEXUS_SCAN_CACHE.size() > 512) {
+                    NEXUS_SCAN_CACHE.clear();
+                }
+                NEXUS_SCAN_CACHE.put(cacheKey, new NexusScanCache(now, found));
+                if (found) return "eternity_nexus";
             } catch (Throwable ignored) {}
             return "";
         }

@@ -798,9 +798,9 @@ public class HeroWorldEffectsRenderer {
             if (holdingMainColdGun || holdingOffColdGun) {
                 ItemStack cgStack = holdingMainColdGun ? mainHand : offHand;
                 boolean cryoMode = ItemColdGun.getFireMode(cgStack) == ItemColdGun.MODE_CRYO_BEAM;
-                boolean firingColdGun = cryoMode && (player.getCooldowns().isOnCooldown(ModItems.COLD_GUN.get())
-                        || player.isUsingItem()
-                        || data.getBool("fiskheroes:aiming"));
+                boolean firingColdGun = cryoMode
+                        && player.isUsingItem()
+                        && player.getUseItem().is(ModItems.COLD_GUN.get());
                 if (firingColdGun) {
                     double range = 20.0;
                     Vec3 target = raycastEnd(mc, player, eyePos, look, range);
@@ -981,9 +981,7 @@ public class HeroWorldEffectsRenderer {
             if (lcMod != null) {
                 int maxCd = Math.max(10, lcMod.getInt("cooldownTime", 20));
                 int lcCd = data.getCooldown("lightning_cast");
-                boolean castActive = lcCd > Math.max(0, maxCd - 8)
-                        || data.getBool("fiskheroes:aiming")
-                        || data.getBool("fiskheroes:beam_charging");
+                boolean castActive = lcCd > Math.max(0, maxCd - 8);
                 if (castActive) {
                     double range = lcMod.getFloat("range", 48.0F);
                     Vec3 target = raycastEnd(mc, player, eyePos, look, range);
@@ -1037,9 +1035,7 @@ public class HeroWorldEffectsRenderer {
             if (ebMod != null) {
                 int ebMaxCd = Math.max(5, ebMod.getInt("cooldownTime", 18));
                 int rangedCd = data.getCooldown("ranged_attack");
-                boolean ebActive = data.getBool("fiskheroes:aiming")
-                        || data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", partialTick) > 0.02F
-                        || data.getInterpolatedFloat("fiskheroes:gun_shooting_timer", partialTick) > 0.02F
+                boolean ebActive = data.getInterpolatedFloat("fiskheroes:beam_shooting_timer", partialTick) > 0.02F
                         || rangedCd > Math.max(0, ebMaxCd - 6);
                 if (ebActive) {
                     double range = ebMod.getFloat("range", 26.0F);
@@ -1387,9 +1383,9 @@ public class HeroWorldEffectsRenderer {
                         float f = anchorTimer * timer;
                         v0 = mid.scale(1.0 - f);
                         v1 = new Vec3(
-                                Mth.lerp(f, tent.anchorDir.x, dst.x),
-                                Mth.lerp(f, tent.anchorDir.y, dst.y),
-                                Mth.lerp(f, tent.anchorDir.z, dst.z)
+                                Mth.lerp(f, dst.x, tent.anchorDir.x),
+                                Mth.lerp(f, dst.y, tent.anchorDir.y),
+                                Mth.lerp(f, dst.z, tent.anchorDir.z)
                         );
                     }
                     poseStack.pushPose();

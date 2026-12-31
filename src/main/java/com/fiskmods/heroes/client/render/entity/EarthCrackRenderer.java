@@ -58,15 +58,14 @@ public class EarthCrackRenderer extends EntityRenderer<EntityEarthCrack> {
         if (alpha <= 0.01F) return;
 
         int hex = 0xB366FF;
-        if (entity instanceof TraceableEntity te) {
-            Entity owner = te.getOwner();
-            if (owner instanceof LivingEntity living) {
-                HeroIteration iter = HeroTracker.iter(living);
-                if (iter != null) {
-                    HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
-                    if (spec != null) {
-                        hex = spec.getSpellColor(hex);
-                    }
+        int casterId = entity.getCasterId();
+        Entity owner = casterId >= 0 ? entity.level().getEntity(casterId) : null;
+        if (owner instanceof LivingEntity living) {
+            HeroIteration iter = HeroTracker.iter(living);
+            if (iter != null) {
+                HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+                if (spec != null) {
+                    hex = spec.getSpellColor(hex);
                 }
             }
         }
@@ -76,7 +75,7 @@ public class EarthCrackRenderer extends EntityRenderer<EntityEarthCrack> {
 
         long seed = -2743867098925L + 1047228L * entity.getId();
         Random rand = new Random(seed);
-        float baseR = Math.max(0.55F, entity.getBbWidth() * 0.85F) * fadeIn;
+        float baseR = Math.max(0.55F, entity.getRadius() * 0.85F) * fadeIn;
 
         poseStack.pushPose();
         Matrix4f mat = poseStack.last().pose();

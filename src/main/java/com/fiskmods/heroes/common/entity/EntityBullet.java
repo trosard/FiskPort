@@ -119,6 +119,9 @@ public class EntityBullet extends ThrowableProjectile {
             }
             if (penetrating) {
                 target.hurt(damageSources().thrown(this, owner), hitDamage * 0.6F);
+                if (target instanceof LivingEntity living) {
+                    living.invulnerableTime = 0;
+                }
                 target.hurt(damageSources().indirectMagic(this, owner), hitDamage * 0.4F);
             } else {
                 target.hurt(damageSources().thrown(this, owner), hitDamage);

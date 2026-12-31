@@ -59,6 +59,9 @@ public final class SlowMotionHandler {
         boolean shouldSlow = areAllPlayersSlowMotion(server);
         ServerTickRateManager mgr = server.tickRateManager();
         if (shouldSlow) {
+            if (!slowMoActive) {
+                restoreAllSlowedProjectiles();
+            }
             slowMoActive = true;
             if (Math.abs(mgr.tickrate() - SLOW_TICKRATE) > 0.01F) {
                 mgr.setTickRate(SLOW_TICKRATE);

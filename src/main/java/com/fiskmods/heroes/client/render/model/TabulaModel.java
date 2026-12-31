@@ -72,6 +72,7 @@ public class TabulaModel {
     private static final class ScriptWithListener {
         final Script script;
         final List<OutCmd> captured = new ArrayList<>();
+        final List<OutCmd> firstPersonCaptured = new ArrayList<>();
         boolean firstPerson = false;
 
         ScriptWithListener(Script script) {
@@ -79,15 +80,19 @@ public class TabulaModel {
             this.script.addListener((channel, args) -> {
                 if ("firstPerson".equals(channel)) {
                     this.firstPerson = args.length > 0 && args[0] != 0.0;
-                } else if (!this.firstPerson
-                        && ("pivot".equals(channel) || "rotate".equals(channel) || "translate".equals(channel))) {
-                    this.captured.add(new OutCmd(channel, args.clone()));
+                } else if ("pivot".equals(channel) || "rotate".equals(channel) || "translate".equals(channel)) {
+                    if (this.firstPerson) {
+                        this.firstPersonCaptured.add(new OutCmd(channel, args.clone()));
+                    } else {
+                        this.captured.add(new OutCmd(channel, args.clone()));
+                    }
                 }
             });
         }
 
         void resetCapture() {
             captured.clear();
+            firstPersonCaptured.clear();
             firstPerson = false;
         }
     }
@@ -371,6 +376,7 @@ public class TabulaModel {
         getRoot();
         for (ModelPart part : allBakedParts) {
             part.resetPose();
+            part.visible = true;
             float[] sc = partBaseScales.get(part);
             if (sc != null) {
                 part.xScale = sc[0];
@@ -500,18 +506,25 @@ public class TabulaModel {
     }
 
     private void runPartScript(Script script, Map<String, Var> vars) {
-        // Seed part position/rotation variables from current pose and record originals for delta application
+        // Seed part position/rotation/scale/visibility variables from current pose and record originals for delta application
         Map<String, float[]> originals = new HashMap<>();
+        Map<String, Boolean> origVis = new HashMap<>();
         for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
             String name = e.getKey();
             ModelPart p = e.getValue().get(0);
-            originals.put(name, new float[]{p.x, p.y, p.z, p.xRot, p.yRot, p.zRot});
+            originals.put(name, new float[]{p.x, p.y, p.z, p.xRot, p.yRot, p.zRot, p.xScale, p.yScale, p.zScale});
+            origVis.put(name, p.visible);
             vars.put(name + "_posX", script.assign(name + "_posX", p.x));
             vars.put(name + "_posY", script.assign(name + "_posY", p.y));
             vars.put(name + "_posZ", script.assign(name + "_posZ", p.z));
             vars.put(name + "_rotX", script.assign(name + "_rotX", p.xRot));
             vars.put(name + "_rotY", script.assign(name + "_rotY", p.yRot));
             vars.put(name + "_rotZ", script.assign(name + "_rotZ", p.zRot));
+            vars.put(name + "_scaleX", script.assign(name + "_scaleX", p.xScale));
+            vars.put(name + "_scaleY", script.assign(name + "_scaleY", p.yScale));
+            vars.put(name + "_scaleZ", script.assign(name + "_scaleZ", p.zScale));
+            vars.put(name + "_visible", script.assign(name + "_visible", p.visible ? 1.0 : 0.0));
+            vars.put(name + "_showModel", script.assign(name + "_showModel", p.visible ? 1.0 : 0.0));
         }
 
         try {
@@ -524,14 +537,28 @@ public class TabulaModel {
         for (Map.Entry<String, List<ModelPart>> e : partsByName.entrySet()) {
             String name = e.getKey();
             float[] orig = originals.get(name);
+            boolean baseVis = origVis.getOrDefault(name, true);
             float dx = readDelta(vars, name + "_posX", orig[0]);
             float dy = readDelta(vars, name + "_posY", orig[1]);
             float dz = readDelta(vars, name + "_posZ", orig[2]);
             float drx = readDelta(vars, name + "_rotX", orig[3]);
             float dry = readDelta(vars, name + "_rotY", orig[4]);
             float drz = readDelta(vars, name + "_rotZ", orig[5]);
+            float dsx = readDelta(vars, name + "_scaleX", orig[6]);
+            float dsy = readDelta(vars, name + "_scaleY", orig[7]);
+            float dsz = readDelta(vars, name + "_scaleZ", orig[8]);
+            Var visVar = vars.get(name + "_visible");
+            Var showVar = vars.get(name + "_showModel");
+            boolean newVis = baseVis;
+            if (visVar != null && visVar.getAsDouble() != (baseVis ? 1.0 : 0.0)) {
+                newVis = visVar.getAsDouble() != 0.0;
+            } else if (showVar != null && showVar.getAsDouble() != (baseVis ? 1.0 : 0.0)) {
+                newVis = showVar.getAsDouble() != 0.0;
+            }
             if (Math.abs(dx) <= 1e-6F && Math.abs(dy) <= 1e-6F && Math.abs(dz) <= 1e-6F
-                    && Math.abs(drx) <= 1e-6F && Math.abs(dry) <= 1e-6F && Math.abs(drz) <= 1e-6F) {
+                    && Math.abs(drx) <= 1e-6F && Math.abs(dry) <= 1e-6F && Math.abs(drz) <= 1e-6F
+                    && Math.abs(dsx) <= 1e-6F && Math.abs(dsy) <= 1e-6F && Math.abs(dsz) <= 1e-6F
+                    && newVis == baseVis) {
                 continue;
             }
             for (ModelPart p : e.getValue()) {
@@ -541,6 +568,10 @@ public class TabulaModel {
                 p.xRot += drx;
                 p.yRot += dry;
                 p.zRot += drz;
+                p.xScale += dsx;
+                p.yScale += dsy;
+                p.zScale += dsz;
+                p.visible = newVis;
             }
         }
     }

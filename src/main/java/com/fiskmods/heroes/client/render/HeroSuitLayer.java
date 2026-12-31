@@ -236,6 +236,10 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
                     VertexConsumer lvc = buffer.getBuffer(HeroRenderTypes.emissiveTranslucent(lightsTex));
                     model.renderToBuffer(poseStack, lvc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, lightsColor);
                 }
+                if (stack.hasFoil()) {
+                    VertexConsumer gvc = buffer.getBuffer(RenderType.armorEntityGlint());
+                    model.renderToBuffer(poseStack, gvc, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                }
             }
 
             if (spec != null && spec.hasRenderFunc()) {
@@ -599,10 +603,10 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         } else if ("fiskheroes:lines".equals(snap.type)) {
             if (isPreview) return;
             ModelPart mp = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-            renderLinesEffect(poseStack, buffer, snap, mp, false, alpha, ageInTicks);
+            renderLinesEffect(poseStack, buffer, snap, mp, false, alpha, ageInTicks, entity, partialTick);
             if (snap.mirror && !snap.ignoreAnchor) {
                 ModelPart opp = resolveOpposite(snap.anchorPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
-                renderLinesEffect(poseStack, buffer, snap, opp != null ? opp : mp, true, alpha, ageInTicks);
+                renderLinesEffect(poseStack, buffer, snap, opp != null ? opp : mp, true, alpha, ageInTicks, entity, partialTick);
             }
         } else if ("fiskheroes:antennae".equals(snap.type)) {
             ModelPart anchor = resolvePart(snap.anchorPart, headPart, bodyPart, rightArmPart, leftArmPart, rightLegPart, leftLegPart);
@@ -923,7 +927,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         if (baseTex == null && lightsTex == null) return;
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
-        applyPositionAndRotation(poseStack, snap, mirrored);
+        applyPositionAndRotation(poseStack, snap, mirrored, entity, partialTick, ageInTicks);
         if (snap.scaleX != 1.0 || snap.scaleY != 1.0 || snap.scaleZ != 1.0) {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
@@ -953,7 +957,7 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         if (baseTex == null) return;
         poseStack.pushPose();
         anchorPart.translateAndRotate(poseStack);
-        applyPositionAndRotation(poseStack, snap, mirrored);
+        applyPositionAndRotation(poseStack, snap, mirrored, entity, partialTick, ageInTicks);
         if (snap.scaleX != 1.0 || snap.scaleY != 1.0 || snap.scaleZ != 1.0) {
             poseStack.scale((float) snap.scaleX, (float) snap.scaleY, (float) snap.scaleZ);
         }
@@ -1106,6 +1110,13 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
     public static void renderLinesEffect(PoseStack poseStack, MultiBufferSource buffer,
                                          JSRendererProxies.EffectSnapshot snap, ModelPart anchorPart,
                                          boolean mirrored, float alpha, float ageInTicks) {
+        renderLinesEffect(poseStack, buffer, snap, anchorPart, mirrored, alpha, ageInTicks, null, JSEntity.getRenderPartialTick());
+    }
+
+    public static void renderLinesEffect(PoseStack poseStack, MultiBufferSource buffer,
+                                         JSRendererProxies.EffectSnapshot snap, ModelPart anchorPart,
+                                         boolean mirrored, float alpha, float ageInTicks,
+                                         LivingEntity entity, float partialTick) {
         // KEEP r32 safety: hide inactive energy lines when progress <= 0.01F
         if (snap.progress <= 0.01F || alpha <= 0.01F || !isVisibleScale(snap.scaleX, snap.scaleY, snap.scaleZ)) return;
         float prog = (float) Mth.clamp(snap.progress, 0.0, 1.0);
@@ -1120,7 +1131,24 @@ public class HeroSuitLayer<T extends LivingEntity, M extends HumanoidModel<T>> e
         }
         float mx = mirrored ? 1.0F : -1.0F;
         float mr = mirrored ? -1.0F : 1.0F;
-        if (snap.anchorHasOffset) {
+        boolean usedAnimatedCube = false;
+        if (snap.anchorCubeModelKey != null && snap.anchorCubeName != null) {
+            String cubeName = (mirrored && snap.anchorMirrorCubeName != null)
+                    ? snap.anchorMirrorCubeName
+                    : snap.anchorCubeName;
+            TabulaModel tbl = TabulaModelRegistry.INSTANCE.get(snap.anchorCubeModelKey);
+            if (tbl != null) {
+                if (snap.anchorCubeModelResource != null && entity != null) {
+                    applyModelAnimation(tbl, snap.anchorCubeModelResource, entity, partialTick, 0.0F, 0.0F, ageInTicks, null);
+                }
+                List<ModelPart> parts = tbl.getPartsByName(cubeName);
+                if (!parts.isEmpty()) {
+                    parts.get(0).translateAndRotate(poseStack);
+                    usedAnimatedCube = true;
+                }
+            }
+        }
+        if (!usedAnimatedCube && snap.anchorHasOffset) {
             poseStack.translate(
                     (float) (snap.anchorOffsetX / 16.0) * mx,
                     (float) (snap.anchorOffsetY / 16.0),

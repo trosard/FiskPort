@@ -2,9 +2,12 @@ package com.fiskmods.heroes.common.entity;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -77,12 +80,18 @@ public class EntityColdBall extends ThrowableProjectile {
         Entity target = result.getEntity();
         if (target == getOwner()) return;
         if (!level().isClientSide) {
-            target.hurt(damageSources().freeze(), damage);
+            target.hurt(freezeDamageSource(), damage);
             target.setTicksFrozen(Math.min(300, target.getTicksFrozen() + 140));
             if (target instanceof LivingEntity living) {
                 living.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80, 3));
             }
         }
+    }
+
+    private DamageSource freezeDamageSource() {
+        return new DamageSource(
+                level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamageTypes.FREEZE),
+                this, getOwner());
     }
 
     @Override
@@ -98,9 +107,10 @@ public class EntityColdBall extends ThrowableProjectile {
             }
             if (grenade) {
                 Entity owner = getOwner();
+                DamageSource freezeSrc = freezeDamageSource();
                 for (LivingEntity living : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(freezeRadius))) {
                     if (living == owner) continue;
-                    living.hurt(damageSources().freeze(), damage * 0.85F);
+                    living.hurt(freezeSrc, damage * 0.85F);
                     living.setTicksFrozen(Math.min(300, living.getTicksFrozen() + 180));
                     living.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 120, 3));
                 }

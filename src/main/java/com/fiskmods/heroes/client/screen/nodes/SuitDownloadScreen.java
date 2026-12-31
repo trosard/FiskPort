@@ -44,6 +44,7 @@ public class SuitDownloadScreen extends Screen {
     private int unlockedScroll;
     private int storedScroll;
     private boolean stateSent = false;
+    private boolean loadedFromDrive = false;
 
     public SuitDownloadScreen(BlockPos databasePos, boolean mainHand) {
         super(Component.literal("Suit Data Drive"));
@@ -60,13 +61,16 @@ public class SuitDownloadScreen extends Screen {
         }
 
         Player player = Minecraft.getInstance().player;
-        storedList.clear();
-        if (player != null) {
-            ItemStack drive = player.getItemInHand(mainHand ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
-            for (String id : ItemSuitDrive.getSuitIds(drive)) {
-                Hero h = HeroRegistry.INSTANCE.getHero(id);
-                if (h != null && storedList.size() < MAX_SUITS) {
-                    storedList.add(h);
+        if (!loadedFromDrive) {
+            loadedFromDrive = true;
+            storedList.clear();
+            if (player != null) {
+                ItemStack drive = player.getItemInHand(mainHand ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+                for (String id : ItemSuitDrive.getSuitIds(drive)) {
+                    Hero h = HeroRegistry.INSTANCE.getHero(id);
+                    if (h != null && storedList.size() < MAX_SUITS) {
+                        storedList.add(h);
+                    }
                 }
             }
         }
@@ -159,6 +163,7 @@ public class SuitDownloadScreen extends Screen {
     private void renderHeroList(GuiGraphics gui, List<Hero> list, int x, int y, int scroll, int mouseX, int mouseY) {
         int rowH = 20;
         int maxRows = 7;
+        gui.enableScissor(x + 2, y + 2, x + PANEL_W - 2, y + PANEL_H - 2);
         for (int i = 0; i < maxRows && i + scroll < list.size(); i++) {
             Hero h = list.get(i + scroll);
             int ry = y + 4 + i * rowH;
@@ -168,6 +173,7 @@ public class SuitDownloadScreen extends Screen {
             String name = HeroIteration.formatHero(h.getDefault());
             gui.drawString(font, name, x + 26, ry + 5, 0xFFEEEEEE, false);
         }
+        gui.disableScissor();
     }
 
     @Override

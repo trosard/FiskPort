@@ -172,6 +172,11 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             }
             return;
         }
+        if (coerced instanceof JSDataManager.JSCompoundTag || coerced instanceof JSDataManager.JSTagList) {
+            values.put(k, coerced);
+            dirty = true;
+            return;
+        }
         if (!coerced.equals(old)) {
             values.put(k, coerced);
             dirty = true;
@@ -249,6 +254,18 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
             } else if (values.remove(key) != null) {
                 dirty = true;
             }
+        }
+        if (!statusEffects.isEmpty()) {
+            statusEffects.clear();
+            dirty = true;
+        }
+        if (!cooldowns.isEmpty()) {
+            cooldowns.clear();
+            dirty = true;
+        }
+        if (velocity9Ticks != 0) {
+            velocity9Ticks = 0;
+            dirty = true;
         }
     }
 
@@ -434,6 +451,17 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
                 root.put("StatusEffects", effTag);
             }
         }
+        if (!cooldowns.isEmpty()) {
+            CompoundTag cdTag = new CompoundTag();
+            for (Map.Entry<String, Integer> e : cooldowns.entrySet()) {
+                if (e.getValue() != null && e.getValue() > 0) {
+                    cdTag.putInt(e.getKey(), e.getValue());
+                }
+            }
+            if (!cdTag.isEmpty()) {
+                root.put("Cooldowns", cdTag);
+            }
+        }
         root.putInt("Velocity9Ticks", velocity9Ticks);
         return root;
     }
@@ -505,6 +533,16 @@ public class HeroEntityData implements INBTSerializable<CompoundTag> {
                 int ticks = effTag.getInt(k);
                 if (ticks > 0) {
                     statusEffects.put(normalizeEffectId(k), ticks);
+                }
+            }
+        }
+        cooldowns.clear();
+        if (root.contains("Cooldowns", Tag.TAG_COMPOUND)) {
+            CompoundTag cdTag = root.getCompound("Cooldowns");
+            for (String k : cdTag.getAllKeys()) {
+                int ticks = cdTag.getInt(k);
+                if (ticks > 0) {
+                    cooldowns.put(k, ticks);
                 }
             }
         }
