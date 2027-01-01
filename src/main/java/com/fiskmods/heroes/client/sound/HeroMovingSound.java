@@ -41,7 +41,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
     }
 
     public HeroMovingSound(Entity entity, HeroSoundRegistry.SoundSpec spec, boolean isBeam, Object context) {
-        super(SoundEvent.createVariableRangeEvent(ResourceLocation.parse(spec.sound)),
+        super(com.fiskmods.heroes.common.sound.ModSounds.getOrCreateVariable(spec.sound),
                 SoundSource.PLAYERS, SoundInstance.createUnseededRandom());
         this.entity = entity;
         this.spec = spec;
@@ -61,7 +61,12 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
             this.pitchF = spec.pitch.get(entity);
         }
         this.volume = Math.max(0.01F, this.volumeF * (spec.fadeIn > 0 ? 0.05F : 1.0F));
-        this.pitch = Mth.clamp(this.pitchF > 0 ? this.pitchF : 1.0F, 0.25F, 2.5F);
+        this.pitch = Mth.clamp(this.pitchF > 0 ? this.pitchF : 1.0F, 0.1F, 2.5F);
+    }
+
+    @Override
+    public boolean canStartSilent() {
+        return spec.loop || spec.fadeIn > 0;
     }
 
     public static void playOrRefresh(Entity entity, HeroSoundRegistry.SoundSpec spec, boolean isBeam) {
@@ -70,6 +75,10 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
         if (spec.loop) {
             HeroMovingSound existing = ACTIVE_LOOPS.get(key);
             if (existing != null && !existing.isStopped()) {
+                if (existing.fade > 0) {
+                    existing.fade = 0;
+                    existing.ticks = 0;
+                }
                 return;
             }
         }
@@ -114,7 +123,8 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
             } catch (Throwable ignored) {
                 keepPlaying = false;
             }
-        } else if (ticks > 4) {
+        }
+        if (keepPlaying && ticks > 4) {
             keepPlaying = spec.continueCondition.test(entity);
         }
 
@@ -148,7 +158,7 @@ public class HeroMovingSound extends AbstractTickableSoundInstance {
 
         float rangeScale = soundRangeF != 1.0F ? Math.max(0.0F, soundRangeF) : 1.0F;
         this.volume = Mth.clamp(this.volumeF * getFadeProgress() * rangeScale, 0.0F, 4.0F);
-        this.pitch = Mth.clamp(this.pitchF > 0.0F ? this.pitchF : 1.0F, 0.25F, 2.5F);
+        this.pitch = Mth.clamp(this.pitchF > 0.0F ? this.pitchF : 1.0F, 0.1F, 2.5F);
         updatePosition();
     }
 

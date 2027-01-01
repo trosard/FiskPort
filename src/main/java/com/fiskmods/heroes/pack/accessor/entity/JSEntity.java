@@ -463,9 +463,11 @@ public class JSEntity {
     }
 
     public void playSound(String sound, double volume, double pitch) {
-        if (entity == null || sound == null || sound.isEmpty()) return;
+        if (entity == null || sound == null || sound.isEmpty() || entity.level().isClientSide) return;
+        float vol = (float) Math.max(0.0, volume);
+        float pit = (float) Math.max(0.1, Math.min(2.5, pitch));
         entity.level().playSound(null, entity.blockPosition(), ModSounds.getOrCreateVariable(sound),
-                SoundSource.PLAYERS, (float) volume, (float) pitch);
+                SoundSource.PLAYERS, vol, pit);
     }
 
     public void hurt(Object source, float amount) {

@@ -27,8 +27,9 @@ import java.util.zip.ZipFile;
  * folders first and falling back gracefully when offline.
  */
 public final class HeroPackSoundManager {
-    private static final int CONNECT_TIMEOUT_MS = 8000;
-    private static final int READ_TIMEOUT_MS = 30000;
+    private static final int CONNECT_TIMEOUT_MS = 15000;
+    private static final int READ_TIMEOUT_MS = 90000;
+    private static final long FUTURE_TIMEOUT_SECONDS = 180L;
 
     public record SoundRepoSpec(String domain, String repository, int version, String packName) {}
 
@@ -130,9 +131,13 @@ public final class HeroPackSoundManager {
             }
             Path cachedZip = cacheDir.resolve(spec.domain() + "_v" + spec.version() + ".zip");
             try {
-                if (Files.isRegularFile(cachedZip) && Files.size(cachedZip) > 0) {
+                if (Files.isRegularFile(cachedZip) && Files.size(cachedZip) > 0 && isValidZip(cachedZip)) {
                     resolved.put(spec.domain(), cachedZip);
                     continue;
+                }
+                if (Files.isRegularFile(cachedZip)) {
+                    FiskHeroes.LOGGER.warn("Cached HeroPack sound zip for '{}' appears corrupted; re-downloading", spec.domain());
+                    Files.deleteIfExists(cachedZip);
                 }
             } catch (IOException ignored) {}
             toDownload.add(spec);
@@ -156,7 +161,7 @@ public final class HeroPackSoundManager {
         pool.shutdown();
         for (Map.Entry<String, Future<Path>> e : futures.entrySet()) {
             try {
-                Path p = e.getValue().get(60, TimeUnit.SECONDS);
+                Path p = e.getValue().get(FUTURE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 if (p != null) {
                     resolved.put(e.getKey(), p);
                 }
@@ -167,6 +172,14 @@ public final class HeroPackSoundManager {
         return resolved;
     }
 
+    private static boolean isValidZip(Path path) {
+        try (ZipFile zf = new ZipFile(path.toFile())) {
+            return zf.size() > 0;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
     private static Path downloadRepoZip(SoundRepoSpec spec, Path target) {
         String[] branches = {"master", "main"};
         for (String branch : branches) {
@@ -174,41 +187,45 @@ public final class HeroPackSoundManager {
                     "https://raw.githubusercontent.com/%s/%s/sounds/%d.zip",
                     spec.repository(), branch, spec.version());
             Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
-            try {
-                HttpURLConnection conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                conn.setReadTimeout(READ_TIMEOUT_MS);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "FiskHeroes/1.21.1");
-                int code = conn.getResponseCode();
-                if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                    conn.disconnect();
-                    continue;
-                }
-                if (code < 200 || code >= 300) {
-                    conn.disconnect();
-                    FiskHeroes.LOGGER.warn("Failed downloading HeroPack sounds for {} (HTTP {}): {}", spec.domain(), code, url);
-                    return null;
-                }
-                try (InputStream is = conn.getInputStream()) {
-                    Files.copy(is, tmp, StandardCopyOption.REPLACE_EXISTING);
-                } finally {
-                    conn.disconnect();
-                }
-                if (Files.isRegularFile(tmp) && Files.size(tmp) > 0) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                    FiskHeroes.LOGGER.info("Downloaded HeroPack sounds for {} ({} bytes) from {}",
-                            spec.domain(), Files.size(target), url);
-                    return target;
-                }
-                Files.deleteIfExists(tmp);
-            } catch (Throwable t) {
+            for (int attempt = 1; attempt <= 2; attempt++) {
                 try {
+                    HttpURLConnection conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(READ_TIMEOUT_MS);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "FiskHeroes/1.21.1");
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                        conn.disconnect();
+                        break; // Try next branch
+                    }
+                    if (code < 200 || code >= 300) {
+                        conn.disconnect();
+                        FiskHeroes.LOGGER.warn("Failed downloading HeroPack sounds for {} (HTTP {}): {}", spec.domain(), code, url);
+                        return null;
+                    }
+                    try (InputStream is = conn.getInputStream()) {
+                        Files.copy(is, tmp, StandardCopyOption.REPLACE_EXISTING);
+                    } finally {
+                        conn.disconnect();
+                    }
+                    if (Files.isRegularFile(tmp) && Files.size(tmp) > 0 && isValidZip(tmp)) {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                        FiskHeroes.LOGGER.info("Downloaded HeroPack sounds for {} ({} bytes) from {}",
+                                spec.domain(), Files.size(target), url);
+                        return target;
+                    }
                     Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {}
-                FiskHeroes.LOGGER.warn("Offline or error downloading sounds for {} from {}: {}", spec.domain(), url, t.getMessage());
-                return null;
+                } catch (Throwable t) {
+                    try {
+                        Files.deleteIfExists(tmp);
+                    } catch (IOException ignored) {}
+                    if (attempt == 2) {
+                        FiskHeroes.LOGGER.warn("Offline or error downloading sounds for {} from {}: {}", spec.domain(), url, t.getMessage());
+                        return null;
+                    }
+                }
             }
         }
         return null;

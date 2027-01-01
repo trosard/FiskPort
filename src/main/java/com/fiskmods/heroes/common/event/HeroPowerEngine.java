@@ -346,13 +346,22 @@ public class HeroPowerEngine {
         Vec3 actualVel = computeActualVelocity(player, server);
         boolean moving = actualVel.horizontalDistanceSqr() > 0.0025;
         data.setBool("fiskheroes:moving", moving);
-        boolean speedSprinting = data.getBool("fiskheroes:speeding") && moving && player.isSprinting();
+        boolean speedingNow = data.getBool("fiskheroes:speeding");
+        boolean speedSprinting = speedingNow && moving && player.isSprinting();
         boolean prevSpeedSprinting = data.getBool("fiskheroes:speed_sprinting");
+        boolean speedMoving = speedingNow && moving;
+        boolean prevSpeedMoving = data.getBool("fiskheroes:speed_moving");
         data.setBool("fiskheroes:speed_sprinting", speedSprinting);
-        if (server && hero != null && speedSprinting != prevSpeedSprinting) {
+        data.setBool("fiskheroes:speed_moving", speedMoving);
+        if (server && hero != null) {
             ModifierEntry ss = hero.getEnabledModifier(player, Modifier.SUPER_SPEED);
             if (ss != null) {
-                ModNetworking.dispatchModifierSound(player, ss, speedSprinting ? "SPRINT" : "STOP", false);
+                if (speedSprinting && !prevSpeedSprinting) {
+                    ModNetworking.dispatchModifierSound(player, ss, "SPRINT", false);
+                }
+                if (speedMoving != prevSpeedMoving) {
+                    ModNetworking.dispatchModifierSound(player, ss, speedMoving ? "MOVE" : "STOP", false);
+                }
             }
         }
 
@@ -686,8 +695,9 @@ public class HeroPowerEngine {
             }
         }
 
+        boolean prevJetpacking = data.getBool("fiskheroes:jetpacking");
         boolean isJetpackingNow = propFlight != null && !player.onGround() && !player.getAbilities().flying
-                && (actualVel.y > 0.02 || data.getBool("fiskheroes:jetpacking"))
+                && (actualVel.y > 0.02 || prevJetpacking)
                 && !data.getBool("fiskheroes:hovering");
         if (propFlight != null && !player.onGround() && !player.getAbilities().flying && !player.isShiftKeyDown()) {
             // Subtle upward thrust tracking (client applies real jump-held thrust)
@@ -695,6 +705,9 @@ public class HeroPowerEngine {
             if (isJetpackingNow) player.resetFallDistance();
         }
         data.setBool("fiskheroes:jetpacking", isJetpackingNow);
+        if (server && propFlight != null && isJetpackingNow && !prevJetpacking) {
+            ModNetworking.dispatchModifierSound(player, propFlight, "BOOST", false);
+        }
         data.incrementFloat("fiskheroes:jetpacking_timer", 6.0F, 6.0F, isJetpackingNow, !isJetpackingNow);
 
         boolean prevBoost = data.getFloat("fiskheroes:flight_boost_timer") > 0.15F;
@@ -803,15 +816,19 @@ public class HeroPowerEngine {
             }
         }
 
-        // --- HIGH-SPEED FLIGHT / SUPER-SPEED IMPACT DAMAGE ---
-        if (server && (isFlyingNow || data.getBool("fiskheroes:speeding"))) {
+        // --- HIGH-SPEED FLIGHT / GLIDING / SUPER-SPEED IMPACT DAMAGE ---
+        boolean isGlidingNow = glideMod != null && data.getBool("fiskheroes:gliding") && !player.onGround() && !isFlyingNow;
+        if (server && (isFlyingNow || isGlidingNow || data.getBool("fiskheroes:speeding"))) {
             double horizSpeed = Math.sqrt(actualVel.x * actualVel.x + actualVel.z * actualVel.z);
             if (horizSpeed > 0.65) {
                 double impactAttr = hero.getAttributeProfile(player).compute(ArmorAttribute.IMPACT_DAMAGE, 0.0, hero.getEffectiveTier(player));
                 boolean dealEntityDmg = impactAttr > 0.0;
                 boolean takeBlockDmg = false;
-                if (ctrlFlight != null) {
-                    JsonObject coll = ctrlFlight.getObject("collision");
+                ModifierEntry impactMod = isFlyingNow
+                        ? (ctrlFlight != null ? ctrlFlight : (stdFlight != null ? stdFlight : propFlight))
+                        : (isGlidingNow ? glideMod : null);
+                if (impactMod != null) {
+                    JsonObject coll = impactMod.getObject("collision");
                     if (coll != null) {
                         if (coll.has("entities") && coll.get("entities").isJsonObject()) {
                             JsonObject ents = coll.getAsJsonObject("entities");
@@ -828,7 +845,6 @@ public class HeroPowerEngine {
                     }
                 }
                 if (dealEntityDmg) {
-                    ModifierEntry activeFlightMod = ctrlFlight != null ? ctrlFlight : (stdFlight != null ? stdFlight : propFlight);
                     float speedScale = Mth.clamp((float) (horizSpeed / 0.65), 1.0F, 3.0F);
                     float dmg = (float) Math.max(2.0, impactAttr * speedScale);
                     Vec3 dir = horizSpeed > 1e-4 ? new Vec3(actualVel.x / horizSpeed, 0.25, actualVel.z / horizSpeed) : player.getLookAngle();
@@ -837,18 +853,18 @@ public class HeroPowerEngine {
                         target.hurt(player.damageSources().playerAttack(player), dmg);
                         target.push(dir.x * 0.9, 0.3, dir.z * 0.9);
                         target.hurtMarked = true;
-                        if (activeFlightMod != null) {
-                            ModNetworking.dispatchModifierSound(player, activeFlightMod, "IMPACT_ENTITY", false);
+                        if (impactMod != null) {
+                            ModNetworking.dispatchModifierSound(player, impactMod, "IMPACT_ENTITY", false);
                         }
                     }
                 }
-                if (takeBlockDmg && isFlyingNow && horizColl && player.invulnerableTime <= 10) {
+                if (takeBlockDmg && (isFlyingNow || isGlidingNow) && horizColl && player.invulnerableTime <= 10) {
                     float wallDmg = (float) Math.max(1.0, (horizSpeed - 0.5) * 4.0);
                     player.hurt(player.damageSources().flyIntoWall(), wallDmg);
                     player.setDeltaMovement(actualVel.x * -0.35, Math.max(0.1, actualVel.y * 0.25), actualVel.z * -0.35);
                     player.hurtMarked = true;
-                    if (ctrlFlight != null) {
-                        ModNetworking.dispatchModifierSound(player, ctrlFlight, "IMPACT_BLOCK", false);
+                    if (impactMod != null) {
+                        ModNetworking.dispatchModifierSound(player, impactMod, "IMPACT_BLOCK", false);
                     }
                 }
             }
@@ -877,8 +893,12 @@ public class HeroPowerEngine {
                 gLift = gLift * 0.045F;
                 gGrav = gGrav * 0.036F;
             }
+            boolean prevGlideFlying = data.getBool("fiskheroes:glide_flying");
             boolean glideFlying = isControlled && (player.isSprinting() || player.getXRot() > 10.0F);
             data.setBool("fiskheroes:glide_flying", glideFlying);
+            if (server && glideFlying && !prevGlideFlying) {
+                ModNetworking.dispatchModifierSound(player, glideMod, "BOOST", false);
+            }
             Vec3 vel = player.getDeltaMovement();
             Vec3 look = player.getLookAngle();
             if (isPowered || glideFlying) {
@@ -906,6 +926,9 @@ public class HeroPowerEngine {
         } else if (data.getBool("fiskheroes:gliding") && player.onGround()) {
             data.setBool("fiskheroes:gliding", false);
             data.setBool("fiskheroes:glide_flying", false);
+            if (server && glideMod != null) {
+                ModNetworking.dispatchModifierSound(player, glideMod, "DISABLE", false);
+            }
         } else if (data.getBool("fiskheroes:glide_flying")) {
             data.setBool("fiskheroes:glide_flying", false);
         }
@@ -1434,15 +1457,24 @@ public class HeroPowerEngine {
                     if (curScale >= max - 1e-4F) {
                         curScale = max;
                         data.setByte("fiskheroes:size_state", (byte) 0);
+                        if (server) {
+                            ModNetworking.dispatchModifierSound(player, sizeMod, "GROW_STOP", false);
+                        }
                     }
                 } else {
                     data.setByte("fiskheroes:size_state", (byte) 0);
+                    if (server) {
+                        ModNetworking.dispatchModifierSound(player, sizeMod, "GROW_STOP", false);
+                    }
                 }
             } else if (state < 0) {
                 curScale = Math.max(min, curScale - step);
                 if (curScale <= min + 1e-4F) {
                     curScale = min;
                     data.setByte("fiskheroes:size_state", (byte) 0);
+                    if (server) {
+                        ModNetworking.dispatchModifierSound(player, sizeMod, "SHRINK_STOP", false);
+                    }
                 }
             }
             curScale = Mth.clamp(curScale, min, max);
@@ -1648,13 +1680,13 @@ public class HeroPowerEngine {
                 if (entry.modifier == Modifier.HEAT_VISION && hvActive) {
                     double beamLen = fireBeamTick(sl, player, entry, ParticleTypes.SMOKE, 7.0F, 32.0F, true, 0, false, 0.0F);
                     data.set("fiskheroes:heat_vision_length", beamLen);
-                    if (!playedHvFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("ENABLE").isEmpty() && player.tickCount % 8 == 0) {
+                    if (!playedHvFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("SHOOT").isEmpty() && player.tickCount % 8 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_HEAT_VISION.get(), SoundSource.PLAYERS, 0.65F, 1.35F);
                         playedHvFallback = true;
                     }
                 } else if (entry.modifier == Modifier.ENERGY_PROJECTION && epActive) {
                     fireBeamTick(sl, player, entry, ParticleTypes.ELECTRIC_SPARK, 3.0F, 10.0F, false, 4, false, 0.0F);
-                    if (!playedEpFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("ENABLE").isEmpty() && player.tickCount % 8 == 0) {
+                    if (!playedEpFallback && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && entry.getSoundEvents("SHOOT").isEmpty() && player.tickCount % 8 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_BEAM_LOOP.get(), SoundSource.PLAYERS, 0.75F, 1.35F);
                         playedEpFallback = true;
                     }
@@ -1668,7 +1700,7 @@ public class HeroPowerEngine {
                         wave.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, 1.6F, 0.0F);
                         sl.addFreshEntity(wave);
                     }
-                    if (!playedSwFallback && entry.getSoundEvents("ENABLE").isEmpty() && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && player.tickCount % 12 == 0) {
+                    if (!playedSwFallback && entry.getSoundEvents("SHOOT").isEmpty() && entry.getSoundEvents("ENABLE").isEmpty() && entry.getSoundEvents("BEAM_AMBIENT").isEmpty() && player.tickCount % 12 == 0) {
                         sl.playSound(null, player.blockPosition(), ModSounds.ABILITY_SONIC_WAVE.get(), SoundSource.PLAYERS, 0.85F, 1.15F);
                         playedSwFallback = true;
                     }
@@ -2367,6 +2399,9 @@ public class HeroPowerEngine {
                     boolean prev = data.getBool("fiskheroes:punchmode");
                     boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
                     data.setBool("fiskheroes:punchmode", next);
+                    if (prev != next) {
+                        ModNetworking.dispatchModifierSound(player, cp, next ? "ENABLE" : "DISABLE", false);
+                    }
                 }
             }
             case "HEAT_VISION" -> {
@@ -2376,7 +2411,7 @@ public class HeroPowerEngine {
                     boolean next = e.getBoolean("isToggle", false) ? (pressed ? !prev : prev) : pressed;
                     data.setBool("fiskheroes:heat_vision", next);
                     if (prev != next) {
-                        ModNetworking.dispatchModifierSound(player, e, next ? "ENABLE" : "DISABLE", next);
+                        ModNetworking.dispatchModifierSound(player, e, next ? "SHOOT" : "SHOOT_STOP", next);
                         if (next) ModNetworking.dispatchModifierSound(player, e, "BEAM_AMBIENT", true);
                     }
                 }
@@ -2388,7 +2423,7 @@ public class HeroPowerEngine {
                     boolean next = e.getBoolean("isToggle", false) ? (pressed ? !prev : prev) : pressed;
                     data.setBool("fiskheroes:energy_projection", next);
                     if (prev != next) {
-                        ModNetworking.dispatchModifierSound(player, e, next ? "ENABLE" : "DISABLE", next);
+                        ModNetworking.dispatchModifierSound(player, e, next ? "SHOOT" : "SHOOT_STOP", next);
                         if (next) ModNetworking.dispatchModifierSound(player, e, "BEAM_AMBIENT", true);
                     }
                 }
@@ -2412,7 +2447,11 @@ public class HeroPowerEngine {
                 if (em != null) {
                     boolean isToggle = em.getBoolean("isToggle", false);
                     boolean prev = data.getBool("fiskheroes:energy_charging");
-                    data.setBool("fiskheroes:energy_charging", isToggle ? (pressed ? !prev : prev) : pressed);
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    data.setBool("fiskheroes:energy_charging", next);
+                    if (!prev && next) {
+                        ModNetworking.dispatchModifierSound(player, em, "CHARGE", false);
+                    }
                 }
             }
             case "CHARGE_ICE" -> {
@@ -2420,7 +2459,11 @@ public class HeroPowerEngine {
                 if (cm != null) {
                     boolean isToggle = cm.getBoolean("isToggle", false);
                     boolean prev = data.getBool("fiskheroes:cryo_charging");
-                    data.setBool("fiskheroes:cryo_charging", isToggle ? (pressed ? !prev : prev) : pressed);
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    data.setBool("fiskheroes:cryo_charging", next);
+                    if (!prev && next) {
+                        ModNetworking.dispatchModifierSound(player, cm, "CHARGE", false);
+                    }
                 }
             }
             case "SONIC_WAVES" -> {
@@ -2431,7 +2474,10 @@ public class HeroPowerEngine {
                     boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
                     data.setBool("fiskheroes:sonic_waves", next);
                     if (prev != next) {
-                        ModNetworking.dispatchModifierSound(player, sw, next ? "ENABLE" : "DISABLE", next);
+                        if (!ModNetworking.dispatchModifierSound(player, sw, next ? "SHOOT" : "SHOOT_STOP", next)) {
+                            ModNetworking.dispatchModifierSound(player, sw, next ? "ENABLE" : "DISABLE", next);
+                        }
+                        if (next) ModNetworking.dispatchModifierSound(player, sw, "BEAM_AMBIENT", true);
                     }
                 }
             }
@@ -2445,7 +2491,11 @@ public class HeroPowerEngine {
                 if (gm != null) {
                     boolean isToggle = gm.getBoolean("isToggle", false);
                     boolean prev = data.getBool("fiskheroes:gravity_manip");
-                    data.setBool("fiskheroes:gravity_manip", isToggle ? (pressed ? !prev : prev) : pressed);
+                    boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
+                    data.setBool("fiskheroes:gravity_manip", next);
+                    if (prev != next) {
+                        ModNetworking.dispatchModifierSound(player, gm, next ? "ENABLE" : "DISABLE", false);
+                    }
                 }
             }
             case "AIM" -> {
@@ -2454,6 +2504,10 @@ public class HeroPowerEngine {
                 data.setBool("fiskheroes:aiming", pressed);
                 if (prev != pressed) {
                     ModNetworking.dispatchHeroSound(player, hero, pressed ? "AIM_START" : "AIM_STOP");
+                    ModifierEntry fb = hero.getEnabledModifier(player, Modifier.FLAME_BLAST);
+                    if (fb != null) {
+                        ModNetworking.dispatchModifierSound(player, fb, pressed ? "SHOOT" : "SHOOT_STOP", pressed);
+                    }
                 }
             }
             case "UTILITY_BELT" -> {
@@ -2484,6 +2538,7 @@ public class HeroPowerEngine {
                     boolean next = isToggle ? (pressed ? !prev : prev) : pressed;
                     if (prev != next) {
                         data.setBool("fiskheroes:web_swinging", next);
+                        ModNetworking.dispatchModifierSound(player, ws, next ? "ENABLE" : "DISABLE", false);
                         if (!next) {
                             EntityWebRope active = EntityWebRope.findActiveForPlayer(player);
                             if (active != null) {
@@ -3119,7 +3174,9 @@ public class HeroPowerEngine {
             e.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, Math.min(duration, 140), 0));
             e.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, Math.min(duration, 100), 1));
         }
-        if (sdMod == null || !ModNetworking.dispatchModifierSound(player, sdMod, "FORM", false)) {
+        boolean playedDome = sdMod != null && (ModNetworking.dispatchModifierSound(player, sdMod, "CAST", false)
+                | ModNetworking.dispatchModifierSound(player, sdMod, "FORM", false));
+        if (!playedDome) {
             level.playSound(null, player.blockPosition(), SoundEvents.ENDERMAN_STARE, SoundSource.PLAYERS, 0.8F, 0.6F);
         }
     }

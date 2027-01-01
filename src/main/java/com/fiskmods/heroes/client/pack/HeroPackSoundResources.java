@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -32,6 +33,8 @@ import java.util.zip.ZipFile;
  */
 public class HeroPackSoundResources implements PackResources {
     private static final Gson GSON = new GsonBuilder().create();
+    private static final Pattern MULTI_COMMA = Pattern.compile(",\\s*,+");
+    private static final Pattern TRAILING_COMMA = Pattern.compile(",(\\s*[}\\]])");
 
     private final PackLocationInfo locationInfo;
     private final String domain;
@@ -106,6 +109,8 @@ public class HeroPackSoundResources implements PackResources {
             if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF') {
                 stripped = stripped.substring(1);
             }
+            stripped = MULTI_COMMA.matcher(stripped).replaceAll(",");
+            stripped = TRAILING_COMMA.matcher(stripped).replaceAll("$1");
             JsonReader jr = new JsonReader(new StringReader(stripped));
             jr.setLenient(true);
             JsonElement rootEl = JsonParser.parseReader(jr);
@@ -114,18 +119,25 @@ public class HeroPackSoundResources implements PackResources {
             for (Map.Entry<String, JsonElement> e : rootEl.getAsJsonObject().entrySet()) {
                 if (e.getKey() == null || !e.getValue().isJsonObject()) continue;
                 String eventKey = e.getKey().trim().toLowerCase(Locale.ROOT);
+                if (!ResourceLocation.isValidPath(eventKey)) continue;
                 JsonObject evObj = e.getValue().getAsJsonObject().deepCopy();
                 if (evObj.has("sounds") && evObj.get("sounds").isJsonArray()) {
                     JsonArray rewrittenSounds = new JsonArray();
                     for (JsonElement se : evObj.getAsJsonArray("sounds")) {
                         if (se.isJsonPrimitive() && se.getAsJsonPrimitive().isString()) {
-                            rewrittenSounds.add(rewriteSoundPath(ns, se.getAsString()));
+                            String rewritten = rewriteSoundPath(ns, se.getAsString());
+                            if (ResourceLocation.tryParse(rewritten) != null) {
+                                rewrittenSounds.add(rewritten);
+                            }
                         } else if (se.isJsonObject()) {
                             JsonObject so = se.getAsJsonObject().deepCopy();
                             if (so.has("name") && so.get("name").isJsonPrimitive()) {
-                                so.addProperty("name", rewriteSoundPath(ns, so.get("name").getAsString()));
+                                String rewritten = rewriteSoundPath(ns, so.get("name").getAsString());
+                                if (ResourceLocation.tryParse(rewritten) != null) {
+                                    so.addProperty("name", rewritten);
+                                    rewrittenSounds.add(so);
+                                }
                             }
-                            rewrittenSounds.add(so);
                         }
                     }
                     evObj.add("sounds", rewrittenSounds);

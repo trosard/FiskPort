@@ -3,6 +3,7 @@ package com.fiskmods.heroes.client.sound;
 import com.fiskmods.heroes.FiskHeroes;
 import com.fiskmods.heroes.common.data.HeroEntityData;
 import com.fiskmods.heroes.common.data.ModAttachments;
+import com.fiskmods.heroes.common.sound.ModSounds;
 import com.fiskmods.heroes.pack.HeroPackResourceIndex;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.fiskmods.heroes.pack.js.JSExecutor;
@@ -127,7 +128,14 @@ public enum HeroSoundRegistry {
                     if (sound == null || sound.isEmpty() || "none".equals(sound)) {
                         continue;
                     }
-                    sound = FiskHeroes.namespace(sound.toLowerCase(Locale.ROOT));
+                    String soundLower = sound.trim().toLowerCase(Locale.ROOT);
+                    if (!soundLower.contains(":")) {
+                        int colon = key.indexOf(':');
+                        String ownerDomain = colon > 0 ? key.substring(0, colon) : FiskHeroes.MODID;
+                        sound = ModSounds.resolveSoundId(ownerDomain + ":" + soundLower);
+                    } else {
+                        sound = ModSounds.resolveSoundId(soundLower);
+                    }
 
                     boolean loop = getBool(merged, "loop", false);
                     boolean scale = getBool(merged, "scale", true);
@@ -224,12 +232,13 @@ public enum HeroSoundRegistry {
                 }
                 String expr = sanitizeConditionExpr(s);
                 try {
-                    CompiledScript cs = JSExecutor.compile("function _c(entity){return !!( " + expr + " );} _c;");
+                    CompiledScript cs = JSExecutor.compile("function _c(entity, context){return !!( " + expr + " );} _c;");
                     Object fnObj = cs.eval(JSExecutor.createBindings());
                     if (fnObj instanceof JSObject fn && fn.isFunction()) {
                         return e -> {
                             try {
-                                Object r = fn.call(null, JSEntity.wrap(e));
+                                JSEntity jsE = JSEntity.wrap(e);
+                                Object r = fn.call(null, jsE, jsE);
                                 return r instanceof Boolean b && b;
                             } catch (Throwable ignored) {
                                 return false;
@@ -277,12 +286,13 @@ public enum HeroSoundRegistry {
                 }
                 String expr = sanitizeFloatExpr(s);
                 try {
-                    CompiledScript cs = JSExecutor.compile("function _f(entity){return +( " + expr + " );} _f;");
+                    CompiledScript cs = JSExecutor.compile("function _f(entity, context){return +( " + expr + " );} _f;");
                     Object fnObj = cs.eval(JSExecutor.createBindings());
                     if (fnObj instanceof JSObject fn && fn.isFunction()) {
                         return e -> {
                             try {
-                                Object r = fn.call(null, JSEntity.wrap(e));
+                                JSEntity jsE = JSEntity.wrap(e);
+                                Object r = fn.call(null, jsE, jsE);
                                 if (r instanceof Number n) {
                                     float fv = n.floatValue();
                                     return Float.isFinite(fv) ? fv : def;

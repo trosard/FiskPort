@@ -81,13 +81,83 @@ public class ModSounds {
         return holder;
     }
 
+    private static final Map<String, String> LEGACY_SOUND_ALIASES = Map.ofEntries(
+            // 1.7.10 Vanilla Minecraft sound names -> 1.21.1 equivalents
+            Map.entry("minecraft:random.orb", "minecraft:entity.experience_orb.pickup"),
+            Map.entry("minecraft:random.fizz", "minecraft:block.fire.extinguish"),
+            Map.entry("minecraft:random.explode", "minecraft:entity.generic.explode"),
+            Map.entry("minecraft:random.pop", "minecraft:entity.item.pickup"),
+            Map.entry("minecraft:random.anvil_land", "minecraft:block.anvil.land"),
+            Map.entry("minecraft:random.anvil_use", "minecraft:block.anvil.use"),
+            Map.entry("minecraft:random.anvil_break", "minecraft:block.anvil.destroy"),
+            Map.entry("minecraft:random.bow", "minecraft:entity.arrow.shoot"),
+            Map.entry("minecraft:random.bowhit", "minecraft:entity.arrow.hit"),
+            Map.entry("minecraft:random.click", "minecraft:ui.button.click"),
+            Map.entry("minecraft:random.break", "minecraft:entity.item.break"),
+            Map.entry("minecraft:random.burp", "minecraft:entity.player.burp"),
+            Map.entry("minecraft:random.drink", "minecraft:entity.generic.drink"),
+            Map.entry("minecraft:random.eat", "minecraft:entity.generic.eat"),
+            Map.entry("minecraft:random.glass", "minecraft:block.glass.break"),
+            Map.entry("minecraft:random.levelup", "minecraft:entity.player.levelup"),
+            Map.entry("minecraft:random.splash", "minecraft:entity.generic.splash"),
+            Map.entry("minecraft:random.successful_hit", "minecraft:entity.arrow.hit_player"),
+            Map.entry("minecraft:creeper.primed", "minecraft:entity.creeper.primed"),
+            Map.entry("minecraft:mob.endermen.portal", "minecraft:entity.enderman.teleport"),
+            Map.entry("minecraft:mob.endermen.stare", "minecraft:entity.enderman.stare"),
+            Map.entry("minecraft:mob.endermen.scream", "minecraft:entity.enderman.scream"),
+            Map.entry("minecraft:mob.blaze.shoot", "minecraft:entity.blaze.shoot"),
+            Map.entry("minecraft:mob.ghast.fireball", "minecraft:entity.ghast.shoot"),
+            Map.entry("minecraft:mob.wither.shoot", "minecraft:entity.wither.shoot"),
+            Map.entry("minecraft:mob.wither.spawn", "minecraft:entity.wither.spawn"),
+            Map.entry("minecraft:mob.enderdragon.growl", "minecraft:entity.ender_dragon.growl"),
+            Map.entry("minecraft:mob.irongolem.hit", "minecraft:entity.iron_golem.hurt"),
+            Map.entry("minecraft:mob.irongolem.throw", "minecraft:entity.iron_golem.attack"),
+            Map.entry("minecraft:ambient.weather.thunder", "minecraft:entity.lightning_bolt.thunder"),
+            Map.entry("minecraft:fire.fire", "minecraft:block.fire.ambient"),
+            Map.entry("minecraft:fire.ignite", "minecraft:item.flintandsteel.use"),
+            Map.entry("minecraft:liquid.lava", "minecraft:block.lava.ambient"),
+            Map.entry("minecraft:liquid.lavapop", "minecraft:block.lava.pop"),
+            Map.entry("minecraft:liquid.water", "minecraft:block.water.ambient"),
+            Map.entry("minecraft:portal.portal", "minecraft:block.portal.ambient"),
+            Map.entry("minecraft:portal.travel", "minecraft:block.portal.travel"),
+            Map.entry("minecraft:portal.trigger", "minecraft:block.portal.trigger"),
+            Map.entry("minecraft:fireworks.launch", "minecraft:entity.firework_rocket.launch"),
+            Map.entry("minecraft:fireworks.blast", "minecraft:entity.firework_rocket.blast"),
+            Map.entry("minecraft:fireworks.largeblast", "minecraft:entity.firework_rocket.large_blast"),
+            Map.entry("minecraft:note.pling", "minecraft:block.note_block.pling"),
+            Map.entry("minecraft:note.harp", "minecraft:block.note_block.harp"),
+            Map.entry("minecraft:note.bass", "minecraft:block.note_block.bass"),
+            // Known HeroPack legacy sound aliases
+            Map.entry("fiskheroes:modifier.flight.impact.mob", "fiskheroes:modifier.flight.impact.entity"),
+            Map.entry("tgheroes:suit.giant_land", "tgheroes:giant_land")
+    );
+
+    public static String resolveSoundId(String soundId) {
+        if (soundId == null || soundId.isBlank()) {
+            return "fiskheroes:none";
+        }
+        String lower = soundId.trim().toLowerCase(Locale.ROOT);
+        if (!lower.contains(":")) {
+            String mcAlias = LEGACY_SOUND_ALIASES.get("minecraft:" + lower);
+            if (mcAlias != null) {
+                return mcAlias;
+            }
+            lower = FiskHeroes.namespace(lower);
+        }
+        return LEGACY_SOUND_ALIASES.getOrDefault(lower, lower);
+    }
+
     public static SoundEvent getOrCreateVariable(String soundId) {
-        String namespaced = FiskHeroes.namespace(soundId).toLowerCase(Locale.ROOT);
-        DeferredHolder<SoundEvent, SoundEvent> holder = BY_NAME.get(namespaced);
+        String resolved = resolveSoundId(soundId);
+        DeferredHolder<SoundEvent, SoundEvent> holder = BY_NAME.get(resolved);
         if (holder != null && holder.isBound()) {
             return holder.get();
         }
-        return SoundEvent.createVariableRangeEvent(ResourceLocation.parse(namespaced));
+        ResourceLocation rl = ResourceLocation.tryParse(resolved);
+        if (rl == null) {
+            rl = FiskHeroes.id("none");
+        }
+        return SoundEvent.createVariableRangeEvent(rl);
     }
 
     public static void register(IEventBus modBus) {

@@ -96,10 +96,57 @@ public class R37IconsSkinSoundsTest {
     void testHeroPackSoundReposDiscovered() {
         List<HeroPackSoundManager.SoundRepoSpec> repos =
                 HeroPackSoundManager.parseSoundRepos(HeroPackResourceIndex.INSTANCE.getExternalPacks());
-        assertTrue(repos.size() >= 6, "Expected >= 6 external HeroPack GitHub sound repos, got: " + repos);
+        assertEquals(11, repos.size(), "Expected all 11 external HeroPack GitHub sound repos, got: " + repos);
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("jmctheroes") && r.version() == 0));
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("sind") && r.version() == 18));
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("secretheroes") && r.version() == 5));
+        assertTrue(repos.stream().anyMatch(r -> r.domain().equals("dhhp") && r.version() == 1));
+        assertTrue(repos.stream().anyMatch(r -> r.domain().equals("nameless") && r.version() == 2));
+        assertTrue(repos.stream().anyMatch(r -> r.domain().equals("pwt") && r.version() == 0));
+        assertTrue(repos.stream().anyMatch(r -> r.domain().equals("tgheroes") && r.version() == 0));
+        assertTrue(repos.stream().anyMatch(r -> r.domain().equals("tmf") && r.version() == 12));
+    }
+
+    @Test
+    void testLegacy1710SoundIdRemappingAndDomainFallback() {
+        assertEquals("minecraft:entity.experience_orb.pickup",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("minecraft:random.orb"));
+        assertEquals("minecraft:block.fire.extinguish",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("minecraft:random.fizz"));
+        assertEquals("minecraft:entity.generic.explode",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("random.explode"));
+        assertEquals("minecraft:entity.enderman.stare",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("minecraft:mob.endermen.stare"));
+        assertEquals("fiskheroes:modifier.flight.impact.entity",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("fiskheroes:modifier.flight.impact.mob"));
+        assertEquals("tgheroes:giant_land",
+                com.fiskmods.heroes.common.sound.ModSounds.resolveSoundId("tgheroes:suit.giant_land"));
+
+        // Un-namespaced "sound" in external pack events/sounds/*.json resolves to its own domain
+        HeroSoundRegistry.SoundSpec quasarStop = HeroSoundRegistry.INSTANCE.get("nameless:quasar_beam_stop");
+        assertNotNull(quasarStop);
+        assertEquals("nameless:quasar_beam_stop", quasarStop.sound);
+        HeroSoundRegistry.SoundSpec robinOpen = HeroSoundRegistry.INSTANCE.get("nameless:robin_hood_open");
+        assertNotNull(robinOpen);
+        assertEquals("nameless:suit.robin.maskopen", robinOpen.sound);
+
+        // Lenient trailing comma & invalid-char filtering in sounds.json rewriter
+        String messy = """
+                {
+                  "valid.event": {
+                    "sounds": ["ok_sound", "bad sound!",],
+                  },
+                  "bad event key!": {
+                    "sounds": ["ignored"]
+                  },
+                }
+                """;
+        JsonObject cleaned = JsonParser.parseString(
+                HeroPackSoundResources.rewriteSoundsJsonFor1211("testpack", messy)).getAsJsonObject();
+        assertTrue(cleaned.has("valid.event"));
+        assertFalse(cleaned.has("bad event key!"));
+        assertEquals(1, cleaned.getAsJsonObject("valid.event").getAsJsonArray("sounds").size());
+        assertEquals("testpack:ok_sound", cleaned.getAsJsonObject("valid.event").getAsJsonArray("sounds").get(0).getAsString());
     }
 
     @Test
