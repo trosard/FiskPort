@@ -9,6 +9,7 @@
   "client": [
     "client.HumanoidModelMixin",
     "client.HumanoidArmorLayerMixin",
+    "client.ItemInHandLayerMixin",
     "client.LivingEntityRendererMixin",
     "client.PlayerRendererMixin",
     "client.CapeLayerMixin",

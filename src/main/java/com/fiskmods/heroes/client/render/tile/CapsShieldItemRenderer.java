@@ -25,6 +25,8 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -42,6 +44,15 @@ import java.util.List;
 public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
     public static final CapsShieldItemRenderer INSTANCE = new CapsShieldItemRenderer();
     public static final ResourceLocation TEXTURE = FiskHeroes.id("textures/models/captain_americas_shield.png");
+
+    /**
+     * Authoritative third-person blocking arm pose (radians), shared between {@code HumanoidModelMixin}
+     * and {@link #renderByItem} so the shield aligns squarely upright in front of the player's chest.
+     */
+    public static final float BLOCK_ARM_X_ROT = -1.35F;
+    public static final float BLOCK_ARM_Y_ROT_ABS = 0.80F;
+    private static final float BLOCK_ARM_X_DEG = (float) Math.toDegrees(-BLOCK_ARM_X_ROT);
+    private static final float BLOCK_ARM_Y_DEG = (float) Math.toDegrees(BLOCK_ARM_Y_ROT_ABS);
 
     private static final float PIXEL_SCALE = 0.0625F;
     private static final float DISC_SCALE = 3.0874999F;
@@ -229,9 +240,15 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
         Minecraft mc = Minecraft.getInstance();
         boolean isFirstPerson = ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
                 || ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND;
-        Player player = isFirstPerson ? mc.player : null;
+        boolean isThirdPerson = ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
+        LivingEntity holder = isFirstPerson ? mc.player : CURRENT_HOLDER.get();
+        if (holder == null && isThirdPerson && mc.player != null
+                && (mc.player.getMainHandItem() == stack || mc.player.getOffhandItem() == stack)) {
+            holder = mc.player;
+        }
         float partialTick = mc.getTimer().getGameTimeDeltaPartialTick(false);
-        boolean blocking = player != null && player.isUsingItem() && player.getUseItem() == stack;
+        boolean blocking = isBlockingWithStack(holder, stack, ctx);
         int light = (ctx == ItemDisplayContext.GUI) ? LightTexture.FULL_BRIGHT : packedLight;
 
         poseStack.pushPose();
@@ -239,11 +256,11 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
         switch (ctx) {
             case FIRST_PERSON_RIGHT_HAND, FIRST_PERSON_LEFT_HAND -> {
                 float m = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND ? -1.0F : 1.0F;
-                float swing = player != null ? Mth.sin(player.getAttackAnim(partialTick) * (float) Math.PI) : 0.0F;
+                float swing = holder != null ? Mth.sin(holder.getAttackAnim(partialTick) * (float) Math.PI) : 0.0F;
                 if (blocking) {
-                    poseStack.translate(m * -0.22F, 0.08F, -0.08F);
-                    poseStack.mulPose(Axis.YP.rotationDegrees(m * 12.0F));
-                    poseStack.mulPose(Axis.XP.rotationDegrees(85.0F));
+                    poseStack.translate(m * -0.28F, 0.14F, -0.04F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(m * 14.0F));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(82.0F));
                 } else {
                     poseStack.translate(m * (0.14F - 0.15F * swing), -0.10F + 0.12F * swing, -0.14F - 0.25F * swing);
                     poseStack.mulPose(Axis.YP.rotationDegrees(m * (-32.0F - 15.0F * swing)));
@@ -254,10 +271,17 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
             case THIRD_PERSON_RIGHT_HAND, THIRD_PERSON_LEFT_HAND -> {
                 float m = ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND ? -1.0F : 1.0F;
                 if (blocking) {
-                    poseStack.translate(m * -0.06F, 0.06F, -0.12F);
-                    poseStack.mulPose(Axis.ZP.rotationDegrees(m * 170.0F));
-                    poseStack.mulPose(Axis.XP.rotationDegrees(-12.0F));
+                    // Undo ItemInHandLayer rotation (XP(-90) * YP(180)) back to Arm Model Space
                     poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(90.0F));
+                    // Undo the blocking arm pose (RY(-0.80*m) * RX(-1.35)) back to Player Body Space
+                    // (+X = player left, +Y = down, -Z = forward)
+                    poseStack.mulPose(Axis.XP.rotationDegrees(BLOCK_ARM_X_DEG));
+                    poseStack.mulPose(Axis.YP.rotationDegrees(BLOCK_ARM_Y_DEG * m));
+                    // Center squarely in front of chest/shoulders with star upright and facing straight forward
+                    poseStack.translate(-0.10F * m, 0.18F, -0.02F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(-8.0F * m));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(84.0F));
                 } else {
                     poseStack.translate(m * 0.08F, -0.04F, -0.08F);
                     poseStack.mulPose(Axis.ZP.rotationDegrees(m * 105.0F));
@@ -274,10 +298,28 @@ public class CapsShieldItemRenderer extends BlockEntityWithoutLevelRenderer {
             }
         }
 
-        boolean showArmStraps = (ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
-                || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND) && !blocking;
-        renderShieldModel(stack, poseStack, buffer, light, OverlayTexture.NO_OVERLAY, showArmStraps, ctx);
+        boolean showArmStraps = isThirdPerson && !blocking;
+        renderShieldModel(stack, poseStack, buffer, light, OverlayTexture.NO_OVERLAY, showArmStraps, ctx, holder);
         poseStack.popPose();
+    }
+
+    public static boolean isBlockingWithStack(LivingEntity holder, ItemStack stack, ItemDisplayContext ctx) {
+        if (holder == null || stack == null || stack.isEmpty() || !holder.isUsingItem()) {
+            return false;
+        }
+        boolean handIsRight = ctx == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+        boolean handIsLeft = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND
+                || ctx == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
+        if (handIsRight || handIsLeft) {
+            HumanoidArm useArm = holder.getUsedItemHand() == InteractionHand.MAIN_HAND
+                    ? holder.getMainArm()
+                    : holder.getMainArm().getOpposite();
+            if (handIsRight && useArm != HumanoidArm.RIGHT) return false;
+            if (handIsLeft && useArm != HumanoidArm.LEFT) return false;
+        }
+        ItemStack useItem = holder.getUseItem();
+        return useItem == stack || (!useItem.isEmpty() && ItemStack.isSameItemSameComponents(useItem, stack));
     }
 
     public static void renderShieldModel(ItemStack stack, PoseStack poseStack, MultiBufferSource buffer,

@@ -268,4 +268,67 @@ public class R44ParityAuditFixesTest {
         assertTrue(decoded.suitIds().isEmpty(), "Negative VarInt count must clamp to 0");
         assertTrue(decoded.mainHand());
     }
+
+    @Test
+    void testMoonEarthTeleportDirectionAlignment() {
+        // Earth in MoonEffects sky sits at yaw=0 deg (South), pitch=-20 deg
+        assertTrue(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtEarthFromMoon(0.0F, -20.0F));
+        assertTrue(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtEarthFromMoon(360.0F, -20.0F));
+        assertTrue(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtEarthFromMoon(-8.0F, -25.0F));
+        // Looking straight up (where midnight Moon would be) must NOT trigger return to Earth
+        assertFalse(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtEarthFromMoon(0.0F, -85.0F));
+        // Looking opposite direction (North) must NOT trigger return to Earth
+        assertFalse(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtEarthFromMoon(180.0F, -20.0F));
+
+        // Earth direction vector must align with yaw=0, pitch=-20
+        net.minecraft.world.phys.Vec3 earthDir = com.fiskmods.heroes.common.event.HeroPowerEngine.getMoonSkyEarthDirection();
+        assertEquals(0.0, earthDir.x, 1e-6);
+        assertEquals(Math.sin(Math.toRadians(20.0)), earthDir.y, 1e-6);
+        assertEquals(Math.cos(Math.toRadians(20.0)), earthDir.z, 1e-6);
+
+        // Overworld Moon at midnight (timeOfDay=0.5) is directly overhead (0, 1, 0)
+        assertTrue(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtMoonInOverworld(
+                new net.minecraft.world.phys.Vec3(0.0, 1.0, 0.0), 0.5F));
+        // Overworld Moon at noon (timeOfDay=0.0) is below the horizon
+        assertFalse(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtMoonInOverworld(
+                new net.minecraft.world.phys.Vec3(0.0, 1.0, 0.0), 0.0F));
+        // Early evening (timeOfDay=0.30): Moon is in the East (+X), not overhead
+        net.minecraft.world.phys.Vec3 eveningMoon = com.fiskmods.heroes.common.event.HeroPowerEngine.getOverworldMoonDirection(0.30F);
+        assertTrue(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtMoonInOverworld(eveningMoon, 0.30F));
+        assertFalse(com.fiskmods.heroes.common.event.HeroPowerEngine.isLookingAtMoonInOverworld(
+                new net.minecraft.world.phys.Vec3(0.0, 1.0, 0.0), 0.30F));
+    }
+
+    @Test
+    void testResolveOpacityRespectsConditionFuncForHulkbuster() throws IOException {
+        Path specPath = Path.of("src/main/java/com/fiskmods/heroes/client/render/hero/HeroRendererSpec.java");
+        if (!Files.exists(specPath)) {
+            specPath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/client/render/hero/HeroRendererSpec.java");
+        }
+        String src = Files.readString(specPath, StandardCharsets.UTF_8);
+        int idx = src.indexOf("public float resolveOpacity(LivingEntity entity, String renderLayer, float fallback)");
+        assertTrue(idx > 0);
+        String body = src.substring(idx, Math.min(src.length(), idx + 1200));
+        assertTrue(body.contains("prop.conditionFunc"),
+                "HeroRendererSpec.resolveOpacity must evaluate prop.conditionFunc so inactive opacity props (e.g. Hulkbuster human form) do not hide the player");
+    }
+
+    @Test
+    void testCapsShieldThirdPersonBlockingWired() throws IOException {
+        Path rendererPath = Path.of("src/main/java/com/fiskmods/heroes/client/render/tile/CapsShieldItemRenderer.java");
+        if (!Files.exists(rendererPath)) {
+            rendererPath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/client/render/tile/CapsShieldItemRenderer.java");
+        }
+        String src = Files.readString(rendererPath, StandardCharsets.UTF_8);
+        assertFalse(src.contains("Player player = isFirstPerson ? mc.player : null;"),
+                "CapsShieldItemRenderer must resolve third-person holder instead of nulling player outside first person");
+        assertTrue(src.contains("CURRENT_HOLDER.get()"),
+                "CapsShieldItemRenderer must read CURRENT_HOLDER for third-person blocking and livery");
+
+        Path mixinPath = Path.of("src/main/java/com/fiskmods/heroes/mixin/client/ItemInHandLayerMixin.java");
+        if (!Files.exists(mixinPath)) {
+            mixinPath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/mixin/client/ItemInHandLayerMixin.java");
+        }
+        assertTrue(Files.exists(mixinPath), "ItemInHandLayerMixin must exist to bind CURRENT_HOLDER in third person");
+    }
 }

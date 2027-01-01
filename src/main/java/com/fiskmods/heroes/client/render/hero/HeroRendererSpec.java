@@ -707,6 +707,17 @@ public class HeroRendererSpec {
         float result = fallback;
         boolean found = false;
         for (JSRendererProxies.JSProperty prop : props) {
+            if (prop.conditionFunc != null) {
+                if (jsEnt == null) continue;
+                try {
+                    Object cond = prop.conditionFunc.call(null, jsEnt);
+                    boolean active = Boolean.TRUE.equals(cond)
+                            || (cond instanceof Number cn && cn.doubleValue() != 0.0 && !Double.isNaN(cn.doubleValue()));
+                    if (!active) continue;
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
             if (prop.opacityFunc != null && jsEnt != null) {
                 try {
                     Object res = prop.opacityFunc.call(null, jsEnt, layer);

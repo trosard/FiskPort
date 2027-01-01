@@ -3493,33 +3493,83 @@ public class HeroPowerEngine {
         }
     }
 
-    private static boolean isLookingAtMoon(ServerPlayer player) {
-        if (player.level().dimension() == ModDimensions.MOON) {
-            return player.getXRot() < -65.0F;
+    /**
+     * Unit world-space direction to the Vanilla Moon in the Overworld sky for a given {@code timeOfDay}
+     * ({@code 0.0}=noon, {@code 0.25}=sunset East, {@code 0.5}=midnight zenith, {@code 0.75}=sunrise West).
+     * Matches Vanilla {@code LevelRenderer.renderSky}: {@code YP(-90) * XP(timeOfDay * 360)} applied to {@code (0, -1, 0)}.
+     */
+    public static Vec3 getOverworldMoonDirection(float timeOfDay) {
+        double angle = timeOfDay * Math.PI * 2.0;
+        return new Vec3(Math.sin(angle), -Math.cos(angle), 0.0);
+    }
+
+    /**
+     * Unit world-space direction to Earth in The Moon sky rendered by {@code ModDimensionEffects.MoonEffects}.
+     * {@code MoonEffects} rotates {@code (0, -100, 0)} by {@code Axis.XP(250 deg)} -> {@code (0, +sin(20 deg), +cos(20 deg))}
+     * (due South, {@code yaw = 0 deg}, {@code pitch = -20 deg}).
+     */
+    public static Vec3 getMoonSkyEarthDirection() {
+        double rad = Math.toRadians(20.0);
+        return new Vec3(0.0, Math.sin(rad), Math.cos(rad));
+    }
+
+    /**
+     * Exact 1:1 port of 1.7.10 {@code KeyPressTeleport} Moon -> Overworld check: Earth sits at
+     * {@code yaw = 0 deg, pitch = -20 deg} with angular half-width ~8.5 deg (accepted within ±11 deg).
+     */
+    public static boolean isLookingAtEarthFromMoon(float yRot, float xRot) {
+        float yaw = Mth.wrapDegrees(yRot);
+        float pitch = Mth.wrapDegrees(xRot);
+        return yaw > -11.0F && yaw < 11.0F && pitch > -31.0F && pitch < -9.0F;
+    }
+
+    /**
+     * Checks whether {@code lookAngle} points directly at the Overworld Moon (above the horizon, within a 10 deg cone).
+     */
+    public static boolean isLookingAtMoonInOverworld(Vec3 lookAngle, float timeOfDay) {
+        Vec3 moonDir = getOverworldMoonDirection(timeOfDay);
+        if (moonDir.y <= 0.05) {
+            return false;
         }
+        return lookAngle.normalize().dot(moonDir) >= Math.cos(Math.toRadians(10.0));
+    }
+
+    private static boolean isLookingAtMoon(ServerPlayer player) {
         Level level = player.level();
-        if (!level.isNight()) return false;
+        if (level.dimension() == ModDimensions.MOON) {
+            return isLookingAtEarthFromMoon(player.getYRot(), player.getXRot());
+        }
+        if (!level.dimensionType().natural()) return false;
         if (!level.canSeeSky(player.blockPosition().above())) return false;
-        return player.getXRot() < -60.0F;
+        return isLookingAtMoonInOverworld(player.getLookAngle(), level.getTimeOfDay(1.0F));
     }
 
     private static void triggerTeleport(ServerPlayer player, Hero hero, HeroEntityData data) {
         ModifierEntry entry = hero.getEnabledModifier(player, Modifier.TELEPORTATION);
         if (entry == null || data.getCooldown("teleport") > 0 || data.getByte("fiskheroes:teleport_delay") > 0) return;
         data.setCooldown("teleport", 15);
-        if (entry.getBoolean("canReachMoon", false) && isLookingAtMoon(player)) {
-            var targetDim = player.level().dimension() == ModDimensions.MOON ? Level.OVERWORLD : ModDimensions.MOON;
-            if (ModDimensions.teleportToDimension(player, targetDim)) {
-                player.displayClientMessage(Component.literal(targetDim == ModDimensions.MOON
-                        ? "Teleported to The Moon!" : "Returned to the Overworld!").withStyle(ChatFormatting.AQUA), true);
-                return;
-            }
-        }
         ServerLevel level = player.serverLevel();
         double range = Math.min(128.0, entry.getFloat("range", 128.0F));
         Vec3 start = player.getEyePosition();
-        Vec3 end = start.add(player.getLookAngle().scale(range));
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(range));
         BlockHitResult bhr = level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (bhr.getType() == HitResult.Type.MISS && entry.getBoolean("canReachMoon", false) && isLookingAtMoon(player)) {
+            boolean skyClear = range >= 500.0 || level.clip(new ClipContext(
+                    start, start.add(look.scale(500.0)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+            )).getType() == HitResult.Type.MISS;
+            if (skyClear) {
+                var targetDim = player.level().dimension() == ModDimensions.MOON ? Level.OVERWORLD : ModDimensions.MOON;
+                if (ModDimensions.teleportToDimension(player, targetDim)) {
+                    if (!ModNetworking.dispatchModifierSound(player, entry, "TELEPORT", false)) {
+                        player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+                    }
+                    player.displayClientMessage(Component.literal(targetDim == ModDimensions.MOON
+                            ? "Teleported to The Moon!" : "Returned to the Overworld!").withStyle(ChatFormatting.AQUA), true);
+                    return;
+                }
+            }
+        }
         Vec3 dest = bhr.getType() != HitResult.Type.MISS
                 ? bhr.getLocation().add(Vec3.atLowerCornerOf(bhr.getDirection().getNormal()).scale(0.8))
                 : end;
