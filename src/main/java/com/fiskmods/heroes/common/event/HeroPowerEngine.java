@@ -103,7 +103,8 @@ public class HeroPowerEngine {
     private static final ResourceLocation ATTR_SCALE_REACH_B = FiskHeroes.id("suit_scale_block_reach");
     private static final ResourceLocation ATTR_SCALE_ATTACK = FiskHeroes.id("suit_scale_attack");
     private static final Map<UUID, Vec3> SERVER_PREV_POS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Vec3> ACTUAL_VELOCITIES = new ConcurrentHashMap<>();
+    private static final Map<UUID, Vec3> SERVER_ACTUAL_VELOCITIES = new ConcurrentHashMap<>();
+    private static final Map<UUID, Vec3> CLIENT_ACTUAL_VELOCITIES = new ConcurrentHashMap<>();
     private static final Map<UUID, Set<Integer>> HELD_SLOTS = new ConcurrentHashMap<>();
     private static final Map<UUID, Vec3> SPEED_DISINTEGRATION_PREV_POS = new WeakHashMap<>();
     private static final Map<UUID, Float> SPEED_DISINTEGRATION_DIST = new WeakHashMap<>();
@@ -111,7 +112,8 @@ public class HeroPowerEngine {
     public static void onPlayerLeave(UUID uuid) {
         if (uuid == null) return;
         SERVER_PREV_POS.remove(uuid);
-        ACTUAL_VELOCITIES.remove(uuid);
+        SERVER_ACTUAL_VELOCITIES.remove(uuid);
+        CLIENT_ACTUAL_VELOCITIES.remove(uuid);
         HELD_SLOTS.remove(uuid);
         SPEED_DISINTEGRATION_PREV_POS.remove(uuid);
         SPEED_DISINTEGRATION_DIST.remove(uuid);
@@ -119,7 +121,8 @@ public class HeroPowerEngine {
 
     public static Vec3 getActualVelocity(Entity entity) {
         if (entity == null) return Vec3.ZERO;
-        Vec3 cached = ACTUAL_VELOCITIES.get(entity.getUUID());
+        Map<UUID, Vec3> map = entity.level().isClientSide ? CLIENT_ACTUAL_VELOCITIES : SERVER_ACTUAL_VELOCITIES;
+        Vec3 cached = map.get(entity.getUUID());
         return cached != null ? cached : entity.getDeltaMovement();
     }
 
@@ -127,27 +130,27 @@ public class HeroPowerEngine {
         UUID uid = entity.getUUID();
         if (!server) {
             Vec3 dm = entity.getDeltaMovement();
-            ACTUAL_VELOCITIES.put(uid, dm);
+            CLIENT_ACTUAL_VELOCITIES.put(uid, dm);
             return dm;
         }
         Vec3 cur = entity.position();
         Vec3 prev = SERVER_PREV_POS.put(uid, cur);
         Vec3 dm = entity.getDeltaMovement();
         if (prev == null) {
-            ACTUAL_VELOCITIES.put(uid, dm);
+            SERVER_ACTUAL_VELOCITIES.put(uid, dm);
             return dm;
         }
         Vec3 diff = cur.subtract(prev);
         // Ignore teleports > 10 blocks
         if (diff.lengthSqr() > 100.0) {
-            ACTUAL_VELOCITIES.put(uid, dm);
+            SERVER_ACTUAL_VELOCITIES.put(uid, dm);
             return dm;
         }
         Vec3 result = dm;
         if (dm.horizontalDistanceSqr() < 1e-6 || diff.horizontalDistanceSqr() > dm.horizontalDistanceSqr()) {
             result = new Vec3(diff.x, Math.abs(dm.y) > 1e-6 ? dm.y : diff.y, diff.z);
         }
-        ACTUAL_VELOCITIES.put(uid, result);
+        SERVER_ACTUAL_VELOCITIES.put(uid, result);
         return result;
     }
 

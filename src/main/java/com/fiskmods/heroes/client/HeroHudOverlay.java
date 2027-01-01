@@ -59,10 +59,24 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
     private static final ResourceLocation HUD_ICONS = FiskHeroes.id("textures/gui/icons.png");
     private static final Map<ResourceLocation, Boolean> BAR_TEX_EXISTS_CACHE = new ConcurrentHashMap<>();
 
-    // 20-TPS animated HUD state matching 1.7.10 HudElementShieldIndicator
+    // 20-TPS animated HUD state matching 1.7.10 HudElementShieldIndicator & DataManager.getVelocity
     private static float shieldFade = 0.0F;
     private static float prevShieldFade = 0.0F;
+    private static double lastSpeedPosX = 0.0;
+    private static double lastSpeedPosY = 0.0;
+    private static double lastSpeedPosZ = 0.0;
+    private static int lastSpeedPlayerId = Integer.MIN_VALUE;
+    private static boolean hasLastSpeedPos = false;
+    private static double smoothedKmph = 0.0;
+    private static double prevSmoothedKmph = 0.0;
+    private static int zeroSpeedTicks = 0;
     private float gunCrosshairSpread = -3.0F;
+
+    /** Exact 1.7.10 {@code DataManager.getVelocity} conversion: blocks/tick * 20 ticks/s * 3.6 = blocks/tick * 72.0 km/h. */
+    public static double blocksPerTickToKmph(double blocksMoved) {
+        if (!Double.isFinite(blocksMoved) || blocksMoved <= 0.0) return 0.0;
+        return blocksMoved / 50.0 * 60.0 * 60.0;
+    }
 
     public static void clearPowerHudCache() {
         PowerHudRegistry.clearCache();
@@ -75,10 +89,54 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         if (player == null || mc.level == null) {
             shieldFade = 0.0F;
             prevShieldFade = 0.0F;
+            hasLastSpeedPos = false;
+            lastSpeedPlayerId = Integer.MIN_VALUE;
+            smoothedKmph = 0.0;
+            prevSmoothedKmph = 0.0;
+            zeroSpeedTicks = 0;
             PowerHudRegistry.resetAllStates();
             return;
         }
         if (mc.isPaused()) return;
+
+        // Tick exact client-side speedometer (1.7.10 DataManager.getVelocity using client position delta, immune to server-thread overwrite)
+        prevSmoothedKmph = smoothedKmph;
+        double px = player.getX();
+        double py = player.getY();
+        double pz = player.getZ();
+        if (!hasLastSpeedPos || lastSpeedPlayerId != player.getId()) {
+            lastSpeedPosX = px;
+            lastSpeedPosY = py;
+            lastSpeedPosZ = pz;
+            lastSpeedPlayerId = player.getId();
+            hasLastSpeedPos = true;
+            smoothedKmph = 0.0;
+            prevSmoothedKmph = 0.0;
+            zeroSpeedTicks = 0;
+        } else {
+            double dx = px - lastSpeedPosX;
+            double dy = py - lastSpeedPosY;
+            double dz = pz - lastSpeedPosZ;
+            lastSpeedPosX = px;
+            lastSpeedPosY = py;
+            lastSpeedPosZ = pz;
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // Ignore teleports (> 24 blocks in a single tick)
+            if (dist <= 24.0) {
+                if (dist < 1e-3) {
+                    zeroSpeedTicks++;
+                    if (zeroSpeedTicks >= 2) {
+                        smoothedKmph = 0.0;
+                    } else {
+                        smoothedKmph *= 0.4;
+                    }
+                } else {
+                    zeroSpeedTicks = 0;
+                    double instantKmph = blocksPerTickToKmph(dist);
+                    smoothedKmph = smoothedKmph < 0.5 ? instantKmph : (smoothedKmph * 0.65 + instantKmph * 0.35);
+                }
+            }
+        }
 
         // Tick PowerHud states (1.7.10 HudElementHotbar.updateTick -> PowerHud.onUpdate)
         HeroIteration iter = HeroTracker.iter(player);
@@ -667,10 +725,10 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         if (rows == 1) yPos += 4;
         yPos += 6;
 
-        // Live km/h readout + trail-colored speed gauge bar
-        double bps = HeroPowerEngine.getActualVelocity(player).horizontalDistance() * 20.0;
-        int kmph = (int) Math.round(bps * 3.6);
-        float topKmph = Math.max(40.0F, curSpeed * 32.0F);
+        // Live km/h readout + trail-colored speed gauge bar (exact 1.7.10 DataManager.getVelocity & SpeedsterHelper.getPlayerTopSpeed)
+        double interpKmph = Mth.lerp(partialTick, prevSmoothedKmph, smoothedKmph);
+        int kmph = (int) Math.round(Math.max(0.0, interpKmph));
+        float topKmph = Math.max(curSpeed * 50.0F, 20.0F);
         int gaugeW = Mth.clamp((int) (100.0F * (kmph / topKmph)), 0, 100);
         String velStr = kmph + " km/h";
         gui.drawString(font, velStr, screenW - 4 - font.width(velStr), yPos, 0xFFFFFFFF, true);

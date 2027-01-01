@@ -118,6 +118,22 @@ public class R44ParityAuditFixesTest {
     }
 
     @Test
+    void testSpeedometerKmphConversionAndSideSeparatedVelocityMaps() throws IOException {
+        assertEquals(72.0, com.fiskmods.heroes.client.HeroHudOverlay.blocksPerTickToKmph(1.0), 1e-6);
+        assertEquals(360.0, com.fiskmods.heroes.client.HeroHudOverlay.blocksPerTickToKmph(5.0), 1e-6);
+        assertEquals(0.0, com.fiskmods.heroes.client.HeroHudOverlay.blocksPerTickToKmph(-1.0), 1e-6);
+        assertEquals(0.0, com.fiskmods.heroes.client.HeroHudOverlay.blocksPerTickToKmph(Double.NaN), 1e-6);
+
+        Path enginePath = Path.of("src/main/java/com/fiskmods/heroes/common/event/HeroPowerEngine.java");
+        if (!Files.exists(enginePath)) {
+            enginePath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/common/event/HeroPowerEngine.java");
+        }
+        String src = Files.readString(enginePath, StandardCharsets.UTF_8);
+        assertTrue(src.contains("SERVER_ACTUAL_VELOCITIES") && src.contains("CLIENT_ACTUAL_VELOCITIES"),
+                "HeroPowerEngine must separate client and server velocity maps to avoid singleplayer thread clobbering");
+    }
+
+    @Test
     void testDedicatedServerSafetyNoClientReferences() throws IOException {
         Path root = Path.of("src/main/java/com/fiskmods/heroes");
         if (!Files.isDirectory(root)) {
