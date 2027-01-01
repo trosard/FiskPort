@@ -6,11 +6,15 @@ import com.fiskmods.heroes.common.data.ModAttachments;
 import com.fiskmods.heroes.common.hero.ItemHeroArmor;
 import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.ShortTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagParser;
@@ -470,6 +474,14 @@ public enum JSDataManager {
                     out.list.add(new JSCompoundTag(ct, null, parentRoot));
                 } else if (el instanceof StringTag st) {
                     out.list.add(st.getAsString());
+                } else if (el instanceof IntTag it) {
+                    out.list.add(it.getAsInt());
+                } else if (el instanceof LongTag lgt) {
+                    out.list.add(lgt.getAsLong());
+                } else if (el instanceof ShortTag sht) {
+                    out.list.add(sht.getAsShort());
+                } else if (el instanceof ByteTag bt) {
+                    out.list.add(bt.getAsByte());
                 } else if (el instanceof DoubleTag dt) {
                     out.list.add(dt.getAsDouble());
                 } else if (el instanceof FloatTag ft) {
@@ -486,6 +498,10 @@ public enum JSDataManager {
         private static Tag toTagElement(Object tag) {
             if (tag instanceof JSCompoundTag t) return t.toCompoundTag();
             if (tag instanceof CompoundTag ct) return ct.copy();
+            if (tag instanceof Integer i) return IntTag.valueOf(i);
+            if (tag instanceof Long l) return LongTag.valueOf(l);
+            if (tag instanceof Short s) return ShortTag.valueOf(s);
+            if (tag instanceof Byte b) return ByteTag.valueOf(b);
             if (tag instanceof Double d) return DoubleTag.valueOf(d);
             if (tag instanceof Float f) return FloatTag.valueOf(f);
             if (tag instanceof int[] ia) return new IntArrayTag(ia.clone());
@@ -495,6 +511,10 @@ public enum JSDataManager {
 
         private static String typeNameForTagId(int id) {
             return switch (id) {
+                case Tag.TAG_BYTE -> "BYTE";
+                case Tag.TAG_SHORT -> "SHORT";
+                case Tag.TAG_INT -> "INT";
+                case Tag.TAG_LONG -> "LONG";
                 case Tag.TAG_FLOAT -> "FLOAT";
                 case Tag.TAG_DOUBLE -> "DOUBLE";
                 case Tag.TAG_STRING -> "STRING";
@@ -512,6 +532,10 @@ public enum JSDataManager {
                 return "EMPTY";
             }
             Object first = list.get(0);
+            if (first instanceof Byte || first instanceof ByteTag) return "BYTE";
+            if (first instanceof Short || first instanceof ShortTag) return "SHORT";
+            if (first instanceof Integer || first instanceof IntTag) return "INT";
+            if (first instanceof Long || first instanceof LongTag) return "LONG";
             if (first instanceof Float || first instanceof FloatTag) return "FLOAT";
             if (first instanceof Double || first instanceof DoubleTag) return "DOUBLE";
             if (first instanceof String || first instanceof StringTag) return "STRING";

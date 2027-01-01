@@ -1,4 +1,5 @@
 {
+  "parent": "minecraft:block/block",
   "textures": {
     "particle": "fiskheroes:block/holographic_display_stand",
     "top": "fiskheroes:block/holographic_display_stand",

@@ -195,11 +195,11 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         int x = 8;
         int y = 8;
 
-        // Mapped Suit Keybinds
+        // Mapped Suit Keybinds (uniform crisp white for all ability & weapon lines)
         if (!iter.disableMask && hero.hasProperty(player, Hero.Property.MASK_TOGGLE)) {
             String keyTxt = "[" + SHKeyBinds.MASK.getTranslatedKeyMessage().getString() + "] "
                     + Component.translatable("key.openMask").getString();
-            gui.drawString(font, keyTxt, x, y, 0xFFCCCCCC, true);
+            gui.drawString(font, keyTxt, x, y, 0xFFFFFFFF, true);
             y += 10;
         }
 
@@ -225,7 +225,7 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             }
             String label = Component.translatable(hero.getKeyName(leftClickKeyId)).getString();
             String row = "[" + lmb + "] " + label;
-            gui.drawString(font, row, x, y, 0xFFEEEEEE, true);
+            gui.drawString(font, row, x, y, 0xFFFFFFFF, true);
             y += 10;
             shownKeyCount++;
         }
@@ -236,7 +236,7 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             if (km == null) continue;
             String label = Component.translatable(hero.getKeyName(keyId)).getString();
             String row = "[" + km.getTranslatedKeyMessage().getString() + "] " + label;
-            gui.drawString(font, row, x, y, 0xFFEEEEEE, true);
+            gui.drawString(font, row, x, y, 0xFFFFFFFF, true);
             y += 10;
             shownKeyCount++;
         }
@@ -254,7 +254,7 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
                     actionLabel = "Equip Weapon";
                 }
             }
-            gui.drawString(font, "[" + keyName + "] " + actionLabel, x, y, 0xFFFFE599, true);
+            gui.drawString(font, "[" + keyName + "] " + actionLabel, x, y, 0xFFFFFFFF, true);
             y += 10;
             shownKeyCount++;
         }
@@ -262,17 +262,17 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         // Subtle movement hints for heroes like Kite Man who have passive gliding/flight without a keybind
         boolean hasGlidingKey = hero.getKeyBindings().containsKey("GLIDING") && hero.isKeyBindActive(player, "GLIDING");
         if (hero.hasEnabledModifier(player, Modifier.GLIDING) && !hasGlidingKey) {
-            gui.drawString(font, "[Space] Glide", x, y, 0xFFCCCCCC, true);
+            gui.drawString(font, "[Space] Glide", x, y, 0xFFFFFFFF, true);
             y += 10;
         } else if (shownKeyCount == 0 && (hero.hasEnabledModifier(player, Modifier.CONTROLLED_FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.FLIGHT)
                 || hero.hasEnabledModifier(player, Modifier.PROPELLED_FLIGHT))) {
-            gui.drawString(font, "[Space x2] Fly", x, y, 0xFFCCCCCC, true);
+            gui.drawString(font, "[Space x2] Fly", x, y, 0xFFFFFFFF, true);
             y += 10;
         }
 
         if (hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) && data.getBool("fiskheroes:speeding")) {
-            gui.drawString(font, "[Scroll] Adjust Speed", x, y, 0xFFAAAAAA, true);
+            gui.drawString(font, "[Scroll] Adjust Speed", x, y, 0xFFFFFFFF, true);
             y += 10;
         }
 

@@ -144,7 +144,7 @@ public final class HeroPackSoundManager {
 
         int threads = Math.min(4, toDownload.size());
         ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
-            Thread t = new Thread(r, "FiskPort-SoundDownloader");
+            Thread t = new Thread(r, "FiskHeroes-SoundDownloader");
             t.setDaemon(true);
             return t;
         });
@@ -180,7 +180,7 @@ public final class HeroPackSoundManager {
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(READ_TIMEOUT_MS);
                 conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "FiskPort/1.21.1");
+                conn.setRequestProperty("User-Agent", "FiskHeroes/1.21.1");
                 int code = conn.getResponseCode();
                 if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                     conn.disconnect();

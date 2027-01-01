@@ -331,4 +331,82 @@ public class R44ParityAuditFixesTest {
         }
         assertTrue(Files.exists(mixinPath), "ItemInHandLayerMixin must exist to bind CURRENT_HOLDER in third person");
     }
+
+    @Test
+    void testTentacleIdListRoundTripsAsIntegers() {
+        JSDataManager.JSTagList orig = new JSDataManager.JSTagList();
+        orig.appendTag(101);
+        orig.appendTag(202);
+        orig.appendTag(303);
+        orig.appendTag(404);
+
+        HeroEntityData data = new HeroEntityData();
+        data.set("fiskheroes:tentacles", orig);
+        CompoundTag saved = data.toTag();
+
+        HeroEntityData restored = new HeroEntityData();
+        restored.fromTag(saved);
+        Object raw = restored.getRaw("fiskheroes:tentacles");
+        assertInstanceOf(JSDataManager.JSTagList.class, raw);
+        JSDataManager.JSTagList list = (JSDataManager.JSTagList) raw;
+        assertEquals(4, list.size());
+        assertInstanceOf(Integer.class, list.get(0), "Tentacle entity IDs must round-trip as Integer, not String");
+        assertEquals(101, ((Number) list.get(0)).intValue());
+        assertEquals(404, ((Number) list.get(3)).intValue());
+    }
+
+    @Test
+    void testBulletSpriteAnimFrameSlicing() {
+        int[] pingPong = {0, 1, 2, 3, 2, 1};
+        var anim = new com.fiskmods.heroes.client.render.tile.BulletItemRenderer.SpriteAnimInfo(16, 2, pingPong);
+        float[] t0 = anim.computeVRange(0L);
+        assertEquals(0.0F, t0[0], 1e-6F);
+        assertEquals(1.0F / 16.0F, t0[1], 1e-6F);
+
+        float[] t6 = anim.computeVRange(6L); // step=3 -> frame 3
+        assertEquals(3.0F / 16.0F, t6[0], 1e-6F);
+        assertEquals(4.0F / 16.0F, t6[1], 1e-6F);
+
+        float[] t8 = anim.computeVRange(8L); // step=4 -> frame 2
+        assertEquals(2.0F / 16.0F, t8[0], 1e-6F);
+        assertEquals(3.0F / 16.0F, t8[1], 1e-6F);
+
+        float[] staticRange = com.fiskmods.heroes.client.render.tile.BulletItemRenderer.SpriteAnimInfo.STATIC.computeVRange(100L);
+        assertEquals(0.0F, staticRange[0], 1e-6F);
+        assertEquals(1.0F, staticRange[1], 1e-6F);
+    }
+
+    @Test
+    void testR50ModelsBrandingHudAndCreativeScroll() throws IOException {
+        Path root = Path.of("src/main/resources");
+        if (!Files.exists(root)) {
+            root = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/resources");
+        }
+        Path projRoot = root.getParent().getParent().getParent();
+
+        // Supercharged Eternium block model inherits block/block for proper 3D isometric inventory icon
+        String scEternium = Files.readString(root.resolve("assets/fiskheroes/models/block/supercharged_eternium.json"), StandardCharsets.UTF_8);
+        assertTrue(scEternium.contains("\"parent\": \"minecraft:block/block\""), "supercharged_eternium block model must inherit minecraft:block/block");
+
+        // Pizza & Boxed Pizza item models render crisp 2D generated icons
+        String pizzaItem = Files.readString(root.resolve("assets/fiskheroes/models/item/pizza.json"), StandardCharsets.UTF_8);
+        String boxedPizzaItem = Files.readString(root.resolve("assets/fiskheroes/models/item/boxed_pizza.json"), StandardCharsets.UTF_8);
+        assertTrue(pizzaItem.contains("minecraft:item/generated") && pizzaItem.contains("fiskheroes:block/pizza"));
+        assertTrue(boxedPizzaItem.contains("minecraft:item/generated") && boxedPizzaItem.contains("fiskheroes:block/boxed_pizza"));
+
+        // Original Fisk's Superheroes branding & banner logo restored
+        assertEquals("Fisk's Superheroes", FiskHeroes.NAME);
+        assertTrue(Files.exists(root.resolve("fiskheroes-banner.png")));
+        assertFalse(Files.exists(root.resolve("fiskport-big.png")));
+        String modsToml = Files.readString(projRoot.resolve("src/main/templates/META-INF/neoforge.mods.toml"), StandardCharsets.UTF_8);
+        assertTrue(modsToml.contains("logoFile=\"fiskheroes-banner.png\""));
+
+        // Creative Inventory Filter-by-pack scroll wheel hook
+        String creativeMixin = Files.readString(projRoot.resolve("src/main/java/com/fiskmods/heroes/mixin/client/CreativeModeInventoryScreenMixin.java"), StandardCharsets.UTF_8);
+        assertTrue(creativeMixin.contains("method = \"mouseScrolled\""));
+
+        // HUD keybinds uniform crisp white (no yellow weapon line)
+        String hudSrc = Files.readString(projRoot.resolve("src/main/java/com/fiskmods/heroes/client/HeroHudOverlay.java"), StandardCharsets.UTF_8);
+        assertFalse(hudSrc.contains("0xFFFFE599"), "HUD weapon keybind hint must be crisp white, not yellow");
+    }
 }

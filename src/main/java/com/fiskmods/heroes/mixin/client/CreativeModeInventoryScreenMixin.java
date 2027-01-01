@@ -132,22 +132,50 @@ public abstract class CreativeModeInventoryScreenMixin extends EffectRenderingIn
         }
     }
 
+    @Unique
+    private void fiskheroes$cyclePackFilter(List<HeroPackEngine.PackFilterEntry> packs, int delta) {
+        int totalStates = packs.size() + 1; // -1..packs.size()-1
+        int cur = fiskheroes$packFilterIndex + 1; // 0..packs.size()
+        int next = Math.floorMod(cur + delta, totalStates);
+        fiskheroes$packFilterIndex = next - 1;
+        fiskheroes$rebuildSuitsGrid();
+        Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+    }
+
+    @Unique
+    private boolean fiskheroes$isOverFilterButton(double mouseX, double mouseY) {
+        int bx = this.leftPos + this.imageWidth - 21;
+        int by = this.topPos + 3;
+        return mouseX >= bx && mouseY >= by && mouseX < bx + 14 && mouseY < by + 14;
+    }
+
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void fiskheroes$handleFilterClick(double mouseX, double mouseY, int button, CallbackInfoReturnable<Boolean> cir) {
         if (button != 0 || selectedTab != ModCreativeTabs.TAB_SUITS.get()) return;
         List<HeroPackEngine.PackFilterEntry> packs = HeroPackEngine.INSTANCE.getVisiblePacks();
         if (packs.size() <= 1) return;
 
-        int bx = this.leftPos + this.imageWidth - 21;
-        int by = this.topPos + 3;
-        if (mouseX >= bx && mouseY >= by && mouseX < bx + 14 && mouseY < by + 14) {
+        if (fiskheroes$isOverFilterButton(mouseX, mouseY)) {
             int delta = Screen.hasShiftDown() ? -1 : 1;
-            int totalStates = packs.size() + 1; // -1..packs.size()-1
-            int cur = fiskheroes$packFilterIndex + 1; // 0..packs.size()
-            int next = Math.floorMod(cur + delta, totalStates);
-            fiskheroes$packFilterIndex = next - 1;
-            fiskheroes$rebuildSuitsGrid();
-            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            fiskheroes$cyclePackFilter(packs, delta);
+            cir.setReturnValue(true);
+        }
+    }
+
+    /**
+     * Exact 1:1 port of 1.7.10 {@code ASMHooksClient.handleCreativeTabScroll}: hovering over the
+     * 14x14 "Filter by pack" button and scrolling the mouse wheel cycles forward/backward through
+     * packs and consumes the scroll event so the creative scrollbar does not move.
+     */
+    @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
+    private void fiskheroes$handleFilterScroll(double mouseX, double mouseY, double scrollX, double scrollY, CallbackInfoReturnable<Boolean> cir) {
+        if (scrollY == 0.0 || selectedTab != ModCreativeTabs.TAB_SUITS.get()) return;
+        List<HeroPackEngine.PackFilterEntry> packs = HeroPackEngine.INSTANCE.getVisiblePacks();
+        if (packs.size() <= 1) return;
+
+        if (fiskheroes$isOverFilterButton(mouseX, mouseY)) {
+            int delta = scrollY > 0.0 ? 1 : -1;
+            fiskheroes$cyclePackFilter(packs, delta);
             cir.setReturnValue(true);
         }
     }

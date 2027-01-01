@@ -199,10 +199,19 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
         return null;
     }
 
+    private static boolean isGunLike(FiskEquipmentModels.Kind kind) {
+        return switch (kind) {
+            case COLD_GUN, HEAT_GUN, RIP_HUNTERS_GUN, CHRONOS_RIFLE,
+                 GRAPPLING_GUN, DESERT_EAGLE, BERETTA_93R, TONFA -> true;
+            default -> false;
+        };
+    }
+
     private static void renderSingle(PoseStack poseStack, MultiBufferSource buffer, FiskEquipmentModels.BuiltModel model,
                                      Entry e, ResourceLocation tex, ItemDisplayContext ctx, int light, boolean flipTonfa) {
         poseStack.pushPose();
         poseStack.translate(0.5F, 0.5F, 0.5F);
+        boolean gunLike = isGunLike(e.kind);
         switch (ctx) {
             case GUI -> {
                 poseStack.translate(e.guiOffX, e.guiOffY, 0.0F);
@@ -213,17 +222,33 @@ public class Equipment3DItemRenderer extends BlockEntityWithoutLevelRenderer {
             }
             case FIRST_PERSON_RIGHT_HAND, FIRST_PERSON_LEFT_HAND -> {
                 float m = ctx == ItemDisplayContext.FIRST_PERSON_LEFT_HAND ? -1.0F : 1.0F;
-                poseStack.translate(m * 0.08F, 0.08F, -0.10F);
-                poseStack.mulPose(Axis.YP.rotationDegrees(m * 10.0F + (flipTonfa ? 180.0F : 0.0F)));
-                poseStack.scale(e.handScale, -e.handScale, -e.handScale);
+                if (gunLike) {
+                    // Gun barrels extend along -Z and top is -Y in ModelRenderer space.
+                    // Scaling (-s, -s, +s) flips Y upright while preserving -Z pointing FORWARD away from the camera.
+                    poseStack.translate(m * 0.08F, 0.08F, -0.16F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(m * -8.0F + (flipTonfa ? 180.0F : 0.0F)));
+                    poseStack.scale(-e.handScale, -e.handScale, e.handScale);
+                } else {
+                    poseStack.translate(m * 0.08F, 0.08F, -0.10F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(m * 10.0F));
+                    poseStack.scale(e.handScale, -e.handScale, -e.handScale);
+                }
             }
             case THIRD_PERSON_RIGHT_HAND, THIRD_PERSON_LEFT_HAND -> {
-                poseStack.translate(0.0F, 0.10F, -0.05F);
-                poseStack.mulPose(Axis.XP.rotationDegrees(10.0F));
-                if (flipTonfa) {
-                    poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                if (gunLike) {
+                    // In 1.21.1 ItemInHandLayer item space: +Y is forward (-Z_arm) and +Z is up (-Y_arm).
+                    // XP(+84 deg) followed by scale(-s, -s, +s) aims model -Z (barrel) straight forward and -Y (top) up.
+                    poseStack.translate(0.0F, 0.08F, -0.02F);
+                    poseStack.mulPose(Axis.XP.rotationDegrees(84.0F));
+                    if (flipTonfa) {
+                        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+                    }
+                    poseStack.scale(-e.handScale, -e.handScale, e.handScale);
+                } else {
+                    poseStack.translate(0.0F, 0.10F, -0.05F);
+                    poseStack.mulPose(Axis.XP.rotationDegrees(10.0F));
+                    poseStack.scale(e.handScale, -e.handScale, -e.handScale);
                 }
-                poseStack.scale(e.handScale, -e.handScale, -e.handScale);
             }
             default -> poseStack.scale(e.guiScale * 0.8F, -e.guiScale * 0.8F, -e.guiScale * 0.8F);
         }

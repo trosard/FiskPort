@@ -1288,8 +1288,15 @@ public class HeroWorldEffectsRenderer {
 
             JSEntity.setRenderPartialTick(partialTick);
             for (int i = 0; i < idList.size(); i++) {
-                if (!(idList.get(i) instanceof Number n)) continue;
-                net.minecraft.world.entity.Entity e1 = mc.level.getEntity(n.intValue());
+                int entityId = -1;
+                Object rawId = idList.get(i);
+                if (rawId instanceof Number n) {
+                    entityId = n.intValue();
+                } else if (rawId instanceof String s) {
+                    try { entityId = Integer.parseInt(s.trim()); } catch (NumberFormatException ignored) {}
+                }
+                if (entityId < 0) continue;
+                net.minecraft.world.entity.Entity e1 = mc.level.getEntity(entityId);
                 if (!(e1 instanceof com.fiskmods.heroes.common.entity.EntityTentacle tent)) continue;
                 if (tent.distanceToSqr(player) > 65536.0) continue;
 

@@ -108,7 +108,7 @@ public class ModCommands {
                         .executes(ctx -> {
                             HeroPackEngine.LoadReport r = HeroPackEngine.INSTANCE.getLastReport();
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "FiskPort 1.21.1 | Packs: " + r.packCount()
+                                    "Fisk's Superheroes 1.21.1 | Packs: " + r.packCount()
                                             + " | Heroes: " + r.heroCount()
                                             + " | Iterations: " + r.iterationCount()
                                             + " | Powers: " + r.powerCount()
