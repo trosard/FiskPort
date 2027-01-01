@@ -54,6 +54,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ComputeFovModifierEvent;
 import net.neoforged.neoforge.client.event.RenderBlockScreenEffectEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -211,6 +212,30 @@ public class HeroWorldEffectsRenderer {
         event.setBlue(b * (1.0F - clampedF) + b * invMin * clampedF);
     }
 
+    /** Safe FOV bounds so extreme movement speeds never reach >= 180 deg and invert the camera. */
+    public static final double MIN_SAFE_FOV = 5.0;
+    public static final double MAX_SAFE_FOV = 140.0;
+    public static final float MAX_SAFE_FOV_MODIFIER = 1.35F;
+
+    public static float clampFovModifier(float modifier) {
+        if (!Float.isFinite(modifier)) return 1.0F;
+        return Mth.clamp(modifier, 0.1F, MAX_SAFE_FOV_MODIFIER);
+    }
+
+    public static double clampSafeFov(double fov) {
+        if (!Double.isFinite(fov)) return 70.0;
+        return Mth.clamp(fov, MIN_SAFE_FOV, MAX_SAFE_FOV);
+    }
+
+    @SubscribeEvent
+    public void onComputeFovModifier(ComputeFovModifierEvent event) {
+        float mod = event.getNewFovModifier();
+        float clamped = clampFovModifier(mod);
+        if (clamped != mod) {
+            event.setNewFovModifier(clamped);
+        }
+    }
+
     @SubscribeEvent
     public void onComputeFov(ViewportEvent.ComputeFov event) {
         Minecraft mc = Minecraft.getInstance();
@@ -251,7 +276,7 @@ public class HeroWorldEffectsRenderer {
         }
 
         if (Double.isFinite(fovMult) && fovMult > 0.05) {
-            fov *= fovMult;
+            fov *= Math.min(fovMult, 1.55);
         }
 
         // 5. Smooth lerped Scope zoom (Chronos Rifle, Rip's Gun, FiskTag weapons, Firearms)
@@ -303,7 +328,7 @@ public class HeroWorldEffectsRenderer {
             fov = Mth.lerp(smoothScopeFov, fov, fov * lastScopeZoomMult);
         }
 
-        event.setFOV(fov);
+        event.setFOV(clampSafeFov(fov));
     }
 
     @SubscribeEvent

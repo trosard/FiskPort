@@ -69,6 +69,19 @@ public class R44ParityAuditFixesTest {
     }
 
     @Test
+    void testHighSpeedFovCannotInvertCamera() {
+        assertEquals(140.0, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampSafeFov(220.0), 1e-6);
+        assertEquals(140.0, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampSafeFov(180.0), 1e-6);
+        assertEquals(95.0, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampSafeFov(95.0), 1e-6);
+        assertEquals(5.0, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampSafeFov(-30.0), 1e-6);
+        assertEquals(70.0, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampSafeFov(Double.NaN), 1e-6);
+
+        assertEquals(1.35F, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampFovModifier(4.5F), 1e-6F);
+        assertEquals(1.15F, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampFovModifier(1.15F), 1e-6F);
+        assertEquals(1.0F, com.fiskmods.heroes.client.render.HeroWorldEffectsRenderer.clampFovModifier(Float.NaN), 1e-6F);
+    }
+
+    @Test
     void testDedicatedServerSafetyNoClientReferences() throws IOException {
         Path root = Path.of("src/main/java/com/fiskmods/heroes");
         if (!Files.isDirectory(root)) {
