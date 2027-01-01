@@ -1,7 +1,11 @@
 package com.fiskmods.heroes.client;
 
+import com.fiskmods.heroes.FiskHeroes;
+import com.fiskmods.heroes.client.hud.PowerHudRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererRegistry;
 import com.fiskmods.heroes.client.render.hero.HeroRendererSpec;
+import com.fiskmods.heroes.client.render.trail.TrailRegistry;
+import com.fiskmods.heroes.client.render.trail.TrailSpec;
 import com.fiskmods.heroes.client.screen.wheel.SpellSequenceHud;
 import com.fiskmods.heroes.client.screen.wheel.UtilityBeltWheelHud;
 import com.fiskmods.heroes.common.block.ModBlocks;
@@ -12,10 +16,10 @@ import com.fiskmods.heroes.common.hero.Hero;
 import com.fiskmods.heroes.common.hero.HeroIteration;
 import com.fiskmods.heroes.common.hero.HeroTracker;
 import com.fiskmods.heroes.common.hero.Modifier;
-import com.fiskmods.heroes.common.hero.ModifierEntry;
-import com.fiskmods.heroes.common.hero.Power;
+import com.fiskmods.heroes.common.hero.Tier;
 import com.fiskmods.heroes.common.item.ItemAmmoBag;
 import com.fiskmods.heroes.common.item.ItemQuiver;
+import com.fiskmods.heroes.common.item.ItemTachyonDevice;
 import com.fiskmods.heroes.common.item.ModItems;
 import com.fiskmods.heroes.common.item.weapon.FiskTagWeaponRegistry;
 import com.fiskmods.heroes.common.item.weapon.ItemColdGun;
@@ -24,10 +28,7 @@ import com.fiskmods.heroes.common.item.weapon.ItemFirearm;
 import com.fiskmods.heroes.common.item.weapon.ItemFiskTagWeapon;
 import com.fiskmods.heroes.common.item.weapon.ItemLaserGun;
 import com.fiskmods.heroes.pack.HeroPackResourceIndex;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.fiskmods.heroes.pack.accessor.entity.JSEntity;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.ChatFormatting;
@@ -40,6 +41,7 @@ import net.minecraft.client.gui.LayeredDraw;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
@@ -48,23 +50,55 @@ import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class HeroHudOverlay implements LayeredDraw.Layer {
-    private record PowerHudDef(String type, String dataKey, String conditionKey, String colorSpec) {}
+    private static final ResourceLocation HUD_ICONS = FiskHeroes.id("textures/gui/icons.png");
+    private static final Map<ResourceLocation, Boolean> BAR_TEX_EXISTS_CACHE = new ConcurrentHashMap<>();
 
-    private static final Map<String, List<PowerHudDef>> POWER_HUD_CACHE = new ConcurrentHashMap<>();
-    private final Map<String, Float> dialValueState = new HashMap<>();
-    private final Map<String, Float> dialFadeState = new HashMap<>();
+    // 20-TPS animated HUD state matching 1.7.10 HudElementShieldIndicator
+    private static float shieldFade = 0.0F;
+    private static float prevShieldFade = 0.0F;
     private float gunCrosshairSpread = -3.0F;
 
     public static void clearPowerHudCache() {
-        POWER_HUD_CACHE.clear();
+        PowerHudRegistry.clearCache();
+        BAR_TEX_EXISTS_CACHE.clear();
+    }
+
+    public static void tickClient() {
+        Minecraft mc = Minecraft.getInstance();
+        Player player = mc.player;
+        if (player == null || mc.level == null) {
+            shieldFade = 0.0F;
+            prevShieldFade = 0.0F;
+            PowerHudRegistry.resetAllStates();
+            return;
+        }
+        if (mc.isPaused()) return;
+
+        // Tick PowerHud states (1.7.10 HudElementHotbar.updateTick -> PowerHud.onUpdate)
+        HeroIteration iter = HeroTracker.iter(player);
+        if (iter != null) {
+            PowerHudRegistry.tickHero(iter.hero, player);
+        }
+
+        // Tick Shield Indicator fade (1.7.10 HudElementShieldIndicator.updateTick)
+        prevShieldFade = shieldFade;
+        HeroEntityData data = player.getData(ModAttachments.HERO_DATA);
+        int cooldown = Math.max(0, data.getInt("fiskheroes:shield_cooldown"));
+        boolean hasShieldPower = iter != null && iter.hero.hasEnabledModifier(player, Modifier.SHIELD);
+        boolean shieldOut = hasShieldPower && (data.getBool("fiskheroes:shield") || data.getBool("fiskheroes:shield_blocking"));
+        if (cooldown > 0 && shieldOut) {
+            shieldFade = 0.25F + Mth.sin(cooldown * (float) Math.PI / 8.0F) * 0.25F;
+        } else if (cooldown == 0 && shieldOut) {
+            shieldFade = Math.min(1.0F, shieldFade + (1.0F / 3.0F));
+        } else if (shieldFade > 0.0F) {
+            shieldFade = Math.max(0.0F, shieldFade - (1.0F / 3.0F));
+        }
     }
 
     @Override
@@ -187,15 +221,19 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         // Status Effects HUD (Velocity-9 / Eternium Weakness) stacked neatly below keybinds
         renderStatusEffects(gui, font, player, hero, data, x, y + 4);
 
-        // Authentic FiskHeroes circular radial charge ring around center crosshair
+        // Authentic 1:1 1.7.10 FiskHeroes HUD elements (driven strictly by Power JSON "hud" + native elements)
+        JSEntity.setRenderPartialTick(partialTick);
         HeroRendererSpec spec = HeroRendererRegistry.INSTANCE.get(iter);
+        List<PowerHudRegistry.PowerHudEntry> heroHuds = PowerHudRegistry.getForHero(hero);
+
         if (!scopingChronos) {
-            boolean drewHardcodedRing = renderCrosshairChargeRing(gui, data, spec, partialTick, screenW, screenH);
-            renderGenericPowerHuds(gui, hero, data, spec, partialTick, screenW, screenH, drewHardcodedRing);
+            renderPowerCircles(gui, player, spec, heroHuds, partialTick, screenW, screenH);
+            renderPowerDials(gui, player, spec, heroHuds, partialTick, screenW, screenH);
+            renderEnergyChargeBar(gui, data, spec, partialTick, screenW, screenH);
+            renderShieldIndicator(gui, player, hero, data, partialTick, screenW, screenH);
         }
-        renderSpeedBars(gui, mc, font, player, hero, data, screenW, screenH);
-        renderShieldIndicator(gui, font, player, hero, data, screenW, screenH);
-        renderAbilityProgressBar(gui, mc, player, hero, data, partialTick, screenW, screenH);
+        renderHotbarHudBars(gui, mc, player, hero, data, spec, heroHuds, partialTick, screenW, screenH);
+        renderSpeedBars(gui, font, player, hero, data, spec, partialTick, screenW);
         UtilityBeltWheelHud.render(gui, mc, player, iter, data, partialTick, screenW, screenH);
         SpellSequenceHud.render(gui, screenW, screenH);
     }
@@ -260,166 +298,278 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         gui.fill(cx, cy, cx + 1, cy + 1, targetingLiving ? 0xFFFF4444 : 0xFFFFFFFF);
     }
 
-    private void renderGenericPowerHuds(GuiGraphics gui, Hero hero, HeroEntityData data, HeroRendererSpec spec,
-                                        float partialTick, int screenW, int screenH, boolean drewHardcodedRing) {
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementPowerCircle}.
+     * Renders ONLY for powers that explicitly declare {@code "type": "CIRCLE"} in their {@code "hud"} array.
+     */
+    private void renderPowerCircles(GuiGraphics gui, Player player, HeroRendererSpec spec,
+                                    List<PowerHudRegistry.PowerHudEntry> huds, float partialTick,
+                                    int screenW, int screenH) {
         float cx = screenW * 0.5F;
         float cy = screenH * 0.5F;
-        int idx = 0;
+        float innerR = 15.0F;
+        float outerR = 30.0F;
 
-        for (Power power : hero.getPowers()) {
-            List<PowerHudDef> huds = loadPowerHudDefs(power.getName());
-            for (PowerHudDef hud : huds) {
-                idx++;
-                if (!"CIRCLE".equals(hud.type) && !"DIAL".equals(hud.type)
-                        && !"CHARGE".equals(hud.type) && !"PROGRESS".equals(hud.type)) continue;
+        for (PowerHudRegistry.PowerHudEntry hud : huds) {
+            if (hud.type != PowerHudRegistry.Type.CIRCLE) continue;
+            if (!hud.shouldRender(player)) continue;
+            float val = hud.evaluateData(player, partialTick);
+            if (val <= 0.0F) continue;
+            float alpha = PowerHudRegistry.animateFade(val, 1.0F, 0.0F, 0.2F, 0.1F);
+            if (alpha <= 0.005F) continue;
 
-                boolean condOk = true;
-                if (hud.conditionKey != null && !hud.conditionKey.isEmpty()) {
-                    condOk = data.getBool(hud.conditionKey) || data.getFloat(hud.conditionKey) > 0.01F;
+            float frac = Mth.clamp(val, 0.0F, 1.0F);
+            float angle = 360.0F * frac;
+            float startDeg = 90.0F;
+
+            int rgb = hud.resolveColor(spec);
+            int r = (rgb >> 16) & 0xFF;
+            int g = (rgb >> 8) & 0xFF;
+            int b = rgb & 0xFF;
+
+            gui.flush();
+            Matrix4f mat = gui.pose().last().pose();
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableCull();
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+            // Colored active arc (alpha * 0.7F) + black remaining arc (alpha * 0.1F), exact 1.7.10 order
+            drawAngleRangeArc(mat, cx, cy, innerR, outerR, startDeg, startDeg + angle,
+                    r, g, b, Math.round(alpha * 0.7F * 255.0F));
+            if (angle < 359.5F) {
+                drawAngleRangeArc(mat, cx, cy, innerR, outerR, startDeg + angle, startDeg + 360.0F,
+                        0, 0, 0, Math.round(alpha * 0.1F * 255.0F));
+            }
+
+            RenderSystem.enableCull();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementPowerDial}.
+     */
+    private void renderPowerDials(GuiGraphics gui, Player player, HeroRendererSpec spec,
+                                  List<PowerHudRegistry.PowerHudEntry> huds, float partialTick,
+                                  int screenW, int screenH) {
+        float cx = screenW * 0.5F;
+        float cy = screenH * 0.5F;
+        float innerR = 15.0F;
+        float outerR = 30.0F;
+        float maxDeg = 120.0F;
+
+        for (PowerHudRegistry.PowerHudEntry hud : huds) {
+            if (hud.type != PowerHudRegistry.Type.DIAL) continue;
+            float alpha = Mth.lerp(partialTick, hud.prevFade, hud.fade);
+            if (alpha <= 0.005F) continue;
+            float val = Mth.clamp(Mth.lerp(partialTick, hud.prevVariable, hud.variable), -1.0F, 1.0F);
+            hud.target = Mth.clamp(hud.evaluateData(player, partialTick), -1.0F, 1.0F);
+
+            int rgb = hud.resolveColor(spec);
+            int r = (rgb >> 16) & 0xFF;
+            int g = (rgb >> 8) & 0xFF;
+            int b = rgb & 0xFF;
+
+            float endDeg = -90.0F + maxDeg * val;
+            float activeStart = Math.min(-90.0F, endDeg);
+            float activeEnd = Math.max(-90.0F, endDeg);
+            float trackMin = -90.0F - maxDeg;
+            float trackMax = -90.0F + maxDeg;
+
+            gui.flush();
+            Matrix4f mat = gui.pose().last().pose();
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableCull();
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+            // Black track only outside active colored sector (no double-blending)
+            int trackAlpha = Math.round(alpha * 0.1F * 255.0F);
+            if (activeStart > trackMin + 0.5F) {
+                drawAngleRangeArc(mat, cx, cy, innerR, outerR, trackMin, activeStart, 0, 0, 0, trackAlpha);
+            }
+            if (trackMax > activeEnd + 0.5F) {
+                drawAngleRangeArc(mat, cx, cy, innerR, outerR, activeEnd, trackMax, 0, 0, 0, trackAlpha);
+            }
+            // Active colored sector (alpha * 0.7F)
+            if (activeEnd - activeStart > 0.5F) {
+                drawAngleRangeArc(mat, cx, cy, innerR, outerR, activeStart, activeEnd,
+                        r, g, b, Math.round(alpha * 0.7F * 255.0F));
+            }
+            // Crisp black needle tick (r0 .. r1 + 1.0F, ±2 deg, alpha * 0.5F)
+            drawAngleRangeArc(mat, cx, cy, innerR, outerR + 1.0F, endDeg - 2.0F, endDeg + 2.0F,
+                    0, 0, 0, Math.round(alpha * 0.5F * 255.0F));
+
+            RenderSystem.enableCull();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementEnergyCharge}.
+     */
+    private void renderEnergyChargeBar(GuiGraphics gui, HeroEntityData data, HeroRendererSpec spec,
+                                       float partialTick, int screenW, int screenH) {
+        float f = data.getInterpolatedFloat("fiskheroes:energy_charge", partialTick);
+        if (f <= 0.005F) return;
+        float f1 = Math.min(f / 0.5F, 1.0F);
+        if (f1 <= 0.005F) return;
+
+        int w = 40;
+        int h = 10;
+        int x = (screenW - w) / 2;
+        int y = screenH / 2;
+        int rgb = spec != null ? spec.getBeamColor("fiskheroes:energy_manipulation", 0xFF0000) : 0xFF0000;
+
+        int bgA = Math.round(f1 * 0.1F * 255.0F);
+        int fgA = Math.round(f1 * 0.7F * 255.0F);
+        gui.fill(x, y, x + w, y + h, bgA << 24);
+        int fillW = Mth.clamp(Mth.ceil(f * (w - 2)), 0, w - 2);
+        if (fillW > 0) {
+            gui.fill(x + 1, y + 1, x + 1 + fillW, y + h - 1, (fgA << 24) | (rgb & 0xFFFFFF));
+        }
+    }
+
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementHotbar}:
+     * - Survival left side: FiskHeroes Armor Protection bar ({@code icons.png 0,0,81,9} + Metal Skin heat)
+     * - Survival right side (above hunger/air) / Creative centered above hotbar:
+     *   Shrink/QR cooldown bar + all hero {@code PowerHud} {@code CHARGE} (81x9) & {@code PROGRESS} (81x5)
+     *   textured bars sorted by type with zero overlap and zero duplicate hardcoded bars.
+     */
+    private void renderHotbarHudBars(GuiGraphics gui, Minecraft mc, Player player, Hero hero, HeroEntityData data,
+                                     HeroRendererSpec spec, List<PowerHudRegistry.PowerHudEntry> huds,
+                                     float partialTick, int screenW, int screenH) {
+        boolean survival = mc.gameMode != null && mc.gameMode.canHurtPlayer();
+
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+
+        // 1. Survival left-side Armor Protection bar (exact 1.7.10 icons.png sprites)
+        if (survival) {
+            Tier tier = hero.getEffectiveTier(player);
+            double prot = tier != null ? Mth.clamp(tier.getProtection(player, hero), 0.0, 1.0) : 0.0;
+            int barWidth = (int) Math.round(prot * 79.0);
+            if (barWidth > 0) {
+                int left = screenW / 2 - 91;
+                int minLeftH = player.getArmorValue() > 0 ? 49 : 39;
+                int top = screenH - Math.max(mc.gui.leftHeight, minLeftH);
+                gui.blit(HUD_ICONS, left, top, 0, 0, 81, 9, 256, 256);
+                int barWidth1 = 0;
+                if (hero.hasEnabledModifier(player, Modifier.METAL_SKIN)) {
+                    float heat = Mth.clamp(data.getInterpolatedFloat("fiskheroes:metal_heat", partialTick), 0.0F, 1.0F);
+                    barWidth1 = barWidth - Math.round(heat * barWidth);
+                    if (barWidth1 > 0) {
+                        barWidth -= barWidth1;
+                    }
                 }
-
-                float rawVal = hud.dataKey != null && !hud.dataKey.isEmpty()
-                        ? data.getInterpolatedFloat(hud.dataKey, partialTick)
-                        : 0.0F;
-
-                String stateKey = power.getName() + "#" + idx;
-                int rgb = resolveHudColor(hud.colorSpec, spec);
-                int r = (rgb >> 16) & 0xFF;
-                int g = (rgb >> 8) & 0xFF;
-                int b = rgb & 0xFF;
-
-                if ("CIRCLE".equals(hud.type)) {
-                    if (!condOk || rawVal <= 0.005F) continue;
-                    // Avoid double-drawing when the inner hardcoded charge ring already represents this exact DataVar
-                    if (drewHardcodedRing && isHardcodedRingKey(hud.dataKey)) continue;
-                    float frac = Mth.clamp(rawVal, 0.0F, 1.0F);
-                    float edgeAlpha = frac >= 0.999F ? 1.0F : Mth.clamp(Math.min(frac / 0.2F, (1.0F - frac) / 0.1F), 0.15F, 1.0F);
-                    int a = Math.round(edgeAlpha * 0.72F * 255.0F);
-
-                    gui.flush();
-                    Matrix4f mat = gui.pose().last().pose();
-                    RenderSystem.enableBlend();
-                    RenderSystem.defaultBlendFunc();
-                    RenderSystem.disableCull();
-                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                    RenderSystem.setShader(GameRenderer::getPositionColorShader);
-
-                    drawRadialRingArc(mat, cx, cy, 15.5F, 20.5F, 1.0F, 64, 0, 0, 0, Math.round(edgeAlpha * 42.0F));
-                    drawRadialRingArc(mat, cx, cy, 16.0F, 20.0F, frac, 64, r, g, b, a);
-
-                    RenderSystem.enableCull();
-                    RenderSystem.disableBlend();
-                } else if ("DIAL".equals(hud.type)) {
-                    float prevFade = dialFadeState.getOrDefault(stateKey, 0.0F);
-                    float nextFade = condOk ? Math.min(1.0F, prevFade + 0.14F) : Math.max(0.0F, prevFade - 0.14F);
-                    dialFadeState.put(stateKey, nextFade);
-
-                    float prevVar = dialValueState.getOrDefault(stateKey, 0.0F);
-                    float target = Mth.clamp(rawVal, -1.0F, 1.0F);
-                    float nextVar = prevVar + (target - prevVar) / 3.0F;
-                    if (Math.abs(nextVar) < 0.001F) nextVar = 0.0F;
-                    dialValueState.put(stateKey, nextVar);
-
-                    if (nextFade <= 0.01F) continue;
-
-                    gui.flush();
-                    Matrix4f mat = gui.pose().last().pose();
-                    RenderSystem.enableBlend();
-                    RenderSystem.defaultBlendFunc();
-                    RenderSystem.disableCull();
-                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                    RenderSystem.setShader(GameRenderer::getPositionColorShader);
-
-                    float maxDeg = 120.0F;
-                    float innerR = 16.0F;
-                    float outerR = 26.0F;
-                    // Track arc centered at top (-90 deg) from -120..+120 deg
-                    drawAngleRangeArc(mat, cx, cy, innerR, outerR, -90.0F - maxDeg, -90.0F + maxDeg,
-                            0, 0, 0, Math.round(nextFade * 0.18F * 255.0F));
-                    // Active arc from top (-90 deg) to (-90 + maxDeg * nextVar)
-                    float endDeg = -90.0F + maxDeg * nextVar;
-                    float a0 = Math.min(-90.0F, endDeg);
-                    float a1 = Math.max(-90.0F, endDeg);
-                    if (a1 - a0 > 0.5F) {
-                        drawAngleRangeArc(mat, cx, cy, innerR, outerR, a0, a1,
-                                r, g, b, Math.round(nextFade * 0.72F * 255.0F));
-                    }
-                    // Needle indicator tick
-                    drawAngleRangeArc(mat, cx, cy, innerR - 0.5F, outerR + 1.5F, endDeg - 2.0F, endDeg + 2.0F,
-                            0, 0, 0, Math.round(nextFade * 0.65F * 255.0F));
-
-                    RenderSystem.enableCull();
-                    RenderSystem.disableBlend();
-                } else if ("CHARGE".equals(hud.type) || "PROGRESS".equals(hud.type)) {
-                    if (!condOk || rawVal <= 0.005F) continue;
-                    float frac = Mth.clamp(rawVal, 0.0F, 1.0F);
-                    boolean isCharge = "CHARGE".equals(hud.type);
-                    int barW = 81;
-                    int barH = isCharge ? 9 : 5;
-                    int bx = screenW / 2 - barW / 2;
-                    int by = screenH / 2 + 24 + (isCharge ? 0 : 11);
-                    int fillW = Math.round((barW - 2) * frac);
-                    gui.fill(bx, by, bx + barW, by + barH, 0x99000000);
-                    gui.fill(bx + 1, by + 1, bx + barW - 1, by + barH - 1, 0x44222222);
-                    if (fillW > 0) {
-                        gui.fill(bx + 1, by + 1, bx + 1 + fillW, by + barH - 1, 0xDD000000 | (rgb & 0xFFFFFF));
-                    }
+                if (barWidth > 0) {
+                    gui.blit(HUD_ICONS, left + 1 + barWidth1, top + 1, 81 + barWidth1, 0, barWidth, 7, 256, 256);
+                }
+                if (barWidth1 > 0) {
+                    gui.blit(HUD_ICONS, left + 1, top + 1, 160, 0, barWidth1, 7, 256, 256);
                 }
             }
         }
-    }
 
-    private static boolean isHardcodedRingKey(String key) {
-        if (key == null) return false;
-        String k = key.toLowerCase(Locale.ROOT);
-        return k.endsWith("beam_charge") || k.endsWith("energy_charge") || k.endsWith("cryo_charge") || k.endsWith("aimed_timer");
-    }
+        // Stack cursor for Shrink/QR cooldown + PowerHud CHARGE & PROGRESS bars:
+        // - Survival: above hunger/air bar on right (width/2 + 10)
+        // - Creative/Spectator: centered directly above hotbar (width/2 - 41)
+        int barLeft = survival ? (screenW / 2 + 10) : (screenW / 2 - 41);
+        int stackBottom = survival
+                ? (screenH - Math.max(mc.gui.rightHeight, 39) - 2)
+                : (screenH - 26);
 
-    private static int resolveHudColor(String colorSpec, HeroRendererSpec spec) {
-        if (colorSpec == null || colorSpec.isEmpty()) return 0xFF4444;
-        String trimmed = colorSpec.trim();
-        if (trimmed.startsWith("0x") || trimmed.startsWith("0X") || trimmed.startsWith("#")) {
-            String hex = trimmed.startsWith("#") ? trimmed.substring(1) : trimmed.substring(2);
-            try {
-                return Integer.parseInt(hex, 16) & 0xFFFFFF;
-            } catch (NumberFormatException ignored) {}
+        // 2. Shrink / Quantum Realm cooldown bar (1.7.10 renderShrinkCooldown)
+        float qrTimer = Mth.clamp(data.getInterpolatedFloat("fiskheroes:qr_timer", partialTick), 0.0F, 1.0F);
+        if (qrTimer > 0.005F) {
+            int top = stackBottom - 5;
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            gui.blit(HUD_ICONS, barLeft, top, 91, 19, 81, 5, 256, 256);
+            float cr = qrTimer < 0.5F ? qrTimer * 2.0F : 1.0F;
+            float cg = qrTimer >= 0.5F ? 1.0F - (qrTimer - 0.5F) * 2.0F : 1.0F;
+            RenderSystem.setShaderColor(cr, cg, 0.0F, 1.0F);
+            int filled = Mth.clamp((int) (81.0F * (1.0F - qrTimer)), 0, 81);
+            if (filled > 0) {
+                gui.blit(HUD_ICONS, barLeft, top, 91, 24, filled, 5, 256, 256);
+            }
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            stackBottom -= 6;
         }
-        if (spec != null) {
-            return spec.getBeamColor(trimmed, 0xFF4444);
-        }
-        return 0xFF4444;
-    }
 
-    private static List<PowerHudDef> loadPowerHudDefs(String powerId) {
-        if (powerId == null || powerId.isEmpty()) return Collections.emptyList();
-        return POWER_HUD_CACHE.computeIfAbsent(powerId.toLowerCase(Locale.ROOT), key -> {
-            try {
-                int colon = key.indexOf(':');
-                String domain = colon > 0 ? key.substring(0, colon) : "fiskheroes";
-                String path = colon > 0 ? key.substring(colon + 1) : key;
-                if (path.endsWith(".json")) path = path.substring(0, path.length() - 5);
-                String json = HeroPackResourceIndex.INSTANCE.readString(domain, "data/powers/" + path + ".json");
-                if (json == null) return Collections.emptyList();
-                JsonObject root = JsonParser.parseString(HeroPackResourceIndex.stripBom(json)).getAsJsonObject();
-                if (!root.has("hud") || !root.get("hud").isJsonArray()) return Collections.emptyList();
-                JsonArray arr = root.getAsJsonArray("hud");
-                List<PowerHudDef> out = new ArrayList<>();
-                for (JsonElement el : arr) {
-                    if (!el.isJsonObject()) continue;
-                    JsonObject obj = el.getAsJsonObject();
-                    String type = obj.has("type") && obj.get("type").isJsonPrimitive()
-                            ? obj.get("type").getAsString().toUpperCase(Locale.ROOT) : "";
-                    String dataKey = obj.has("data") && obj.get("data").isJsonPrimitive()
-                            ? obj.get("data").getAsString() : null;
-                    String condKey = obj.has("condition") && obj.get("condition").isJsonPrimitive()
-                            ? obj.get("condition").getAsString() : null;
-                    String color = obj.has("color") && obj.get("color").isJsonPrimitive()
-                            ? obj.get("color").getAsString() : null;
-                    out.add(new PowerHudDef(type, dataKey, condKey, color));
+        // 3. Power JSON "hud" CHARGE (81x9) & PROGRESS (81x5) bars sorted by Type (CHARGE then PROGRESS)
+        List<PowerHudRegistry.PowerHudEntry> hotbarHuds = new ArrayList<>();
+        for (PowerHudRegistry.PowerHudEntry hud : huds) {
+            if (hud.type == PowerHudRegistry.Type.CHARGE || hud.type == PowerHudRegistry.Type.PROGRESS) {
+                hotbarHuds.add(hud);
+            }
+        }
+        hotbarHuds.sort(Comparator.comparing(h -> h.type));
+
+        for (PowerHudRegistry.PowerHudEntry hud : hotbarHuds) {
+            if (!hud.shouldRender(player)) continue;
+            float t = hud.evaluateData(player, partialTick);
+            if (t <= 0.005F) continue;
+            float clamped = Mth.clamp(t, 0.0F, 1.0F);
+            boolean hasTex = barTextureExists(hud.texture);
+
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            if (hud.type == PowerHudRegistry.Type.CHARGE) {
+                int top = stackBottom - 9;
+                if (hasTex) {
+                    gui.blit(hud.texture, barLeft, top, 0, 0, 81, 9, 128, 16);
+                    int fillW = Mth.clamp((int) (79.0F * clamped), 0, 79);
+                    if (fillW > 0) {
+                        gui.blit(hud.texture, barLeft + 1, top + 1, 0, 9, fillW, 7, 128, 16);
+                    }
+                } else {
+                    int rgb = hud.resolveColor(spec);
+                    gui.fill(barLeft, top, barLeft + 81, top + 9, 0xCC000000);
+                    gui.fill(barLeft + 1, top + 1, barLeft + 80, top + 8, 0x88222222);
+                    int fillW = Mth.clamp((int) (79.0F * clamped), 0, 79);
+                    if (fillW > 0) {
+                        gui.fill(barLeft + 1, top + 1, barLeft + 1 + fillW, top + 8, 0xFF000000 | rgb);
+                    }
                 }
-                return out;
+                stackBottom -= 10;
+            } else {
+                // PROGRESS (cooldown bar: fills 1.0 - t, exact 1.7.10 HudElementHotbar.renderCooldown)
+                int top = stackBottom - 5;
+                int fillW = Mth.clamp((int) (81.0F * (1.0F - clamped)), 0, 81);
+                if (hasTex) {
+                    gui.blit(hud.texture, barLeft, top, 0, 0, 81, 5, 128, 16);
+                    if (fillW > 0) {
+                        gui.blit(hud.texture, barLeft, top, 0, 5, fillW, 5, 128, 16);
+                    }
+                } else {
+                    int rgb = hud.resolveColor(spec);
+                    gui.fill(barLeft, top, barLeft + 81, top + 5, 0xCC000000);
+                    if (fillW > 0) {
+                        gui.fill(barLeft, top, barLeft + fillW, top + 5, 0xFF000000 | rgb);
+                    }
+                }
+                stackBottom -= 6;
+            }
+        }
+
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.disableBlend();
+    }
+
+    private static boolean barTextureExists(ResourceLocation rl) {
+        if (rl == null) return false;
+        return BAR_TEX_EXISTS_CACHE.computeIfAbsent(rl, loc -> {
+            try {
+                if (HeroPackResourceIndex.INSTANCE.exists(loc.getNamespace(), loc.getPath())) {
+                    return true;
+                }
+                return Minecraft.getInstance().getResourceManager().getResource(loc).isPresent();
             } catch (Throwable ignored) {
-                return Collections.emptyList();
+                return false;
             }
         });
     }
@@ -427,7 +577,7 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
     private static void drawAngleRangeArc(Matrix4f mat, float cx, float cy, float innerR, float outerR,
                                           float startDeg, float endDeg, int r, int g, int b, int a) {
         if (endDeg <= startDeg || a <= 0) return;
-        int segs = Math.max(2, Math.round((endDeg - startDeg) / 4.0F));
+        int segs = Math.max(2, Math.round((endDeg - startDeg) / 3.0F));
         BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION_COLOR);
         for (int i = 0; i <= segs; i++) {
             float deg = startDeg + ((endDeg - startDeg) * i / segs);
@@ -443,138 +593,192 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
     }
 
-    private void renderSpeedBars(GuiGraphics gui, Minecraft mc, Font font, Player player, Hero hero,
-                                 HeroEntityData data, int screenW, int screenH) {
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementSpeedBars}:
+     * top-right speed-setting pips (suit / natural / tachyon / velocity-9), level number,
+     * live {@code km/h} speedometer, and trail-colored speed gauge bar.
+     */
+    private void renderSpeedBars(GuiGraphics gui, Font font, Player player, Hero hero,
+                                 HeroEntityData data, HeroRendererSpec spec, float partialTick, int screenW) {
         if (!hero.hasEnabledModifier(player, Modifier.SUPER_SPEED) || !data.getBool("fiskheroes:speeding")) {
             return;
         }
 
-        int maxLvl = Math.max(1, HeroPowerEngine.getMaxSpeedLevel(player, hero, data));
-        int curLvl = Mth.clamp(data.getByte("fiskheroes:speed"), 1, maxLvl);
-        float xpProgress = Mth.clamp(data.getFloat("fiskheroes:speed_experience_bar"), 0.0F, 1.0F);
-        int xpLvl = Math.max(0, data.getByte("fiskheroes:speed_experience_level"));
+        int curSpeed = data.getByte("fiskheroes:speed");
+        if (curSpeed <= 0) return;
 
-        boolean survivalHud = mc.gameMode != null && mc.gameMode.canHurtPlayer();
-        int barW = 81;
-        int bx;
-        int by;
-        if (survivalHud) {
-            // Left side stacked neatly above hearts / armor so it never overlaps the right-side ability bar
-            bx = screenW / 2 - 91;
-            int leftH = Math.max(mc.gui.leftHeight, 49);
-            by = screenH - leftH - 2;
-        } else {
-            // Creative / Spectator: centered neatly above ability bar (screenH - 30) and hotbar
-            bx = screenW / 2 - barW / 2;
-            by = screenH - 42;
+        int trailRgb = resolveTrailRgb(player, data, spec, player.tickCount + partialTick);
+
+        int suitBars = Math.max(1, hero.getEnabledModifier(player, Modifier.SUPER_SPEED).getInt("baseSpeed", 6));
+        int naturalBars = Math.max(0, data.getByte("fiskheroes:speed_experience_level") / 5);
+        int tachyonBars = countTachyonSpeedBars(player);
+        int vel9Bars = data.getVelocity9Ticks() > 0 ? 4 : 0;
+        int totalCap = Math.max(1, HeroPowerEngine.getMaxSpeedLevel(player, hero, data));
+        if (suitBars + naturalBars + tachyonBars + vel9Bars < totalCap) {
+            suitBars = totalCap - naturalBars - tachyonBars - vel9Bars;
         }
 
-        // Segmented speed level pips
-        int pips = Math.min(maxLvl, 12);
-        int filledPips = maxLvl <= 12
-                ? curLvl
-                : Math.max(1, Math.round((curLvl / (float) maxLvl) * pips));
-        int gap = 1;
-        int pipW = Math.max(2, (barW - gap * (pips - 1)) / pips);
-        int totalPipW = pipW * pips + gap * (pips - 1);
-        int pipStartX = bx + (barW - totalPipW) / 2;
+        int[] barCounts = {suitBars, naturalBars, tachyonBars, vel9Bars};
+        int[] barColors = {trailRgb, 0x80B200, 0xB23333, 0x333380};
 
-        gui.fill(pipStartX - 1, by - 1, pipStartX + totalPipW + 1, by + 5, 0xAA000000);
-        for (int i = 0; i < pips; i++) {
-            int px = pipStartX + i * (pipW + gap);
-            boolean active = i < filledPips;
-            int fillCol = active ? 0xFFFFD84A : 0x66333333;
-            gui.fill(px, by, px + pipW, by + 4, fillCol);
-            if (active) {
-                gui.fill(px, by, px + pipW, by + 1, 0xFFFFF2A6);
+        int cap = 10;
+        int xAnchor = screenW - 2;
+        int yPos = 6;
+        int yStart = yPos;
+        int rows = 0;
+        int maxWidth = 0;
+        for (int bars : barCounts) {
+            if (bars > 0) {
+                maxWidth = Math.max(maxWidth, 3 + Math.min(bars, cap - 1) * 4);
+                rows += Math.max((bars + cap - 1) / cap, 1);
             }
         }
 
-        // Thin yellow Speed XP bar directly underneath the pips
-        int xpY = by + 6;
-        gui.fill(bx - 1, xpY - 1, bx + barW + 1, xpY + 3, 0xAA000000);
-        gui.fill(bx, xpY, bx + barW, xpY + 2, 0x88222222);
-        int fillW = Math.round(barW * xpProgress);
-        if (fillW > 0) {
-            gui.fill(bx, xpY, bx + fillW, xpY + 2, 0xFFFFEE55);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        int index = 0;
+        for (int bIdx = 0; bIdx < barCounts.length; bIdx++) {
+            int bars = barCounts[bIdx];
+            if (bars <= 0) continue;
+            int colRgb = barColors[bIdx];
+            int column = 0;
+            for (int i = 1; i <= bars; i++) {
+                if (column == 0) {
+                    int rowW = 3 + Math.min(bars - i, cap - 1) * 4;
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                    drawSpeedBarBox(gui, xAnchor - rowW - 2, yPos, rowW);
+                }
+                drawSpeedPip(gui, xAnchor - (column + 1) * 4, yPos + 1, colRgb, index < curSpeed);
+                index++;
+                if (++column >= cap && i < bars) {
+                    yPos += 4;
+                    column = 0;
+                }
+            }
+            yPos += 4;
         }
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 
-        // Compact speed readout label above pips
-        String label = xpLvl > 0 ? ("SPD " + curLvl + "/" + maxLvl + "  XP " + xpLvl) : ("SPD " + curLvl + "/" + maxLvl);
-        gui.pose().pushPose();
-        float scale = 0.72F;
-        gui.pose().translate(bx, by - 7, 0.0F);
-        gui.pose().scale(scale, scale, 1.0F);
-        gui.drawString(font, label, 0, 0, 0xFFFFE57F, true);
-        gui.pose().popPose();
+        String spdStr = String.valueOf(curSpeed);
+        int spdX = screenW - maxWidth - 8 - font.width(spdStr);
+        int spdY = Math.max(yStart - font.lineHeight / 2 + (rows + 1) * 2, yStart) - 1;
+        gui.drawString(font, spdStr, spdX, spdY, 0xFFFFFFFF, true);
+
+        if (rows == 1) yPos += 4;
+        yPos += 6;
+
+        // Live km/h readout + trail-colored speed gauge bar
+        double bps = HeroPowerEngine.getActualVelocity(player).horizontalDistance() * 20.0;
+        int kmph = (int) Math.round(bps * 3.6);
+        float topKmph = Math.max(40.0F, curSpeed * 32.0F);
+        int gaugeW = Mth.clamp((int) (100.0F * (kmph / topKmph)), 0, 100);
+        String velStr = kmph + " km/h";
+        gui.drawString(font, velStr, screenW - 4 - font.width(velStr), yPos, 0xFFFFFFFF, true);
+        yPos += font.lineHeight + 3;
+
+        if (gaugeW > 0) {
+            int r = (trailRgb >> 16) & 0xFF;
+            int g = (trailRgb >> 8) & 0xFF;
+            int b = trailRgb & 0xFF;
+            int shadowCol = 0xFF000000 | ((r / 4) << 16) | ((g / 4) << 8) | (b / 4);
+            int mainCol = 0xFF000000 | trailRgb;
+            gui.fill(screenW - 4 - gaugeW + 1, yPos + 1, screenW - 4 + 1, yPos + 3, shadowCol);
+            gui.fill(screenW - 4 - gaugeW, yPos, screenW - 4, yPos + 2, mainCol);
+        }
+        RenderSystem.disableBlend();
     }
 
-    private void renderShieldIndicator(GuiGraphics gui, Font font, Player player, Hero hero,
-                                       HeroEntityData data, int screenW, int screenH) {
-        if (!hero.hasEnabledModifier(player, Modifier.SHIELD)) return;
+    private static void drawSpeedBarBox(GuiGraphics gui, int x, int y, int width) {
+        gui.blit(HUD_ICONS, x, y, 88, 252, 1, 4, 256, 256);
+        gui.blit(HUD_ICONS, x + width + 1, y, 90, 252, 1, 4, 256, 256);
+        gui.blit(HUD_ICONS, x + 1, y, width, 4, 89.0F, 252.0F, 1, 4, 256, 256);
+    }
 
-        boolean shieldActive = data.getBool("fiskheroes:shield");
-        boolean blocking = data.getBool("fiskheroes:shield_blocking");
-        float damage = Mth.clamp(data.getFloat("fiskheroes:shield_damage"), 0.0F, 1.0F);
-        int cooldown = Math.max(0, data.getInt("fiskheroes:shield_cooldown"));
-        if (!shieldActive && !blocking && damage <= 0.005F && cooldown <= 0) return;
+    private static void drawSpeedPip(GuiGraphics gui, int x, int y, int rgb, boolean filled) {
+        float cr = ((rgb >> 16) & 0xFF) / 255.0F;
+        float cg = ((rgb >> 8) & 0xFF) / 255.0F;
+        float cb = (rgb & 0xFF) / 255.0F;
+        float contrast = filled ? 0.3F : 0.4F;
+        float lightness = filled ? 1.0F : 0.25F;
 
-        float integrity = Mth.clamp(1.0F - damage, 0.0F, 1.0F);
-        boolean onCooldown = cooldown > 0;
-        float flash = onCooldown ? (0.55F + 0.45F * Mth.sin(cooldown * (float) Math.PI / 8.0F)) : 1.0F;
-        int alphaByte = Math.round(Mth.clamp(flash, 0.25F, 1.0F) * 255.0F);
-        int alphaMask = alphaByte << 24;
+        RenderSystem.setShaderColor(
+                Mth.clamp((cr + contrast) * lightness, 0.0F, 1.0F),
+                Mth.clamp((cg + contrast) * lightness, 0.0F, 1.0F),
+                Mth.clamp((cb + contrast) * lightness, 0.0F, 1.0F),
+                1.0F);
+        gui.blit(HUD_ICONS, x, y, 91, 254, 3, 2, 256, 256);
 
-        boolean hasEquipment = hero.hasEnabledModifier(player, Modifier.EQUIPMENT);
-        int barW = 58;
-        int bx = screenW / 2 - barW / 2;
-        int by = screenH / 2 + (hasEquipment ? 42 : 22);
+        RenderSystem.setShaderColor(
+                Mth.clamp(cr * lightness, 0.0F, 1.0F),
+                Mth.clamp(cg * lightness, 0.0F, 1.0F),
+                Mth.clamp(cb * lightness, 0.0F, 1.0F),
+                1.0F);
+        gui.blit(HUD_ICONS, x, y, 94, 254, 3, 2, 256, 256);
 
-        gui.fill(bx - 1, by - 1, bx + barW + 1, by + 5, 0xBB000000);
-        gui.fill(bx, by, bx + barW, by + 4, onCooldown ? 0xAA3A1111 : 0xAA162238);
-        int fillW = onCooldown ? barW : Math.round(barW * integrity);
-        if (fillW > 0) {
-            int barCol;
-            int hiCol;
-            if (onCooldown) {
-                barCol = alphaMask | 0xE04038;
-                hiCol = alphaMask | 0xFF8C7A;
-            } else if (blocking) {
-                barCol = 0xFFFFD15C;
-                hiCol = 0xFFFFF0A8;
-            } else {
-                barCol = 0xFF4CA8FF;
-                hiCol = 0xFF9AD4FF;
+        RenderSystem.setShaderColor(
+                Mth.clamp((cr - contrast) * lightness, 0.0F, 1.0F),
+                Mth.clamp((cg - contrast) * lightness, 0.0F, 1.0F),
+                Mth.clamp((cb - contrast) * lightness, 0.0F, 1.0F),
+                1.0F);
+        gui.blit(HUD_ICONS, x, y, 97, 254, 3, 2, 256, 256);
+    }
+
+    private static int resolveTrailRgb(Player player, HeroEntityData data, HeroRendererSpec spec, float age) {
+        String key = spec != null ? spec.resolveActiveTrailKey(player) : null;
+        if (key == null && data.getVelocity9Ticks() > 0) key = "fiskheroes:velocity_nine";
+        if (key == null && spec != null) key = spec.getDefaultTrailKey();
+        TrailSpec trail = key != null ? TrailRegistry.INSTANCE.get(key) : null;
+        if (trail != null) {
+            if (trail.lightning != null) {
+                return TrailSpec.resolveColor(trail.lightning.color, trail.lightning.isRgb, age);
             }
-            gui.fill(bx, by, bx + fillW, by + 4, barCol);
-            gui.fill(bx, by, bx + fillW, by + 1, hiCol);
+            if (trail.flicker != null) {
+                return TrailSpec.resolveColor(trail.flicker.color, trail.flicker.isRgb, age);
+            }
         }
+        return 0xFFCC22;
+    }
 
-        // Gold/red border trim
-        int trimCol = onCooldown ? (alphaMask | 0xFF6644) : 0xFFD9A93E;
-        gui.fill(bx - 1, by - 1, bx + barW + 1, by, trimCol);
-        gui.fill(bx - 1, by + 4, bx + barW + 1, by + 5, trimCol);
-
-        String label;
-        int textCol;
-        if (onCooldown) {
-            int secs = Math.max(1, (cooldown + 19) / 20);
-            label = "SHIELD (" + secs + "s)";
-            textCol = alphaMask | 0xFF9988;
-        } else if (blocking) {
-            label = "SHIELD BLOCK";
-            textCol = 0xFFFFE082;
-        } else {
-            label = "SHIELD";
-            textCol = 0xFFAAD8FF;
+    private static int countTachyonSpeedBars(Player player) {
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if ((s.is(ModItems.TACHYON_DEVICE.get()) || s.is(ModItems.TACHYON_PROTOTYPE.get()))
+                    && ItemTachyonDevice.isActive(s)
+                    && ItemTachyonDevice.getCharge(s) > 0) {
+                return s.is(ModItems.TACHYON_DEVICE.get()) ? 4 : 2;
+            }
         }
-        gui.pose().pushPose();
-        float scale = 0.65F;
-        int lw = font.width(label);
-        gui.pose().translate(screenW * 0.5F - lw * scale * 0.5F, by + 6.5F, 0.0F);
-        gui.pose().scale(scale, scale, 1.0F);
-        gui.drawString(font, label, 0, 0, textCol, true);
-        gui.pose().popPose();
+        return 0;
+    }
+
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementShieldIndicator}:
+     * crisp shield icon at {@code (width/2 + 12, height/2 - 9)} with vertical 2x18 durability gauge.
+     */
+    private void renderShieldIndicator(GuiGraphics gui, Player player, Hero hero, HeroEntityData data,
+                                       float partialTick, int screenW, int screenH) {
+        if (!hero.hasEnabledModifier(player, Modifier.SHIELD)) return;
+        float alpha = Mth.clamp(Mth.lerp(partialTick, prevShieldFade, shieldFade), 0.0F, 1.0F);
+        if (alpha <= 0.01F) return;
+
+        int x = screenW / 2 + 12;
+        int y = screenH / 2 - 9;
+        int aByte = Math.round(alpha * 255.0F);
+
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, alpha);
+        gui.blit(HUD_ICONS, x, y, 36, 119, 18, 18, 256, 256);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+
+        int gx = x + 20;
+        gui.fill(gx, y, gx + 2, y + 18, aByte << 24);
+        float damage = Mth.clamp(data.getFloat("fiskheroes:shield_damage"), 0.0F, 1.0F);
+        int fillH = Mth.clamp(Mth.ceil((1.0F - damage) * 17.0F), 0, 17);
+        if (fillH > 0) {
+            gui.fill(gx, y + 17 - fillH, gx + 1, y + 17, (aByte << 24) | 0xFFFFFF);
+        }
+        RenderSystem.disableBlend();
     }
 
     private void renderChronosScope(GuiGraphics gui, int screenW, int screenH) {
@@ -795,6 +999,9 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
         }
     }
 
+    /**
+     * Exact 1:1 Blaze3D port of 1.7.10 {@code HudElementTreadmill} top-center speed XP bar.
+     */
     private void renderTreadmillHud(GuiGraphics gui, Font font, Player player, HeroEntityData data,
                                     int screenW, int screenH) {
         BlockPos pos = player.blockPosition();
@@ -802,22 +1009,31 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
                 || player.level().getBlockState(pos.below()).is(ModBlocks.TREADMILL.get());
         if (!onTreadmill) return;
 
+        int x = screenW / 2;
+        int y = 10;
+        int left = x - 91;
         int lvl = Math.max(0, Math.min(30, data.getByte("fiskheroes:speed_experience_level")));
         float progress = Mth.clamp(data.getFloat("fiskheroes:speed_experience_bar"), 0.0F, 1.0F);
-        String label = "Speed XP Level: " + lvl + " / 30";
+        int filled = Mth.clamp((int) ((lvl >= 30 ? 1.0F : progress) * 183.0F), 0, 182);
 
-        int barW = 120;
-        int bx = screenW / 2 - barW / 2;
-        int by = screenH - 64;
-
-        gui.fill(bx - 4, by - 12, bx + barW + 4, by + 7, 0xAA000000);
-        gui.drawCenteredString(font, label, screenW / 2, by - 10, 0xFFFFEE66);
-        gui.fill(bx, by, bx + barW, by + 4, 0xAA222222);
-        int fillW = Math.round(barW * (lvl >= 30 ? 1.0F : progress));
-        if (fillW > 0) {
-            gui.fill(bx, by, bx + fillW, by + 4, 0xFFFFDD33);
-            gui.fill(bx, by, bx + fillW, by + 1, 0xFFFFFFAA);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        gui.blit(HUD_ICONS, left, y, 0, 9, 182, 5, 256, 256);
+        if (filled > 0) {
+            gui.blit(HUD_ICONS, left, y, 0, 14, filled, 5, 256, 256);
         }
+        if (lvl > 0) {
+            String s = String.valueOf(lvl);
+            int x1 = x - font.width(s) / 2;
+            int y1 = y - 1;
+            gui.drawString(font, s, x1 + 1, y1, 0xFF000000, false);
+            gui.drawString(font, s, x1 - 1, y1, 0xFF000000, false);
+            gui.drawString(font, s, x1, y1 + 1, 0xFF000000, false);
+            gui.drawString(font, s, x1, y1 - 1, 0xFF000000, false);
+            gui.drawString(font, s, x1, y1, 0xFFFCD605, false);
+        }
+        RenderSystem.disableBlend();
     }
 
     private static ItemStack findHeldMatching(Player player, Class<?> itemClass) {
@@ -837,126 +1053,6 @@ public class HeroHudOverlay implements LayeredDraw.Layer {
             }
         }
         return total;
-    }
-
-    private void renderAbilityProgressBar(GuiGraphics gui, Minecraft mc, Player player, Hero hero,
-                                          HeroEntityData data, float partialTick, int screenW, int screenH) {
-        float barVal = 0.0F;
-        for (ModifierEntry entry : hero.getEnabledModifiers(player)) {
-            if (entry.modifier == Modifier.COOLDOWN) {
-                JsonObject c = entry.getObject("cooldown");
-                if (c != null && c.has("cooldownData")) {
-                    String cdKey = c.get("cooldownData").getAsString();
-                    float cur = data.getFloat(cdKey);
-                    if (cur > 0.005F) {
-                        barVal = Mth.clamp(1.0F - cur, 0.0F, 1.0F);
-                        break;
-                    }
-                }
-            }
-        }
-        if (barVal <= 0.005F) {
-            for (ModifierEntry entry : hero.getEnabledModifiers(player)) {
-                if (entry.modifier == Modifier.TRANSFORMATION) {
-                    JsonObject t = entry.getObject("transformation");
-                    if (t != null && t.has("timerData")) {
-                        String timerKey = t.get("timerData").getAsString();
-                        float timer = data.getInterpolatedFloat(timerKey, partialTick);
-                        if (timer > 0.01F && timer < 0.99F) {
-                            barVal = Mth.clamp(timer, 0.0F, 1.0F);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (barVal <= 0.005F) return;
-
-        boolean survivalHud = mc.gameMode != null && mc.gameMode.canHurtPlayer();
-        int barW;
-        int bx;
-        int by;
-        if (survivalHud) {
-            // Flush above the 10-drumstick hunger bar (and above air bubbles / mount hearts if visible)
-            barW = 81;
-            bx = screenW / 2 + 10;
-            int rightH = Math.max(mc.gui.rightHeight, 49);
-            by = screenH - rightH + 2;
-        } else {
-            // Creative / Spectator: centered neatly directly above the 182px hotbar
-            barW = 90;
-            bx = screenW / 2 - barW / 2;
-            by = screenH - 30;
-        }
-
-        gui.fill(bx - 1, by - 1, bx + barW + 1, by + 5, 0xAA000000);
-        gui.fill(bx, by, bx + barW, by + 4, 0x88222222);
-        int fillW = Math.round(barW * Mth.clamp(barVal, 0.0F, 1.0F));
-        if (fillW > 0) {
-            gui.fill(bx, by, bx + fillW, by + 4, 0xFFFFC462);
-            gui.fill(bx, by, bx + fillW, by + 1, 0xFFFFE599);
-        }
-    }
-
-    private boolean renderCrosshairChargeRing(GuiGraphics gui, HeroEntityData data, HeroRendererSpec spec,
-                                              float partialTick, int screenW, int screenH) {
-        float beamShooting = data.getInterpolatedFloat("fiskheroes:beam_shooting", partialTick);
-        float beamCharge = data.getInterpolatedFloat("fiskheroes:beam_charge", partialTick);
-        float energyCharge = data.getInterpolatedFloat("fiskheroes:energy_charge", partialTick);
-        float cryoCharge = data.getInterpolatedFloat("fiskheroes:cryo_charge", partialTick);
-        float aimed = Math.max(
-                data.getInterpolatedFloat("fiskheroes:aimed_timer", partialTick),
-                data.getInterpolatedFloat("fiskheroes:aiming_timer", partialTick)
-        );
-
-        float progress = 0.0F;
-        int color = 0xFFC462;
-        if (beamShooting > 0.005F) {
-            // Draining arc while actively firing the charged beam!
-            progress = Mth.clamp(1.0F - beamShooting, 0.0F, 1.0F);
-            color = spec != null ? spec.getBeamColor("fiskheroes:charged_beam", 0xFFC462) : 0xFFC462;
-        } else if (beamCharge > 0.005F) {
-            progress = Mth.clamp(beamCharge, 0.0F, 1.0F);
-            color = spec != null ? spec.getBeamColor("fiskheroes:charged_beam", 0xFFC462) : 0xFFC462;
-        } else if (energyCharge > 0.005F) {
-            progress = Mth.clamp(energyCharge, 0.0F, 1.0F);
-            color = spec != null ? spec.getBeamColor("fiskheroes:energy_projection", 0x33D2FF) : 0x33D2FF;
-        } else if (cryoCharge > 0.005F) {
-            progress = Mth.clamp(cryoCharge, 0.0F, 1.0F);
-            color = 0x66EEFF;
-        } else if (aimed > 0.05F) {
-            progress = Mth.clamp(aimed, 0.0F, 1.0F);
-            color = spec != null ? spec.getBeamColor("fiskheroes:charged_beam", 0xFFFFFF) : 0xFFFFFF;
-        }
-
-        float cx = screenW * 0.5F;
-        float cy = screenH * 0.5F;
-
-        if (progress > 0.005F) {
-            gui.flush();
-            float innerR = 11.0F;
-            float outerR = 14.5F;
-            Matrix4f mat = gui.pose().last().pose();
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            RenderSystem.disableCull();
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            RenderSystem.setShader(GameRenderer::getPositionColorShader);
-
-            // Dark background track ring
-            drawRadialRingArc(mat, cx, cy, innerR, outerR, 1.0F, 64, 0, 0, 0, 120);
-            // Colored active arc clockwise from top (-PI/2)
-            int r = (color >> 16) & 0xFF;
-            int g = (color >> 8) & 0xFF;
-            int b = color & 0xFF;
-            drawRadialRingArc(mat, cx, cy, innerR + 0.5F, outerR - 0.5F, progress, 64, r, g, b, 235);
-
-            RenderSystem.enableCull();
-            RenderSystem.disableBlend();
-            return true;
-        }
-        return false;
     }
 
     private static void drawRadialRingArc(Matrix4f mat, float cx, float cy, float innerR, float outerR,

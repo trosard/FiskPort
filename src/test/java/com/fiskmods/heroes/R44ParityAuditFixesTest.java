@@ -82,6 +82,42 @@ public class R44ParityAuditFixesTest {
     }
 
     @Test
+    void testAuthenticPowerHudSystemNoDuplicateHardcodedBars() throws IOException {
+        com.fiskmods.heroes.client.hud.PowerHudRegistry.clearCache();
+
+        // Built-in MK85 Nanites: 1 PROGRESS + 1 CIRCLE
+        var mk85 = com.fiskmods.heroes.client.hud.PowerHudRegistry.getForPower("fiskheroes:mk85_nanites");
+        assertEquals(2, mk85.size());
+        assertEquals(com.fiskmods.heroes.client.hud.PowerHudRegistry.Type.PROGRESS, mk85.get(0).type);
+        assertEquals("fiskheroes:textures/gui/bars/nanite_transformation.png", mk85.get(0).texture.toString());
+        assertEquals(com.fiskmods.heroes.client.hud.PowerHudRegistry.Type.CIRCLE, mk85.get(1).type);
+
+        // External HeroPack (sind:drone): CHARGE unibeam bar + PROGRESS bars, NO CIRCLE
+        var sindDrone = com.fiskmods.heroes.client.hud.PowerHudRegistry.getForPower("sind:drone");
+        assertFalse(sindDrone.isEmpty(), "sind:drone power HUD entries should load");
+        assertEquals(com.fiskmods.heroes.client.hud.PowerHudRegistry.Type.CHARGE, sindDrone.get(0).type);
+        assertEquals("sind:textures/gui/bars/unibeam.png", sindDrone.get(0).texture.toString());
+        assertTrue(sindDrone.stream().noneMatch(e -> e.type == com.fiskmods.heroes.client.hud.PowerHudRegistry.Type.CIRCLE),
+                "sind:drone declares CHARGE, not CIRCLE");
+
+        // Exact 1.7.10 FskMath.animate fade curve
+        assertEquals(0.0F, com.fiskmods.heroes.client.hud.PowerHudRegistry.animateFade(0.0F, 1.0F, 0.0F, 0.2F, 0.1F), 1e-5F);
+        assertEquals(0.5F, com.fiskmods.heroes.client.hud.PowerHudRegistry.animateFade(0.1F, 1.0F, 0.0F, 0.2F, 0.1F), 1e-5F);
+        assertEquals(1.0F, com.fiskmods.heroes.client.hud.PowerHudRegistry.animateFade(0.5F, 1.0F, 0.0F, 0.2F, 0.1F), 1e-5F);
+        assertEquals(0.5F, com.fiskmods.heroes.client.hud.PowerHudRegistry.animateFade(0.95F, 1.0F, 0.0F, 0.2F, 0.1F), 1e-5F);
+        assertEquals(0.0F, com.fiskmods.heroes.client.hud.PowerHudRegistry.animateFade(1.0F, 1.0F, 0.0F, 0.2F, 0.1F), 1e-5F);
+
+        // Verify HeroHudOverlay removed duplicate hardcoded charge ring & generic ability progress bar
+        Path overlayPath = Path.of("src/main/java/com/fiskmods/heroes/client/HeroHudOverlay.java");
+        if (!Files.exists(overlayPath)) {
+            overlayPath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/client/HeroHudOverlay.java");
+        }
+        String src = Files.readString(overlayPath, StandardCharsets.UTF_8);
+        assertFalse(src.contains("renderCrosshairChargeRing"), "Duplicate hardcoded charge ring must not exist");
+        assertFalse(src.contains("renderAbilityProgressBar"), "Duplicate hardcoded ability progress bar must not exist");
+    }
+
+    @Test
     void testDedicatedServerSafetyNoClientReferences() throws IOException {
         Path root = Path.of("src/main/java/com/fiskmods/heroes");
         if (!Files.isDirectory(root)) {

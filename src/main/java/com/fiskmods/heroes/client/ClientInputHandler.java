@@ -57,6 +57,7 @@ public class ClientInputHandler {
     public void onClientTick(ClientTickEvent.Post event) {
         HeroAnimationState.tickClient();
         SpellSequenceHud.tickClient();
+        HeroHudOverlay.tickClient();
 
         Minecraft mc = Minecraft.getInstance();
         Player player = mc.player;
