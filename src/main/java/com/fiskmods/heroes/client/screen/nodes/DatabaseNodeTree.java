@@ -523,13 +523,19 @@ public class DatabaseNodeTree {
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
 
+            // Pass 1A: connecting directional ribbons (must finish before opening Pass 1B on shared Tesselator)
             BufferBuilder lineBuf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-            BufferBuilder triBuf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
             for (DatabaseNodeLine line : this.lines) {
-                line.appendGeometry(lineBuf, triBuf, mat, 0.0F, nav, ticks, player, data);
+                line.appendLineQuad(lineBuf, mat, 0.0F, nav, ticks, player, data);
             }
             MeshData lineMesh = lineBuf.build();
             if (lineMesh != null) BufferUploader.drawWithShader(lineMesh);
+
+            // Pass 1B: directional arrowheads (separate sequential Tesselator cycle)
+            BufferBuilder triBuf = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+            for (DatabaseNodeLine line : this.lines) {
+                line.appendArrowhead(triBuf, mat, 0.0F, nav, ticks, player, data);
+            }
             MeshData triMesh = triBuf.build();
             if (triMesh != null) BufferUploader.drawWithShader(triMesh);
             RenderSystem.enableCull();

@@ -24,16 +24,19 @@ public class DatabaseNodeLine {
         this.p2 = p2;
     }
 
-    public void appendGeometry(BufferBuilder lineBuf, BufferBuilder triBuf, Matrix4f mat, float zLevel,
-                               float nav, float ticks, Player player, FabricatorPlayerData data) {
-        int color = FabricatorColors.LINE_LKD;
+    private int resolveColor(float ticks, Player player, FabricatorPlayerData data) {
         if (data.isUnlocked(child.entry.id)) {
-            color = FabricatorColors.LINE_UNL;
+            return FabricatorColors.LINE_UNL;
         } else if (data.canUnlock(player, child.entry)) {
             float t = Mth.sin((ticks + 7.0F) / 20.0F * (float) Math.PI) * 0.5F + 0.5F;
-            color = FabricatorColors.blend(FabricatorColors.LINE_RDY_0, FabricatorColors.LINE_RDY_1, t);
+            return FabricatorColors.blend(FabricatorColors.LINE_RDY_0, FabricatorColors.LINE_RDY_1, t);
         }
+        return FabricatorColors.LINE_LKD;
+    }
 
+    public void appendLineQuad(BufferBuilder lineBuf, Matrix4f mat, float zLevel,
+                               float nav, float ticks, Player player, FabricatorPlayerData data) {
+        int color = resolveColor(ticks, player, data);
         int r = (color >> 16) & 0xFF;
         int g = (color >> 8) & 0xFF;
         int b = color & 0xFF;
@@ -43,10 +46,8 @@ public class DatabaseNodeLine {
         double a = Math.atan2(dx, dy);
         float sa = (float) Math.sin(a);
         float ca = (float) Math.cos(a);
-        float sa2 = (float) Math.sin(a + Math.PI * 0.5) * 0.5F;
-        float ca2 = (float) Math.cos(a + Math.PI * 0.5) * 0.5F;
 
-        float halfW = 1.25F;
+        float halfW = 0.85F;
         float nx = ca * halfW;
         float ny = -sa * halfW;
 
@@ -59,6 +60,22 @@ public class DatabaseNodeLine {
         lineBuf.addVertex(mat, x2 + nx, y2 + ny, zLevel).setColor(r, g, b, 255);
         lineBuf.addVertex(mat, x2 - nx, y2 - ny, zLevel).setColor(r, g, b, 255);
         lineBuf.addVertex(mat, x1 - nx, y1 - ny, zLevel).setColor(r, g, b, 255);
+    }
+
+    public void appendArrowhead(BufferBuilder triBuf, Matrix4f mat, float zLevel,
+                                float nav, float ticks, Player player, FabricatorPlayerData data) {
+        int color = resolveColor(ticks, player, data);
+        int r = (color >> 16) & 0xFF;
+        int g = (color >> 8) & 0xFF;
+        int b = color & 0xFF;
+
+        float dx = p2.x - p1.x;
+        float dy = p2.y - p1.y;
+        double a = Math.atan2(dx, dy);
+        float sa = (float) Math.sin(a);
+        float ca = (float) Math.cos(a);
+        float sa2 = (float) Math.sin(a + Math.PI * 0.5) * 0.5F;
+        float ca2 = (float) Math.cos(a + Math.PI * 0.5) * 0.5F;
 
         // Exact 1.7.10 directional arrowhead triangle
         float arrowLen = 5.0F;

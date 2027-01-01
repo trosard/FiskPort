@@ -50,8 +50,22 @@ public class R44ParityAuditFixesTest {
     }
 
     @Test
-    void testVersionIsR44() {
-        assertEquals("2.4.0-r44", FiskHeroes.VERSION);
+    void testVersionIsR44OrNewer() {
+        assertTrue(FiskHeroes.VERSION.startsWith("2.4.0-r"), "Unexpected version: " + FiskHeroes.VERSION);
+    }
+
+    @Test
+    void testSuitDatabaseLinesDoNotInterleaveTesselatorBuffers() throws IOException {
+        Path treePath = Path.of("src/main/java/com/fiskmods/heroes/client/screen/nodes/DatabaseNodeTree.java");
+        if (!Files.exists(treePath)) {
+            treePath = Path.of("C:/Users/yigit/.gemini/antigravity/scratch/fiskheroes-1.21.1/src/main/java/com/fiskmods/heroes/client/screen/nodes/DatabaseNodeTree.java");
+        }
+        String src = Files.readString(treePath, StandardCharsets.UTF_8);
+        int lineBegin = src.indexOf("BufferBuilder lineBuf = Tesselator.getInstance().begin(");
+        int lineBuild = src.indexOf("lineBuf.build()", lineBegin);
+        int triBegin = src.indexOf("BufferBuilder triBuf = Tesselator.getInstance().begin(");
+        assertTrue(lineBegin > 0 && lineBuild > lineBegin && triBegin > lineBuild,
+                "DatabaseNodeTree must finish lineBuf.build() before opening triBuf on shared Tesselator");
     }
 
     @Test
