@@ -256,7 +256,18 @@ public class FiskTagWeaponRendererSpec {
                             for (Map.Entry<String, JsonElement> ge : obj.getAsJsonObject("getters").entrySet()) {
                                 if (ge.getValue().isJsonObject()) {
                                     JsonObject g = ge.getValue().getAsJsonObject();
-                                    String fallback = g.has("min") ? String.valueOf(g.get("min").getAsInt()) : "0";
+                                    String fallback = "0";
+                                    if (g.has("min") && g.get("min").isJsonPrimitive()) {
+                                        fallback = String.valueOf(g.get("min").getAsInt());
+                                    } else if (g.has("values")) {
+                                        JsonElement vals = g.get("values");
+                                        if (vals.isJsonArray() && vals.getAsJsonArray().size() > 0) {
+                                            JsonElement last = vals.getAsJsonArray().get(vals.getAsJsonArray().size() - 1);
+                                            if (last.isJsonPrimitive()) fallback = last.getAsString();
+                                        } else if (vals.isJsonObject() && vals.getAsJsonObject().has("min")) {
+                                            fallback = String.valueOf(vals.getAsJsonObject().get("min").getAsInt());
+                                        }
+                                    }
                                     inner = inner.replace("<" + ge.getKey() + ">", fallback);
                                 }
                             }

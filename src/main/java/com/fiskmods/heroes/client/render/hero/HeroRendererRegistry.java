@@ -55,11 +55,6 @@ public enum HeroRendererRegistry {
                         String extId = res.domain() + ":" + after.substring("external/".length());
                         externalRawScripts.put(extId, content);
                         rawScripts.put(res.domain() + ":" + after, content);
-                        try {
-                            externalScripts.put(extId, JSScript.compile(preprocessRendererJs(content)));
-                        } catch (Exception ex) {
-                            errors.add("external/" + extId + ": " + ex.getMessage());
-                        }
                     } else {
                         String id = res.domain() + ":" + after;
                         rawScripts.put(id, content);
@@ -206,6 +201,13 @@ public enum HeroRendererRegistry {
                 if (p.startsWith("external/")) p = p.substring("external/".length());
                 String extKey = ns + ":" + p;
                 JSScript ext = externalScripts.get(extKey);
+                if (ext == null) {
+                    String extSrc = externalRawScripts.get(extKey);
+                    if (extSrc != null) {
+                        ext = JSScript.compile(preprocessRendererJs(extSrc));
+                        externalScripts.put(extKey, ext);
+                    }
+                }
                 if (ext == null) {
                     throw new RuntimeException("External renderer JS not found: " + extPath + " (resolved: " + extKey + ")");
                 }

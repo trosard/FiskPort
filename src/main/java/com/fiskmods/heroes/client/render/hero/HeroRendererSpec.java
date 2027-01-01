@@ -967,7 +967,7 @@ public class HeroRendererSpec {
             String jsonText = null;
             String[] candidatePaths = p.startsWith("textures/")
                     ? new String[]{p}
-                    : new String[]{"textures/heroes/" + p, "textures/" + p, "textures/fisktag/" + p};
+                    : new String[]{"textures/heroes/" + p, "textures/fisktag/weapons/" + p, "textures/fisktag/" + p, "textures/" + p};
             for (String cand : candidatePaths) {
                 jsonText = HeroPackResourceIndex.INSTANCE.readString(domain, cand);
                 if (jsonText != null) break;
@@ -1408,7 +1408,7 @@ public class HeroRendererSpec {
 
             String[] candidates = png.startsWith("textures/")
                     ? new String[]{png}
-                    : new String[]{"textures/heroes/" + png, "textures/icons/" + png, "textures/" + png, "textures/fisktag/" + png};
+                    : new String[]{"textures/heroes/" + png, "textures/fisktag/weapons/" + png, "textures/fisktag/" + png, "textures/icons/" + png, "textures/" + png};
             for (String cand : candidates) {
                 if (HeroPackResourceIndex.INSTANCE.exists(domain, cand)) {
                     return Optional.of(ResourceLocation.fromNamespaceAndPath(domain, cand));

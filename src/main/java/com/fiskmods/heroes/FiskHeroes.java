@@ -33,7 +33,7 @@ import java.nio.file.Path;
 public class FiskHeroes {
     public static final String MODID = "fiskheroes";
     public static final String NAME = "Fisk's Superheroes";
-    public static final String VERSION = "2.4.0-r50";
+    public static final String VERSION = "2.4.0-r51";
     public static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
     public FiskHeroes(IEventBus modEventBus, ModContainer modContainer) {

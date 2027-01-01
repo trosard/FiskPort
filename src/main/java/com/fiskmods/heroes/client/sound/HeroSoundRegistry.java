@@ -9,13 +9,16 @@ import com.fiskmods.heroes.pack.js.JSExecutor;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
 import net.minecraft.world.entity.Entity;
 import org.openjdk.nashorn.api.scripting.JSObject;
 
 import javax.script.Bindings;
 import javax.script.CompiledScript;
+import java.io.StringReader;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Loads all FiskHeroes sound event definitions (`assets/<domain>/events/sounds/**.json`)
@@ -85,9 +88,11 @@ public enum HeroSoundRegistry {
                 String rel = res.relPath().substring("events/sounds/".length());
                 String id = res.domain() + ":" + rel.substring(0, rel.length() - 5);
                 try {
-                    String text = HeroPackResourceIndex.stripBom(res.entry().readString());
-                    JsonElement el = JsonParser.parseString(text);
-                    if (el.isJsonObject()) {
+                    String text = sanitizeLenientJson(HeroPackResourceIndex.stripBom(res.entry().readString()));
+                    JsonReader jr = new JsonReader(new StringReader(text));
+                    jr.setLenient(true);
+                    JsonElement el = JsonParser.parseReader(jr);
+                    if (el != null && el.isJsonObject()) {
                         rawJson.put(id, el.getAsJsonObject());
                     }
                 } catch (Exception ex) {
@@ -217,8 +222,9 @@ public enum HeroSoundRegistry {
                         return false;
                     };
                 }
+                String expr = sanitizeConditionExpr(s);
                 try {
-                    CompiledScript cs = JSExecutor.compile("function _c(entity){return !!( " + s + " );} _c;");
+                    CompiledScript cs = JSExecutor.compile("function _c(entity){return !!( " + expr + " );} _c;");
                     Object fnObj = cs.eval(JSExecutor.createBindings());
                     if (fnObj instanceof JSObject fn && fn.isFunction()) {
                         return e -> {
@@ -269,8 +275,9 @@ public enum HeroSoundRegistry {
                     String key = FiskHeroes.namespace(s.toLowerCase(Locale.ROOT));
                     return e -> e.getData(ModAttachments.HERO_DATA).getInterpolatedFloat(key, JSEntity.getRenderPartialTick());
                 }
+                String expr = sanitizeFloatExpr(s);
                 try {
-                    CompiledScript cs = JSExecutor.compile("function _f(entity){return +( " + s + " );} _f;");
+                    CompiledScript cs = JSExecutor.compile("function _f(entity){return +( " + expr + " );} _f;");
                     Object fnObj = cs.eval(JSExecutor.createBindings());
                     if (fnObj instanceof JSObject fn && fn.isFunction()) {
                         return e -> {
@@ -290,6 +297,31 @@ public enum HeroSoundRegistry {
             }
         }
         return e -> def;
+    }
+
+    private static final Pattern MULTI_COMMA = Pattern.compile(",\\s*,+");
+    private static final Pattern TRAILING_COMMA = Pattern.compile(",(\\s*[}\\]])");
+    private static final Pattern MISSING_NEWLINE_COMMA = Pattern.compile("(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?|true|false|null|\\}|\\])([ \\t]*\\r?\\n[ \\t]*\")");
+    private static final Pattern IMPLICIT_MUL = Pattern.compile("(\\d+(?:\\.\\d+)?)([a-zA-Z_])");
+
+    private static String sanitizeLenientJson(String raw) {
+        if (raw == null || raw.isEmpty()) return "{}";
+        String s = MULTI_COMMA.matcher(raw).replaceAll(",");
+        s = MISSING_NEWLINE_COMMA.matcher(s).replaceAll("$1,$2");
+        s = TRAILING_COMMA.matcher(s).replaceAll("$1");
+        return s;
+    }
+
+    private static String sanitizeConditionExpr(String raw) {
+        String s = raw.trim();
+        while (s.endsWith("&&") || s.endsWith("||")) {
+            s = s.substring(0, s.length() - 2).trim();
+        }
+        return s.isEmpty() ? "true" : s;
+    }
+
+    private static String sanitizeFloatExpr(String raw) {
+        return IMPLICIT_MUL.matcher(raw.trim()).replaceAll("$1 * $2");
     }
 
     public SoundSpec get(String id) {

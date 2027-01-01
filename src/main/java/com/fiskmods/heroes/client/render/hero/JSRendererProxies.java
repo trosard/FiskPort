@@ -411,6 +411,7 @@ public final class JSRendererProxies {
         public double flareElasticity = 5.0;
         public double flutter = 0.0;
         public double weight = 0.0, flutterSpeed = 1.0, headingAngle = 0.0, idleFlutter = 0.0, restAngle = 0.0, restFlare = 0.0;
+        public String slotName;
         public boolean generateMirror = false;
         public boolean hasMapData = false;
         public double lastFlutter = 0.0;
@@ -453,6 +454,13 @@ public final class JSRendererProxies {
         public JSResource setCondition(Object fn) {
             if (fn instanceof JSObject js && js.isFunction()) {
                 this.conditionFunc = js;
+            }
+            return this;
+        }
+
+        public JSResource setSlot(Object slot) {
+            if (slot != null) {
+                this.slotName = String.valueOf(slot).trim().toUpperCase(Locale.ROOT);
             }
             return this;
         }

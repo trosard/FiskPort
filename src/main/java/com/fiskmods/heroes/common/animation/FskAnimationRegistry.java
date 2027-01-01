@@ -153,7 +153,7 @@ public enum FskAnimationRegistry {
                                 StringBuilder partSrc = new StringBuilder();
                                 for (String rawFile : inp.getValue()) {
                                     String inpKey = normalizeKey(rawFile);
-                                    String src = rawSources.get(inpKey);
+                                    String src = resolveRawSource(inpKey);
                                     if (src == null) {
                                         errors.add(key + ": missing input " + inpKey);
                                         ok = false;
@@ -402,6 +402,36 @@ public enum FskAnimationRegistry {
         if (s != null) return s;
         if (!key.endsWith(".anim.json")) {
             return compiled.get(key + ".anim.json");
+        }
+        return null;
+    }
+
+    private String resolveRawSource(String inpKey) {
+        String src = rawSources.get(inpKey);
+        if (src != null) return src;
+        // Legacy FiskHeroes 1.x flight alias compatibility (e.g. fiskheroes:flight/iron_man_hover -> fiskheroes:flight/hover/iron_man)
+        int colon = inpKey.indexOf(':');
+        if (colon > 0) {
+            String domain = inpKey.substring(0, colon);
+            String path = inpKey.substring(colon + 1);
+            if (path.startsWith("flight/")) {
+                String tail = path.substring("flight/".length());
+                if (tail.endsWith("_hover")) {
+                    String name = tail.substring(0, tail.length() - "_hover".length());
+                    if ("flight".equals(name)) name = "default";
+                    src = rawSources.get(domain + ":flight/hover/" + name);
+                    if (src != null) return src;
+                    src = rawSources.get("fiskheroes:flight/hover/" + name);
+                    if (src != null) return src;
+                } else if (tail.endsWith("_boost")) {
+                    String name = tail.substring(0, tail.length() - "_boost".length());
+                    if ("flight".equals(name)) name = "default";
+                    src = rawSources.get(domain + ":flight/boost/" + name);
+                    if (src != null) return src;
+                    src = rawSources.get("fiskheroes:flight/boost/" + name);
+                    if (src != null) return src;
+                }
+            }
         }
         return null;
     }

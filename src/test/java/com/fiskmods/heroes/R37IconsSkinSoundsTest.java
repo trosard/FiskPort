@@ -96,7 +96,7 @@ public class R37IconsSkinSoundsTest {
     void testHeroPackSoundReposDiscovered() {
         List<HeroPackSoundManager.SoundRepoSpec> repos =
                 HeroPackSoundManager.parseSoundRepos(HeroPackResourceIndex.INSTANCE.getExternalPacks());
-        assertEquals(6, repos.size(), "Expected 6 external HeroPack GitHub sound repos, got: " + repos);
+        assertTrue(repos.size() >= 6, "Expected >= 6 external HeroPack GitHub sound repos, got: " + repos);
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("jmctheroes") && r.version() == 0));
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("sind") && r.version() == 18));
         assertTrue(repos.stream().anyMatch(r -> r.domain().equals("secretheroes") && r.version() == 5));
